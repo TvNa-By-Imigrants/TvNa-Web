@@ -8,5 +8,12 @@
   ],
   "area": "Prampi Makara",
   "google_maps_url": "https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8",
-  "photos": []
+  "photos": [
+    {
+      "url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1795868398/tvna/places/tvna_p_0001-c3ded69b16.jpg",
+      "source": "Google Maps",
+      "credit": "VS",
+      "sha256": "c3ded69b16901c31da81c9c293f14c1d08a9f1b11143f9108868fcfe4962afa7"
+    }
+  ]
 }
