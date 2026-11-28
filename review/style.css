@@ -27,6 +27,8 @@
   --text-lg: 1.25rem;
   --list-width: 300px;
   --read-width: 720px;
+  --page-width: 1280px;
+  --spot-tag: 26px;
   --tap: 44px;
   --speed: 150ms;
   color-scheme: light;
@@ -279,9 +281,56 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 3px solid var
 .top h1 { margin: 0; }
 
 .tutorial {
-  max-width: var(--read-width);
+  max-width: var(--page-width);
   margin: 0 auto;
   padding: var(--space-4);
+}
+.tutorial > p, .tutorial h2, .tutorial .steps, .tutorial .terms, .tutorial pre, .tutorial > .block > .hint {
+  max-width: var(--read-width);
+}
+
+.demo { padding: 0; margin-top: var(--space-4); }
+.demo .list { position: static; max-height: none; overflow: visible; }
+
+.spot {
+  position: relative;
+  margin: var(--space-5) 0 var(--space-4);
+  padding: var(--space-2);
+  border: 2px dashed var(--bad);
+  border-radius: var(--radius);
+}
+.spot-tag {
+  position: absolute;
+  top: calc(var(--spot-tag) / -2);
+  left: calc(var(--spot-tag) / -2);
+  width: var(--spot-tag);
+  height: var(--spot-tag);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--bad);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.callout {
+  position: relative;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.callout::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: calc(-1 * var(--space-3));
+  height: var(--space-3);
+  border-left: 3px solid var(--bad);
 }
 .tutorial h2 { margin-top: var(--space-5); }
 .steps { padding-left: var(--space-5); }

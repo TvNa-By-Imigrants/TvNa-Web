@@ -1,0 +1,121 @@
+{
+  "about": "Example data for help.html only (the field guide's Tea Kingdom example). Not a real clip.",
+  "list": {
+    "clips": [
+      {
+        "clip_id": "PP-002",
+        "caption": "Tea time at Tea Kingdom 🍵 #phnompenh",
+        "places": [
+          {
+            "number": 1,
+            "place_name": "Tea Kingdom",
+            "verification_status": "needs_review",
+            "group": "to_review",
+            "problems": 0
+          }
+        ]
+      },
+      {
+        "clip_id": "PP-007",
+        "caption": null,
+        "places": [
+          {
+            "number": 1,
+            "place_name": "Tea Kingdom",
+            "verification_status": "verified",
+            "group": "ready",
+            "problems": 0
+          }
+        ]
+      }
+    ]
+  },
+  "one": {
+    "clip": {
+      "clip_id": "PP-002",
+      "source": {
+        "url": null,
+        "caption": "Tea time at Tea Kingdom 🍵 #phnompenh"
+      },
+      "fields": [
+        {
+          "place_id": null,
+          "place_name": "Tea Kingdom",
+          "place_name_alt": [
+            "TeaKingdom"
+          ],
+          "category": "cafe",
+          "sub_category": "tea",
+          "price_range": null,
+          "area": null,
+          "area_description": "near Russian Market",
+          "google_maps_url": null,
+          "opening_hours": null,
+          "speaker_opinion": "Recommends the Jasmine tea and the Osmanthus Oolong tea.",
+          "menu_items": [
+            "Jasmine tea",
+            "Osmanthus Oolong tea"
+          ],
+          "completeness": 0.67,
+          "missing_fields": [
+            "area"
+          ],
+          "verification_status": "needs_review",
+          "cleaned_by": null,
+          "cleaner_note": null,
+          "notes": null,
+          "evidence_text": "Next stop is a tea place called Tea Kingdom.",
+          "segment_ids": [
+            1,
+            2
+          ],
+          "flags": [
+            "asr_spelling_or_uncertain_name"
+          ]
+        }
+      ]
+    },
+    "version": "example",
+    "places": [
+      {
+        "number": 1,
+        "group": "to_review",
+        "problems": [],
+        "next_step": "fill area, google_maps_url; check flags: asr_spelling_or_uncertain_name"
+      }
+    ],
+    "segments": [
+      {
+        "id": 0,
+        "text": "Today we try tea in Phnom Penh."
+      },
+      {
+        "id": 1,
+        "text": "Next stop is a tea place called Tea Kingdom."
+      },
+      {
+        "id": 2,
+        "text": "Try the Jasmine tea and the Osmanthus Oolong tea."
+      },
+      {
+        "id": 3,
+        "text": "Follow us for more."
+      }
+    ]
+  },
+  "same": [
+    {
+      "place_id": "tvna_p_0005",
+      "place_name": "Tea Kingdom",
+      "aliases": [
+        "Tea Kingdom",
+        "TeaKingdom"
+      ],
+      "area": "Boeng Keng Kang",
+      "google_maps_url": null,
+      "photos": 1,
+      "why": "name",
+      "score": 100
+    }
+  ]
+}

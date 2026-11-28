@@ -6,9 +6,10 @@
   <title data-text="help.title">TvNa review</title>
   <link rel="stylesheet" href="style.css">
   <script src="common.js" defer></script>
+  <script src="app.js" defer></script>
   <script src="help.js" defer></script>
 </head>
-<body>
+<body data-page="help">
   <header class="top">
     <h1 data-text="help.title"></h1>
     <a href="/" data-text="help.back"></a>
@@ -16,6 +17,29 @@
   <div id="alert" class="alert" role="alert" hidden></div>
   <main class="tutorial" aria-busy="true">
     <p data-text="help.intro"></p>
+
+    <section class="block">
+      <h2 data-text="help.demo_heading"></h2>
+      <p class="hint" data-text="help.demo_hint"></p>
+      <div class="layout demo">
+        <aside class="list">
+          <h2 data-text="page.list_heading"></h2>
+          <fieldset class="filters">
+            <legend data-text="page.filter_label"></legend>
+            <div id="filters" class="chips"></div>
+          </fieldset>
+          <fieldset class="range">
+            <legend data-text="page.range_label"></legend>
+            <label for="range-from" data-text="page.range_from"></label>
+            <input id="range-from" type="number" value="2">
+            <label for="range-to" data-text="page.range_to"></label>
+            <input id="range-to" type="number" value="40">
+          </fieldset>
+          <div id="clips" class="clips"></div>
+        </aside>
+        <section id="detail" class="detail"></section>
+      </div>
+    </section>
 
     <section class="block">
       <h2 data-text="help.steps_heading"></h2>
@@ -37,20 +61,6 @@
         <dt data-text="page.hold"></dt><dd data-text="help.hold"></dd>
         <dt data-text="page.reject"></dt><dd data-text="help.reject"></dd>
         <dt data-text="page.save_next"></dt><dd data-text="help.save_next"></dd>
-      </dl>
-    </section>
-
-    <section class="block">
-      <h2 data-text="help.parts_heading"></h2>
-      <dl class="terms">
-        <dt data-text="page.problems"></dt><dd data-text="help.problems"></dd>
-        <dt data-text="page.next_step"></dt><dd data-text="help.next_step"></dd>
-        <dt data-text="page.flags"></dt><dd data-text="help.flags"></dd>
-        <dt data-text="page.caption"></dt><dd data-text="help.caption"></dd>
-        <dt data-text="page.area_description"></dt><dd data-text="help.area_description"></dd>
-        <dt data-text="page.evidence"></dt><dd data-text="help.evidence"></dd>
-        <dt data-text="page.transcript"></dt><dd data-text="help.transcript"></dd>
-        <dt data-text="page.same_heading"></dt><dd data-text="help.same"></dd>
       </dl>
     </section>
 
