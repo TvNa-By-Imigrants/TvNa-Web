@@ -376,3 +376,8 @@ pre {
   border-radius: var(--radius);
   background: var(--surface);
 }
+
+#check { margin-top: var(--space-2); }
+.check-result:empty { display: none; }
+.check-result { margin-top: var(--space-3); font-size: var(--text-sm); }
+.check-result .problems li { overflow-wrap: anywhere; }

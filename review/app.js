@@ -79,6 +79,32 @@ function groupCounts() {
   return counts;
 }
 
+function problemLine(clip, place) {
+  return el("li", {}, el("a", { href: `#${clip.clip_id}/${place.number}`,
+    text: `${clip.clip_id} ${place.number}. ${place.place_name || t("page.no_name")}` }),
+    ` ${t("page.problem_count", { count: place.problems })}`);
+}
+
+async function checkClips() {
+  const box = $("check-result");
+  box.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+  try {
+    await loadList();
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "error", text: e.message }));
+    return;
+  }
+  const mine = state.clips.filter((c) => inRange(c.clip_id));
+  const counts = groupCounts();
+  const notYet = mine.filter((c) => c.places === null && !c.error).length;
+  const lines = mine.flatMap((clip) => (clip.error ? [el("li", { text: `${clip.clip_id}: ${clip.error}` })]
+    : (clip.places || []).filter((p) => p.group === "problems").map((p) => problemLine(clip, p))));
+  box.replaceChildren(
+    el("p", { text: t("page.check_summary", { ...counts, not_yet: notYet }) }),
+    lines.length ? el("p", { class: "error", text: t("page.check_fix") }) : el("p", { class: "ok", text: t("page.check_ok") }),
+    ...(lines.length ? [el("ul", { class: "problems" }, ...lines)] : []));
+}
+
 function renderFilters() {
   const counts = groupCounts();
   $("filters").replaceChildren(...GROUPS.map((group) => el("button", {
@@ -430,6 +456,7 @@ async function start() {
     $("range-to").value = Number.isInteger(range.to) ? range.to : "";
     $("range-from").addEventListener("input", readRange);
     $("range-to").addEventListener("input", readRange);
+    $("check").addEventListener("click", checkClips);
     readRange();
     $("clips").replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
     await loadList();

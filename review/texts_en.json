@@ -176,7 +176,7 @@
   "help.trouble_down_q": "\"The review page doesn't answer\"",
   "help.trouble_down_a": "review_app.py has stopped. Start it again in the terminal, then reload the page.",
   "help.after_heading": "When your clips are done",
-  "help.after": "Check your work in the terminal. It should show problems (0):",
+  "help.after": "On the review page, set \"My clips\" to your range and click \"Check my clips\". It runs the same check as stage5b_validate_clips.py. It should say \"No problems\".",
   "help.map.center": "Review one place",
   "help.map.find": "Find it",
   "help.map.filters": "Filters",
@@ -201,5 +201,9 @@
   "help.map.hold_note": "not found yet: write a note",
   "help.map.reject_note": "not a place to publish",
   "help.map.save_note": "save now, decide later",
-  "help.more": "More"
+  "help.more": "More",
+  "page.check": "Check my clips",
+  "page.check_summary": "Problems {problems} · To review {to_review} · Ready {ready} · Rejected {rejected} · Not at stage 4 yet {not_yet}",
+  "page.check_fix": "Fix these first:",
+  "page.check_ok": "No problems. Places still to review wait; the ready ones can go on to stage 5c."
 }
