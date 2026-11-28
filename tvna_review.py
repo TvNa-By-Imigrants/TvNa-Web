@@ -259,6 +259,7 @@ REVIEW_TEXT = ["place_name", "sub_category", "price_range", "area_description", 
                "speaker_opinion", "cleaned_by", "cleaner_note", "notes"]
 REVIEW_LISTS = {"place_name_alt": [], "menu_items": None}  # the value saved when the list is empty (as the template)
 PERSON_STATUSES = ["verified", "needs_review", "rejected"]  # auto_added is stage 4's label only
+REVIEWERS = ["Titi", "Rak", "Reach"]  # the "Your name" list on the review page (cleaned_by)
 
 
 class ReviewError(Exception):

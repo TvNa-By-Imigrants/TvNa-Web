@@ -4,6 +4,16 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-28: Review page screen 1 (Clean, 5b): what it saves and how it searches
+
+**Decision:**
+- The form changes only `place_name`, `place_name_alt`, `area`, `google_maps_url`, `cleaner_note`, `cleaned_by` and the status. It sends only the fields the person changed, and empty boxes become `null`.
+- "Your name" is a fixed list (`tvna_review.REVIEWERS`: Titi, Rak, Reach), plus the name already in `cleaned_by` if it isn't on the list.
+- The "same place?" box (`GET /api/places`) compares names the way 5c does. It shows a place file when the score is 70 or more (5c's "unclear" starts at 75), when one name contains the other (3+ letters), or when the Maps link is exactly the same. It never opens a short link, so it makes no network call.
+- The transcript is cut into sentences with stage 4's own `split_transcript`, so the highlighted sentences are the ones Gemini saw.
+
+**Why:** a person decides, so the box shows a bit more than 5c would match. A fixed name list avoids spelling mistakes in `cleaned_by`. Reusing stage 4's split keeps `segment_ids` pointing at the right sentences.
+
 ## 2026-11-28: The review page runs only on this computer
 
 **Decision:** `review_app.py` uses Python's own `http.server` and listens on 127.0.0.1 only.

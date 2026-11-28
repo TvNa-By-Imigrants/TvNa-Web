@@ -1,5 +1,6 @@
 """Offline checks for the review page's server (review_app.py): every route with good and bad input, only this
-computer, size and JSON limits, 409 on a stale version, saving twice changes nothing, no secret or name leaks."""
+computer, size and JSON limits, 409 on a stale version, saving twice changes nothing, the "same place?" search,
+no secret or name leaks."""
 import io
 import json
 import os
@@ -35,7 +36,7 @@ import tvna_review as tr  # noqa: E402
 from tvna_common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC = WORK / "clips", WORK / "review"
+CLIPS, STATIC, PLACES = WORK / "clips", WORK / "review", WORK / "places"
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 NAME = "Dara Testname"
@@ -78,9 +79,23 @@ STATIC.mkdir()
 (WORK / "secret.json").write_text('{"secret": true}', encoding="utf-8")
 (STATIC / "link.json").symlink_to(WORK / "secret.json")
 
+def place_entry(place_id, name, aliases=(), maps=None, photos=None, folder=PLACES):
+    folder.mkdir(parents=True, exist_ok=True)
+    entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": "Chamkar Mon",
+             "google_maps_url": maps, "photos": photos}
+    (folder / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+PHOTO = {"url": "https://res.cloudinary.com/x/a.jpg", "source": "Google Maps", "credit": "A"}
+place_entry("tvna_p_0001", "Hanjang Coffee & Eatery", ["Hanjang Coffee & Eatery", "Hanjan"],
+            "https://maps.app.goo.gl/abc", [PHOTO, dict(PHOTO, url="https://res.cloudinary.com/x/b.jpg")])
+place_entry("tvna_p_0002", "Tea Kingdom", photos=[])
+place_entry("tvna_p_0003", "Brown Coffee", maps="https://maps.app.goo.gl/xyz")
+place_entry("tvna_p_0004", "Ha", photos=[PHOTO])
+place_entry("tvna_p_0005", "ហាងកាហ្វេ", photos="not a list")
+
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC)
+server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -226,8 +241,10 @@ status, ans, _ = call("/api/texts")
 check("5 texts: the same as review/texts_en.json", status == 200
       and ans == json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8")))
 status, ans, _ = call("/api/choices")
-check("5 choices: districts, categories, the statuses a person may set", status == 200 and ans["areas"] == AREAS
-      and ans["categories"] == CATEGORIES and ans["statuses"] == ["verified", "needs_review", "rejected"], ans)
+check("5 choices: districts, categories, the statuses a person may set, the reviewers", status == 200
+      and ans["areas"] == AREAS and ans["categories"] == CATEGORIES
+      and ans["statuses"] == ["verified", "needs_review", "rejected"] and ans["reviewers"] == ["Titi", "Rak", "Reach"],
+      ans)
 
 # 6. only this computer
 for headers, why in [({"Host": "evil.example"}, "another Host"), ({"Host": f"evil.example:{PORT}"}, "rebound name"),
@@ -280,6 +297,74 @@ answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", 
                         capture_output=True, text=True, timeout=30)
 check("9 no clips folder: says so", answer.returncode != 0 and "There is no clips folder" in answer.stderr, answer)
 
+# 11. "same place?" search and the transcript sentences
+from urllib.parse import urlencode  # noqa: E402
+def search(*names, maps=None):
+    query = [("q", n) for n in names] + ([("maps", maps)] if maps is not None else [])
+    status, ans, _ = call("/api/places?" + urlencode(query))
+    return status, ans, [(f["place_id"], f["why"]) for f in ans.get("places", [])] if status == 200 else None
+status, ans, found = search("Hanjan Coffee")
+first = ans["places"][0] if found else {}
+check("11 search by a name: the alike place with its names, district, link, photo count, why and score",
+      found == [("tvna_p_0001", "name")] and first["place_name"] == "Hanjang Coffee & Eatery"
+      and first["aliases"] == ["Hanjang Coffee & Eatery", "Hanjan"] and first["area"] == "Chamkar Mon"
+      and first["google_maps_url"] == "https://maps.app.goo.gl/abc" and first["photos"] == 2
+      and isinstance(first["score"], int), ans)
+status, ans, found = search("Hanjan Coffee", maps=" https://maps.app.goo.gl/xyz ")
+check("11 the same Maps link comes first (score 100), then names", found == [("tvna_p_0003", "link"),
+      ("tvna_p_0001", "name")] and ans["places"][0]["score"] == 100 and ans["places"][0]["photos"] == 0, ans)
+status, ans, found = search("Unrelated", maps="https://maps.app.goo.gl/abc")
+check("11 a link match alone is enough", found == [("tvna_p_0001", "link")], ans)
+status, ans, found = search("coffee")
+check("11 one name inside another counts (3+ letters), best score first",
+      sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0003", "name")]
+      and ans["places"][0]["score"] >= ans["places"][1]["score"], ans)
+status, ans, found = search("Hanjan Coffee", "Tea Kingdom")
+check("11 several names: each one is searched", sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0002", "name")],
+      ans)
+status, ans, found = search("Kingdom Tea")
+check(f"11 a score of exactly {app.SEARCH_SCORE} is shown", found == [("tvna_p_0002", "name")]
+      and ans["places"][0]["score"] == app.SEARCH_SCORE, ans)
+status, ans, found = search("Tee Kingx")
+check(f"11 a score under {app.SEARCH_SCORE} is not", found == [], ans)
+status, ans, found = search("Ha Long Bay Seafood")
+check("11 a 2-letter name is not 'inside' a longer one", found == [], ans)
+status, ans, found = search("ហាងកាហ្វេ")
+check("11 a Khmer name; photos not a list -> null", found == [("tvna_p_0005", "name")]
+      and ans["places"][0]["photos"] is None, ans)
+for names, why in [((), "no name, no link"), (("",), "empty"), (("   ", "📍"), "spaces and only an emoji")]:
+    status, ans, found = search(*names, maps="")
+    check(f"11 {why}: 200, no places", status == 200 and found == [], (status, ans))
+many = WORK / "many"
+for n in range(12):
+    place_entry(f"tvna_p_{n + 1:04d}", f"Coffee Shop {n}", folder=many)
+server.places_dir = many
+status, ans, found = search("Coffee Shop")
+check(f"11 at most {app.SEARCH_LIMIT} places", status == 200 and len(found) == app.SEARCH_LIMIT, ans)
+server.places_dir = WORK / "no-places-yet"
+status, ans, found = search("Coffee Shop")
+check("11 no places folder yet: 200, no places", status == 200 and found == [], (status, ans))
+broken = WORK / "broken"
+broken.mkdir()
+(broken / "tvna_p_0009.json").write_text("{", encoding="utf-8")
+server.places_dir = broken
+status, ans, found = search("Coffee Shop")
+check("11 a broken place file: 422 naming it", status == 422 and "tvna_p_0009.json" in ans["error"], (status, ans))
+server.places_dir = PLACES
+status, ans, _ = call("/api/places", {}, method="POST")
+check("11 POST /api/places: 405", status == 405, (status, ans))
+
+clip10 = json.loads(P10.read_text())
+for stt, wanted, why in [({"transcript": "Hello there. Next stop is Tea Kingdom!\nបាទ ថ្ងៃ នេះ។"},
+                          [{"id": 0, "text": "Hello there."}, {"id": 1, "text": "Next stop is Tea Kingdom!"},
+                           {"id": 2, "text": "បាទ ថ្ងៃ នេះ។"}], "numbered as stage 4 gave them to Gemini"),
+                         ({"transcript": None}, [], "no transcript"), ({"transcript": "  "}, [], "empty transcript"),
+                         ("broken", [], "stt not {...}"), (None, [], "stt null")]:
+    clip10["stt"] = stt
+    P10.write_text(json.dumps(clip10), encoding="utf-8")
+    status, ans, _ = call("/api/clips/PP-010")
+    check(f"11 one clip's sentences: {why}", status == 200 and ans["segments"] == wanted, (status, ans))
+
 server.shutdown()
 server.server_close()
 sys.stderr = sys.__stderr__
@@ -288,7 +373,7 @@ log = LOG.getvalue()
 # 10. nothing leaks
 check("10 no Cloudinary key in any answer", not any(SECRET in s or "fake-key-123" in s for s in SEEN))
 check("10 the log has only method, route and code: no names or bodies", NAME not in log and "Evil" not in log
-      and "boom" not in log and "POST /api/clips/PP-002/places/1 200" in log and "error RuntimeError on GET" in log, log)
+      and "boom" not in log and "Hanjan" not in log and "POST /api/clips/PP-002/places/1 200" in log and "error RuntimeError on GET" in log, log)
 check("10 the server only listens on 127.0.0.1", server.server_address[0] == "127.0.0.1")
 check("10 offline: no connection outside this computer", OUTSIDE == [], OUTSIDE)
 check("10 no half-written (.part) file left", not list(WORK.rglob("*.part")))
