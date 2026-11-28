@@ -173,10 +173,9 @@ function transcript(segments, used) {
 function flagList(flags) {
   const known = flags.filter((f) => typeof f === "string");
   if (!known.length) return el("p", { class: "empty", text: t("page.no_flags") });
-  return el("dl", { class: "flags" }, ...known.flatMap((flag) => [
+  return el("dl", { class: "flags" }, ...known.map((flag) => el("div", { class: "notice" },
     el("dt", {}, el("code", { text: flag })),
-    el("dd", { text: `flag.${flag}` in TEXTS ? t(`flag.${flag}`) : t("flag.unknown") }),
-  ]));
+    el("dd", { text: `flag.${flag}` in TEXTS ? t(`flag.${flag}`) : t("flag.unknown") }))));
 }
 
 function problemList(problems) {
@@ -191,7 +190,7 @@ function sourceSide(data, place, info) {
   return el("div", { class: "source" },
     video ? el("p", {}, el("a", { href: video, target: "_blank", rel: "noopener noreferrer", text: t("page.open_video") })) : null,
     section(t("page.problems"), problemList(info.problems)),
-    info.next_step ? section(t("page.next_step"), el("p", { text: info.next_step })) : null,
+    info.next_step ? section(t("page.next_step"), el("p", { class: "notice", text: info.next_step })) : null,
     section(t("page.flags"), flagList(Array.isArray(place.flags) ? place.flags : [])),
     section(t("page.caption"), el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
     textOrNull(place.area_description) ? section(t("page.area_description"), el("p", { text: place.area_description })) : null,

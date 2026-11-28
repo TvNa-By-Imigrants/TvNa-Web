@@ -281,8 +281,16 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
   font-size: var(--text-sm);
 }
 
-.flags dt { margin-top: var(--space-2); }
-.flags dd { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.notice {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  font-size: var(--text-sm);
+}
+.flags code { font-weight: 600; color: var(--warn); }
+.flags dd { margin: var(--space-1) 0 0; }
 
 .transcript {
   list-style: none;
