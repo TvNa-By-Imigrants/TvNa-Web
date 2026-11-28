@@ -6,66 +6,65 @@
   <title data-text="help.title">TvNa review</title>
   <link rel="stylesheet" href="style.css">
   <script src="common.js" defer></script>
-  <script src="app.js" defer></script>
   <script src="help.js" defer></script>
 </head>
-<body data-page="help">
+<body>
   <header class="top">
     <h1 data-text="help.title"></h1>
     <a href="/" data-text="help.back"></a>
   </header>
   <div id="alert" class="alert" role="alert" hidden></div>
   <main class="tutorial" aria-busy="true">
-    <p data-text="help.intro"></p>
+    <p class="hint" data-text="help.intro"></p>
 
-    <section class="block">
-      <h2 data-text="help.demo_heading"></h2>
-      <p class="hint" data-text="help.demo_hint"></p>
-      <div class="layout demo">
-        <aside class="list">
-          <h2 data-text="page.list_heading"></h2>
-          <fieldset class="filters">
-            <legend data-text="page.filter_label"></legend>
-            <div id="filters" class="chips"></div>
-          </fieldset>
-          <fieldset class="range">
-            <legend data-text="page.range_label"></legend>
-            <label for="range-from" data-text="page.range_from"></label>
-            <input id="range-from" type="number" value="2">
-            <label for="range-to" data-text="page.range_to"></label>
-            <input id="range-to" type="number" value="40">
-          </fieldset>
-          <div id="clips" class="clips"></div>
-        </aside>
-        <section id="detail" class="detail"></section>
-      </div>
-    </section>
+    <div class="mindmap">
+      <p class="map-center" data-text="help.map.center"></p>
 
-    <section class="block">
-      <h2 data-text="help.steps_heading"></h2>
-      <ol class="steps">
-        <li data-text="help.step_range"></li>
-        <li data-text="help.step_read"></li>
-        <li data-text="help.step_name"></li>
-        <li data-text="help.step_maps"></li>
-        <li data-text="help.step_district"></li>
-        <li data-text="help.step_same"></li>
-        <li data-text="help.step_decide"></li>
-      </ol>
-    </section>
+      <section class="map-branch">
+        <h2><span class="map-num">1</span> <span data-text="help.map.find"></span></h2>
+        <ul>
+          <li><strong data-text="help.map.filters"></strong> <span data-text="help.map.filters_note"></span></li>
+          <li><strong data-text="page.range_label"></strong> <span data-text="help.map.range_note"></span></li>
+          <li><strong data-text="help.map.open"></strong> <span data-text="help.map.open_note"></span></li>
+        </ul>
+      </section>
 
-    <section class="block">
-      <h2 data-text="help.buttons_heading"></h2>
-      <dl class="terms">
-        <dt data-text="page.verify"></dt><dd data-text="help.verify"></dd>
-        <dt data-text="page.hold"></dt><dd data-text="help.hold"></dd>
-        <dt data-text="page.reject"></dt><dd data-text="help.reject"></dd>
-        <dt data-text="page.save_next"></dt><dd data-text="help.save_next"></dd>
-      </dl>
-    </section>
+      <section class="map-branch">
+        <h2><span class="map-num">2</span> <span data-text="help.map.read"></span></h2>
+        <ul>
+          <li><strong data-text="page.caption"></strong> <span data-text="help.map.caption_note"></span></li>
+          <li><strong data-text="page.transcript"></strong> <span data-text="help.map.transcript_note"></span></li>
+          <li><strong data-text="page.flags"></strong> <span data-text="help.map.flags_note"></span></li>
+          <li><strong data-text="page.problems"></strong> <span data-text="help.map.problems_note"></span></li>
+          <li><strong data-text="page.next_step"></strong> <span data-text="help.map.next_note"></span></li>
+        </ul>
+      </section>
 
-    <section class="block">
-      <h2 data-text="help.flags_heading"></h2>
+      <section class="map-branch">
+        <h2><span class="map-num">3</span> <span data-text="help.map.fix"></span></h2>
+        <ul>
+          <li><strong data-text="page.place_name"></strong> <span data-text="help.map.name_note"></span></li>
+          <li><strong data-text="page.area"></strong> <span data-text="help.map.area_note"></span></li>
+          <li><strong data-text="page.maps"></strong> <span data-text="help.map.maps_note"></span></li>
+          <li><strong data-text="help.map.same"></strong> <span data-text="help.map.same_note"></span></li>
+        </ul>
+      </section>
+
+      <section class="map-branch">
+        <h2><span class="map-num">4</span> <span data-text="help.map.decide"></span></h2>
+        <ul>
+          <li><strong data-text="page.verify"></strong> <span data-text="help.map.verify_note"></span></li>
+          <li><strong data-text="page.hold"></strong> <span data-text="help.map.hold_note"></span></li>
+          <li><strong data-text="page.reject"></strong> <span data-text="help.map.reject_note"></span></li>
+          <li><strong data-text="page.save_next"></strong> <span data-text="help.map.save_note"></span></li>
+        </ul>
+      </section>
+    </div>
+
+    <h2 class="more-heading" data-text="help.more"></h2>
+
+    <details>
+      <summary data-text="help.flags_heading"></summary>
       <dl class="terms">
         <dt><code>name_from_caption</code></dt><dd data-text="flag.name_from_caption"></dd>
         <dt><code>asr_spelling_or_uncertain_name</code></dt><dd data-text="flag.asr_spelling_or_uncertain_name"></dd>
@@ -76,23 +75,23 @@
         <dt><code>no_place_name</code></dt><dd data-text="flag.no_place_name"></dd>
         <dt><code>name_is_tag</code></dt><dd data-text="flag.name_is_tag"></dd>
       </dl>
-    </section>
+    </details>
 
-    <section class="block">
-      <h2 data-text="help.trouble_heading"></h2>
+    <details>
+      <summary data-text="help.trouble_heading"></summary>
       <dl class="terms">
         <dt data-text="help.trouble_changed_q"></dt><dd data-text="help.trouble_changed_a"></dd>
         <dt data-text="help.trouble_verify_q"></dt><dd data-text="help.trouble_verify_a"></dd>
         <dt data-text="help.trouble_other_q"></dt><dd data-text="help.trouble_other_a"></dd>
         <dt data-text="help.trouble_down_q"></dt><dd data-text="help.trouble_down_a"></dd>
       </dl>
-    </section>
+    </details>
 
-    <section class="block">
-      <h2 data-text="help.after_heading"></h2>
+    <details>
+      <summary data-text="help.after_heading"></summary>
       <p data-text="help.after"></p>
       <pre><code>python stage5b_validate_clips.py data/clips/*.json</code></pre>
-    </section>
+    </details>
   </main>
 </body>
 </html>

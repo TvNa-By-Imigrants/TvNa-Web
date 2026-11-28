@@ -133,8 +133,8 @@ function readRange() {
 
 // --- one place: what the video says ---
 
-function section(key, ...kids) {
-  return el("section", { class: "block", "data-part": key }, el("h3", { text: t(`page.${key}`) }), ...kids);
+function section(title, ...kids) {
+  return el("section", { class: "block" }, el("h3", { text: title }), ...kids);
 }
 
 function transcript(segments, used) {
@@ -164,13 +164,13 @@ function sourceSide(data, place, info) {
   const video = typeof source.url === "string" && source.url.startsWith("https://") ? source.url : null;
   return el("div", { class: "source" },
     video ? el("p", {}, el("a", { href: video, target: "_blank", rel: "noopener noreferrer", text: t("page.open_video") })) : null,
-    section("problems", problemList(info.problems)),
-    info.next_step ? section("next_step", el("p", { text: info.next_step })) : null,
-    section("flags", flagList(Array.isArray(place.flags) ? place.flags : [])),
-    section("caption", el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
-    textOrNull(place.area_description) ? section("area_description", el("p", { text: place.area_description })) : null,
-    textOrNull(place.evidence_text) ? section("evidence", el("blockquote", { text: place.evidence_text })) : null,
-    section("transcript", el("p", { class: "hint", text: t("page.transcript_hint") }),
+    section(t("page.problems"), problemList(info.problems)),
+    info.next_step ? section(t("page.next_step"), el("p", { text: info.next_step })) : null,
+    section(t("page.flags"), flagList(Array.isArray(place.flags) ? place.flags : [])),
+    section(t("page.caption"), el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
+    textOrNull(place.area_description) ? section(t("page.area_description"), el("p", { text: place.area_description })) : null,
+    textOrNull(place.evidence_text) ? section(t("page.evidence"), el("blockquote", { text: place.evidence_text })) : null,
+    section(t("page.transcript"), el("p", { class: "hint", text: t("page.transcript_hint") }),
       transcript(data.segments || [], place.segment_ids)));
 }
 
@@ -377,18 +377,6 @@ function parseHash() {
   return m ? { clipId: m[1], number: Number(m[2]) } : null;
 }
 
-function showPlace(data, open) {
-  const place = data.clip.fields[open.number - 1];
-  const info = data.places[open.number - 1];
-  $("detail").replaceChildren(
-    el("h2", { text: t("page.place_of", { clip_id: open.clipId, number: open.number, count: data.places.length }) }),
-    el("p", {}, el("span", { class: `badge badge-${info.group}`, text: t(`page.group.${info.group}`) }),
-      ` ${t("page.status", { status: place.verification_status ?? "null" })}`),
-    el("div", { class: "columns" }, sourceSide(data, place, info), placeForm(place)));
-  state.initial = formValues();
-  formChanged();
-}
-
 async function openPlace(open, again = false) {
   const detail = $("detail");
   if (!open) {
@@ -404,9 +392,16 @@ async function openPlace(open, again = false) {
   try {
     const data = await api(`/api/clips/${open.clipId}`);
     const place = data.clip.fields[open.number - 1];
+    const info = data.places[open.number - 1];
     if (!place || typeof place !== "object") throw new ApiError(404, t("review.no_place", { number: open.number, count: data.clip.fields.length }));
     state.form = data;
-    showPlace(data, open);
+    detail.replaceChildren(
+      el("h2", { text: t("page.place_of", { clip_id: open.clipId, number: open.number, count: data.places.length }) }),
+      el("p", {}, el("span", { class: `badge badge-${info.group}`, text: t(`page.group.${info.group}`) }),
+        ` ${t("page.status", { status: place.verification_status ?? "null" })}`),
+      el("div", { class: "columns" }, sourceSide(data, place, info), placeForm(place)));
+    state.initial = formValues();
+    formChanged();
     if (state.flash) {
       showMessage(state.flash.text, state.flash.kind);
       state.flash = null;
@@ -447,4 +442,4 @@ async function start() {
   }
 }
 
-if (document.body.dataset.page === "review") start();
+start();
