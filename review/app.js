@@ -322,7 +322,7 @@ function placeForm(place) {
       el("p", { class: "hint", text: t("page.same_hint") }),
       el("div", { id: "same-results" }),
       el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
-    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { hintKey: "page.note_hint" }),
+    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, hintKey: "page.note_hint" }),
     field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true }),
     el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
     el("div", { class: "actions" },
@@ -333,6 +333,7 @@ function placeForm(place) {
     el("div", { id: "message", class: "message", role: "status" }));
   form.querySelector("#f-alt").value = (Array.isArray(place.place_name_alt) ? place.place_name_alt : [])
     .filter((n) => typeof n === "string").join("\n");
+  form.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
   form.addEventListener("input", formChanged);
   form.querySelector("#f-reviewer").addEventListener("change", (e) => remember(STORE.name, e.target.value));
   return form;

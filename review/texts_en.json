@@ -112,7 +112,7 @@
   "page.flags": "Flags",
   "page.no_flags": "No flags.",
   "page.form_heading": "Your review",
-  "page.required": "* needed to verify",
+  "page.required": "* needed to verify (Note: needed to hold back)",
   "page.place_name": "Place name",
   "page.place_name_hint": "Wrong spelling? Type the right name here.",
   "page.use_name": "Use “{name}”",
