@@ -60,6 +60,7 @@
   "api.wrong_method": "This address doesn't take {method}.",
   "api.bad_id": "That is not a clip id. Clip ids look like PP-002.",
   "api.no_clip": "There is no clip {clip_id} in {folder}. Check the id, or git pull.",
+  "api.broken_clip": "{file} is broken near line {line}, column {column}: a comma or quote is probably missing. Fix it, or git pull.",
   "api.not_clip": "{file} is not a clip file (no clip_id or fields). Fix it (or git pull).",
   "api.not_a_place": "a place in fields is not an object {{...}}",
   "api.bad_length": "The request has a wrong Content-Length. Nothing saved.",

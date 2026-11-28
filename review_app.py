@@ -80,6 +80,8 @@ def caption_start(clip: dict):
 def clip_summary(path: Path, areas) -> dict:
     try:
         clip = load_json(path)
+    except json.JSONDecodeError as e:
+        return {"clip_id": path.stem, "error": tr.text("api.broken_clip", file=path.name, line=e.lineno, column=e.colno)}
     except (OSError, ValueError) as e:
         return {"clip_id": path.stem, "error": tr.text("review.cant_read", file=display_path(path), reason=e)}
     if not isinstance(clip, dict):

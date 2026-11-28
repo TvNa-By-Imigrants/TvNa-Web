@@ -97,7 +97,7 @@ async function checkClips() {
   const mine = state.clips.filter((c) => inRange(c.clip_id));
   const counts = groupCounts();
   const notYet = mine.filter((c) => c.places === null && !c.error).length;
-  const lines = mine.flatMap((clip) => (clip.error ? [el("li", { text: `${clip.clip_id}: ${clip.error}` })]
+  const lines = mine.flatMap((clip) => (clip.error ? [el("li", { text: clip.error })]
     : (clip.places || []).filter((p) => p.group === "problems").map((p) => problemLine(clip, p))));
   box.replaceChildren(
     el("p", { text: t("page.check_summary", { ...counts, not_yet: notYet }) }),
