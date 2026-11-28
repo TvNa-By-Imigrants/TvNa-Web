@@ -4,6 +4,17 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-28: The review page runs only on this computer
+
+**Decision:** `review_app.py` uses Python's own `http.server` and listens on 127.0.0.1 only.
+
+- It refuses any request whose `Host` or `Origin` is not this page, and any POST that isn't JSON.
+- Saves go through `tvna_review.save_review`.
+- A file changed since it was opened gets HTTP 409. A clip that can't be reviewed (broken file, stage 4 not run) gets 422.
+- The log holds only the method, the route and the code.
+
+**Why:** other websites open in the same browser must not be able to read or change the clips, and the Cloudinary key never leaves the server.
+
 ## 2026-11-28: Each person cleans, matches and photographs their own range of clips
 
 **Decision:** the team splits the clips in ranges of whole tens (e.g. A: `PP-001`–`PP-039`, B: `PP-040`–`PP-079`). Each person reviews (5b) and matches (5c) only their range, so a shell pattern picks it (`data/clips/PP-0[4-7]?.json`). 5c still runs one person at a time. Each person photographs (5d) the new places from their own 5c report; older places with no photo are shared out in the team chat. One person runs stage 6 after everyone has pushed.

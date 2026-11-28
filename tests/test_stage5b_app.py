@@ -1,0 +1,299 @@
+"""Offline checks for the review page's server (review_app.py): every route with good and bad input, only this
+computer, size and JSON limits, 409 on a stale version, saving twice changes nothing, no secret or name leaks."""
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PIPE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PIPE))
+
+OUTSIDE = []
+real_connect = socket.socket.connect
+def local_only(self, address):
+    if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1", "localhost"):
+        OUTSIDE.append(address)
+        raise OSError("test: no internet")
+    return real_connect(self, address)
+socket.socket.connect = local_only
+
+SECRET = "fake-secret-7f3a9c"
+os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-key-123",
+                  CLOUDINARY_API_SECRET=SECRET)
+
+import review_app as app  # noqa: E402
+import tvna_review as tr  # noqa: E402
+from tvna_common import CATEGORIES, load_areas  # noqa: E402
+
+WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
+CLIPS, STATIC = WORK / "clips", WORK / "review"
+AREAS = load_areas(PIPE / "data/reference/areas.json")
+DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
+NAME = "Dara Testname"
+
+results = []
+def check(name, cond, detail=""):
+    results.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"\n     {detail}"))
+
+def place(**over):
+    p = json.loads((PIPE / "templates/tvna_clip_place_template.json").read_text(encoding="utf-8"))
+    p.update(place_name="Hanjan Coffee", category="restaurant", speaker_opinion="Great Korean food.",
+             completeness=0.67, missing_fields=["area"], verification_status="needs_review", flags=["name_from_caption"])
+    p.update(over)
+    return p
+
+def clip_file(name, places, folder=CLIPS, caption="A long caption " * 20):
+    c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
+    c["clip_id"] = name
+    c["source"]["caption"] = caption
+    c["fields"] = places
+    path = folder / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+P2 = clip_file("PP-002", [place(), place(place_name="Old Shop", verification_status="rejected"),
+                          place(place_name="Bad Area", area="BKK1")])
+clip_file("PP-003", None)
+(CLIPS / "PP-004.json").write_text('{"clip_id": "PP-004",}', encoding="utf-8")
+clip_file("PP-005", ["not a place"], caption=None)
+clip_file("PP-010", [place(place_name="Ten")])
+clip_file("PP-006", [place()], folder=CLIPS / "duplicates")
+clip_file("PP-abc", [place()])
+clip_file("notes", [place()])
+STATIC.mkdir()
+(STATIC / "index.html").write_text("<!doctype html><title>TvNa review</title>", encoding="utf-8")
+(STATIC / "style.css").write_text("body{}", encoding="utf-8")
+(STATIC / "tool.py").write_text("print('no')", encoding="utf-8")
+(WORK / "secret.json").write_text('{"secret": true}', encoding="utf-8")
+(STATIC / "link.json").symlink_to(WORK / "secret.json")
+
+LOG = io.StringIO()
+sys.stderr = LOG
+server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC)
+PORT = server.server_port
+threading.Thread(target=server.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{PORT}"
+SEEN = []
+
+def call(path, body=None, headers=None, raw=None, method=None):
+    """(status, answer as JSON or bytes, headers). body is sent as JSON; raw as bytes."""
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    head = {"Content-Type": "application/json"} if data is not None else {}
+    head.update(headers or {})
+    request = urllib.request.Request(BASE + path, data=data, headers=head, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as r:
+            status, content, got = r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        status, content, got = e.code, e.read(), e.headers
+    SEEN.append(content.decode("utf-8", "replace") + str(got))
+    try:
+        return status, json.loads(content), got
+    except ValueError:
+        return status, content, got
+
+def version(path):
+    return tr.file_version(Path(path).read_bytes())
+
+def save(clip_id, number, changes, ver, **kw):
+    return call(f"/api/clips/{clip_id}/places/{number}", {"version": ver, "changes": changes}, **kw)
+
+# 1. list
+status, ans, head = call("/api/clips")
+clips = {c["clip_id"]: c for c in ans["clips"]} if status == 200 else {}
+check("1 list: only PP-NNN files straight in the folder, in number order (not duplicates/, PP-abc, notes)",
+      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010"], ans)
+c2 = clips.get("PP-002", {})
+check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
+check("1 list: each place with number, name, status, group and problem count",
+      [(p["number"], p["place_name"], p["verification_status"], p["group"]) for p in c2["places"]]
+      == [(1, "Hanjan Coffee", "needs_review", "to_review"), (2, "Old Shop", "rejected", "rejected"),
+          (3, "Bad Area", "needs_review", "problems")] and c2["places"][2]["problems"] == 1
+      and c2["places"][0]["problems"] == 0, c2)
+check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is None, clips["PP-003"])
+check("1 list: broken file -> an error for that clip, the rest still listed",
+      "Can't read" in clips["PP-004"]["error"] and "PP-004.json" in clips["PP-004"]["error"], clips["PP-004"])
+check("1 list: a place that is not {...} -> problems; no caption -> null",
+      clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
+                                     "group": "problems", "problems": 1}] and clips["PP-005"]["caption"] is None,
+      clips["PP-005"])
+check("1 answers are JSON, not cached, with safe headers",
+      head["Content-Type"] == "application/json; charset=utf-8" and head["Cache-Control"] == "no-store"
+      and head["X-Content-Type-Options"] == "nosniff" and "default-src 'self'" in head["Content-Security-Policy"], head)
+
+# 2. one clip
+status, ans, _ = call("/api/clips/PP-002")
+check("2 one clip: the whole file and its version", status == 200 and ans["clip"] == json.loads(P2.read_text())
+      and ans["version"] == version(P2), (status, ans))
+check("2 one clip: each place's group, problems and next step", [p["number"] for p in ans["places"]] == [1, 2, 3]
+      and ans["places"][0]["group"] == "to_review" and "fill area" in ans["places"][0]["next_step"]
+      and ans["places"][1]["next_step"] is None and "BKK1" in ans["places"][2]["problems"][0], ans["places"])
+for clip_id in ["PP-abc", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
+    status, ans, _ = call(f"/api/clips/{clip_id}")
+    check(f"2 bad id {clip_id!r}: 404", status == 404 and "not a clip id" in ans["error"], (status, ans))
+for clip_id, why in [("PP-099", "no file"), ("PP-006", "only in duplicates/")]:
+    status, ans, _ = call(f"/api/clips/{clip_id}")
+    check(f"2 {clip_id} ({why}): 404", status == 404 and f"There is no clip {clip_id}" in ans["error"], (status, ans))
+for clip_id, wanted in [("PP-004", "Can't read"), ("PP-003", "has no places yet")]:
+    status, ans, _ = call(f"/api/clips/{clip_id}")
+    check(f"2 {clip_id} can't be reviewed: 422 with the reason", status == 422 and wanted in ans["error"], (status, ans))
+
+# 3. save
+ver = version(P2)
+status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "sub_category": ""}, ver)
+saved = json.loads(P2.read_text())["fields"][0]
+check("3 save: 200, cleaned values saved, the new version and the place sent back",
+      status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
+      and saved["sub_category"] is None and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
+check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
+      ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
+raw = P2.read_bytes()
+status, ans, _ = save("PP-002", 1, {"area": "Chamkar Mon", "cleaned_by": NAME}, version(P2))
+check("3 saving the same again: saved false, the file not written", status == 200 and ans["saved"] is False
+      and P2.read_bytes() == raw and ans["version"] == version(P2), (status, ans))
+status, ans, _ = save("PP-002", 1, {"place_name": "Too Late"}, ver)
+check("3 an old version: 409, nothing saved", status == 409 and "changed since you opened it" in ans["error"]
+      and P2.read_bytes() == raw, (status, ans))
+for number, changes, wanted in [(1, {"area": "BKK1"}, "is not one of the 14 districts"),
+                                (1, {"flags": []}, "can't be changed here"),
+                                (1, {"verification_status": "verified"}, "Can't verify yet"),
+                                (9, {"place_name": "x"}, "There is no place 9"),
+                                (1, ["place_name"], "The changes must be")]:
+    status, ans, _ = save("PP-002", number, changes, version(P2))
+    check(f"3 refused {changes} on place {number}: 400, nothing saved", status == 400 and wanted in ans["error"]
+          and P2.read_bytes() == raw, (status, ans))
+for body, why in [({"changes": {}}, "no version"), ({"version": 5, "changes": {}}, "version not text"),
+                  ({"version": version(P2)}, "no changes"), (["x"], "not {...}")]:
+    status, ans, _ = call("/api/clips/PP-002/places/1", body)
+    check(f"3 bad body ({why}): 400", status == 400 and "Send {" in ans["error"] and P2.read_bytes() == raw, (status, ans))
+for data, why in [(b'{"version": "x",}', "broken JSON"), (b"\xff\xfe", "not UTF-8"), (b"", "empty")]:
+    status, ans, _ = call("/api/clips/PP-002/places/1", raw=data)
+    check(f"3 {why}: 400", status == 400 and "not valid JSON" in ans["error"] and P2.read_bytes() == raw, (status, ans))
+status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": str(app.MAX_BODY + 1)})
+check("3 a body over 64 KB: 413, nothing read or saved", status == 413 and "too big" in ans["error"]
+      and P2.read_bytes() == raw, (status, ans))
+status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": "-1"})
+check("3 a wrong Content-Length: 400", status == 400 and "Content-Length" in ans["error"], (status, ans))
+status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"x" * app.MAX_BODY)
+check("3 a body of exactly 64 KB is read (then refused as bad JSON)", status == 400 and "not valid JSON" in ans["error"],
+      (status, ans))
+for ctype in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]:
+    status, ans, _ = save("PP-002", 1, {"place_name": "Form"}, version(P2), headers={"Content-Type": ctype})
+    check(f"3 POST as {ctype.split(';')[0]}: 403, nothing saved", status == 403 and "as JSON" in ans["error"]
+          and P2.read_bytes() == raw, (status, ans))
+for clip_id, code in [("PP-abc", 404), ("PP-099", 404), ("PP-006", 404)]:
+    status, ans, _ = save(clip_id, 1, {"place_name": "x"}, "x")
+    check(f"3 save to {clip_id}: {code}", status == code, (status, ans))
+check("3 nothing written in duplicates/", json.loads((CLIPS / "duplicates/PP-006.json").read_text())["fields"][0]
+      ["place_name"] == "Hanjan Coffee")
+
+# 4. two people saving the same place at the same moment
+real_save = tr.save_json
+def slow_save(path, data):
+    time.sleep(0.3)
+    real_save(path, data)
+tr.save_json = slow_save
+P10, ver10, answers = CLIPS / "PP-010.json", version(CLIPS / "PP-010.json"), []
+threads = [threading.Thread(target=lambda n=n: answers.append(save("PP-010", 1, {"place_name": n}, ver10)))
+           for n in ("From A", "From B")]
+for th in threads:
+    th.start()
+for th in threads:
+    th.join()
+tr.save_json = real_save
+check("4 two saves at once with the same version: one 200, the other 409",
+      sorted(a[0] for a in answers) == [200, 409]
+      and json.loads(P10.read_text())["fields"][0]["place_name"] in ("From A", "From B"), answers)
+
+# 5. routes and methods
+for path, method, code in [("/api/nope", "GET", 404), ("/api/clips/PP-002/places/x", "POST", 404),
+                           ("/api/clips/PP-002/places/12345", "POST", 404), ("/api/clips/PP-002/places/1", "GET", 405),
+                           ("/api/clips", "POST", 405), ("/api/texts", "POST", 405), ("/index.html", "POST", 405)]:
+    status, ans, _ = call(path, {} if method == "POST" else None, method=method)
+    check(f"5 {method} {path}: {code}", status == code and isinstance(ans, dict) and ans.get("error"), (status, ans))
+status, ans, _ = call("/api/texts")
+check("5 texts: the same as review/texts_en.json", status == 200
+      and ans == json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8")))
+status, ans, _ = call("/api/choices")
+check("5 choices: districts, categories, the statuses a person may set", status == 200 and ans["areas"] == AREAS
+      and ans["categories"] == CATEGORIES and ans["statuses"] == ["verified", "needs_review", "rejected"], ans)
+
+# 6. only this computer
+for headers, why in [({"Host": "evil.example"}, "another Host"), ({"Host": f"evil.example:{PORT}"}, "rebound name"),
+                     ({"Host": f"127.0.0.1:{PORT + 1}"}, "another port"), ({"Origin": "http://evil.example"}, "Origin"),
+                     ({"Origin": "null"}, "Origin null"), ({"Origin": f"https://127.0.0.1:{PORT}"}, "https Origin"),
+                     ({"Origin": f"http://127.0.0.1:{PORT}.evil.example"}, "lookalike Origin")]:
+    for path in ["/api/clips", "/index.html"]:
+        status, ans, _ = call(path, headers=headers)
+        check(f"6 GET {path} with {why}: 403", status == 403 and "only answers on this computer" in ans["error"],
+              (status, ans))
+    status, ans, _ = save("PP-002", 1, {"place_name": "Evil"}, version(P2), headers=headers)
+    check(f"6 POST with {why}: 403, nothing saved", status == 403 and P2.read_bytes() == raw, (status, ans))
+for headers in [{"Host": f"localhost:{PORT}"}, {"Origin": f"http://127.0.0.1:{PORT}"},
+                {"Host": f"LOCALHOST:{PORT}", "Origin": f"http://localhost:{PORT}"}]:
+    status, _, _ = call("/api/clips", headers=headers)
+    check(f"6 this page ({headers}): 200", status == 200, status)
+status, ans, _ = save("PP-002", 2, {"notes": "from the page"}, version(P2), headers={"Origin": f"http://127.0.0.1:{PORT}"})
+check("6 POST from this page's Origin: saved", status == 200 and ans["saved"], (status, ans))
+
+# 7. static files
+status, content, head = call("/")
+check("7 / -> review/index.html as HTML", status == 200 and b"TvNa review" in content
+      and head["Content-Type"] == "text/html; charset=utf-8", (status, content))
+status, content, head = call("/style.css")
+check("7 /style.css as CSS", status == 200 and content == b"body{}" and head["Content-Type"].startswith("text/css"))
+for path in ["/../secret.json", "/%2e%2e/secret.json", "/..%2fsecret.json", "/%2e%2e%2f%2e%2e/review_app.py",
+             "/tool.py", "/missing.js", "/%00index.html", "/..\\secret.json", "/" + str(WORK / "secret.json"),
+             "//etc/passwd", "/link.json"]:
+    status, ans, _ = call(path)
+    check(f"7 {path}: 404", status == 404 and isinstance(ans, dict) and "secret" not in json.dumps(ans), (status, ans))
+
+# 8. a crash in one request
+real_check = app.check_place
+def broken(place, areas):
+    raise RuntimeError(f"boom {NAME}")
+app.check_place = broken
+status, ans, _ = call("/api/clips/PP-010")
+app.check_place = real_check
+check("8 an unexpected error: 500, a plain message, no details", status == 500
+      and "Something went wrong" in ans["error"] and NAME not in json.dumps(ans), (status, ans))
+status, _, _ = call("/api/clips")
+check("8 the server still answers after it", status == 200)
+
+# 9. command line
+answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", str(PORT), "--clips-dir", str(CLIPS)],
+                        capture_output=True, text=True, timeout=30)
+check("9 port busy: says so and how to pick another", answer.returncode != 0 and f"Port {PORT} is busy" in answer.stderr
+      and f"--port {PORT + 1}" in answer.stderr, answer)
+answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", "0", "--clips-dir", str(WORK / "none")],
+                        capture_output=True, text=True, timeout=30)
+check("9 no clips folder: says so", answer.returncode != 0 and "There is no clips folder" in answer.stderr, answer)
+
+server.shutdown()
+server.server_close()
+sys.stderr = sys.__stderr__
+log = LOG.getvalue()
+
+# 10. nothing leaks
+check("10 no Cloudinary key in any answer", not any(SECRET in s or "fake-key-123" in s for s in SEEN))
+check("10 the log has only method, route and code: no names or bodies", NAME not in log and "Evil" not in log
+      and "boom" not in log and "POST /api/clips/PP-002/places/1 200" in log and "error RuntimeError on GET" in log, log)
+check("10 the server only listens on 127.0.0.1", server.server_address[0] == "127.0.0.1")
+check("10 offline: no connection outside this computer", OUTSIDE == [], OUTSIDE)
+check("10 no half-written (.part) file left", not list(WORK.rglob("*.part")))
+check("10 data/ not touched", {q: q.stat().st_mtime_ns for q in (PIPE / "data").rglob("*") if q.is_file()} == DATA_BEFORE)
+
+print(f"\n{sum(results)}/{len(results)} passed")
+shutil.rmtree(WORK, ignore_errors=True)
+sys.exit(0 if all(results) else 1)

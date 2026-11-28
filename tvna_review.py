@@ -265,6 +265,10 @@ class ReviewError(Exception):
     """The review can't be saved. The message says why; the clip file is not changed."""
 
 
+class StaleVersion(ReviewError):
+    """The clip file changed since the person opened it."""
+
+
 def file_version(raw: bytes) -> str:
     """A short fingerprint of a file as it was read; a save with an older one is refused."""
     return hashlib.sha256(raw).hexdigest()[:16]
@@ -329,7 +333,7 @@ def save_review(path: Path, number: int, changes: dict, version: str, areas: Lis
     with file_lock(path):
         raw, clip = read_clip(path)
         if version != file_version(raw):
-            raise ReviewError(text("review.changed", file=display_path(Path(path))))
+            raise StaleVersion(text("review.changed", file=display_path(Path(path))))
         places = clip["fields"]
         if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= len(places) \
                 or not isinstance(places[number - 1], dict):
