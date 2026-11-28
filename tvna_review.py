@@ -322,7 +322,7 @@ def clean_review_value(key: str, value, areas: List[dict]):
 def save_review(path: Path, number: int, changes: dict, version: str, areas: List[dict]) -> dict:
     """Save a person's changes to place `number` (1 = the first) of a clip file. Refused when the file changed
     since `version`, when a value is not allowed, or when a verified place would have problems. A value sent back
-    unchanged is kept as it is; a missing key counts as null. Saving the same values again writes nothing.
+    unchanged is kept as it is; a field not in `changes` is not touched, and one missing from the file counts as null. Saving the same values again writes nothing.
     Returns {"version", "place", "problems", "saved"}."""
     if not isinstance(changes, dict):
         raise ReviewError(text("review.bad_changes"))
