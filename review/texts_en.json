@@ -39,5 +39,18 @@
   "checker.need_line": "{place_id}  \"{name}\"  {maps}",
   "checker.next_add": "Add photos: python stage5d_add_photo.py <place_id> <photo file or image link> --source \"Google Maps\" --credit \"<who posted it>\"",
   "checker.no_name": "(no name: add place_name)",
-  "checker.cant_read": "Can't read {reason}. Fix it (or git pull). Nothing changed."
+  "checker.cant_read": "Can't read {reason}. Fix it (or git pull). Nothing changed.",
+  "review.cant_read": "Can't read {file} ({reason}). Fix it (or git pull). Nothing changed.",
+  "review.no_fields": "{file} has no places yet (stage 4 hasn't run). Nothing changed.",
+  "review.changed": "{file} changed since you opened it (someone else saved, or git pull). Reload it and make your change again. Nothing saved.",
+  "review.no_place": "There is no place {number} in this clip (it has {count}). Nothing saved.",
+  "review.not_editable": "{field} can't be changed here. Nothing saved.",
+  "review.not_text": "{field} must be text. Nothing saved.",
+  "review.not_list": "{field} must be a list of names. Nothing saved.",
+  "review.bad_area": "{value} is not one of the 14 districts. Pick one from the list. Nothing saved.",
+  "review.bad_category": "{value} is not in the category list. Pick one from the list. Nothing saved.",
+  "review.bad_status": "{value} is not a status ({statuses}). Nothing saved.",
+  "review.not_ready": "Can't verify yet: {problems}. Fix these first. Nothing saved.",
+  "review.verified_problems": "This place is verified, but it would have problems: {problems}. Fix them, or set it back to needs_review. Nothing saved.",
+  "review.bad_changes": "The changes must be {{\"field\": value, ...}}. Nothing saved."
 }
