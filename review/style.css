@@ -32,8 +32,8 @@
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
-  --text-md: 1.0625rem;
-  --text-lg: 1.3125rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
   --list-width: 320px;
   --header-h: 52px;
   --read-width: 720px;
@@ -76,7 +76,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: var(--text-md) / 1.47 var(--font);
+  font: var(--text-sm) / 1.5 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -358,7 +358,7 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
   margin: 0 auto;
   padding: var(--space-5);
 }
-.tutorial > .hint { margin-bottom: var(--space-4); font-size: var(--text-lg); text-align: center; }
+.tutorial > .hint { margin-bottom: var(--space-4); font-size: var(--text-md); text-align: center; }
 
 .mindmap {
   position: relative;
@@ -447,10 +447,9 @@ details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
   .layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
   .list, .detail { padding: var(--space-4); }
   .list { position: static; max-height: 45vh; }
-  .detail > h2 { font-size: var(--text-lg); }
   .actions button { flex: 1 1 calc(50% - var(--space-2)); }
   .tutorial { padding: var(--space-5) var(--space-4); }
-  .tutorial > .hint { font-size: var(--text-md); text-align: left; margin-bottom: var(--space-5); }
+  .tutorial > .hint { text-align: left; margin-bottom: var(--space-5); }
 }
 
 @media (prefers-reduced-motion: reduce) {
