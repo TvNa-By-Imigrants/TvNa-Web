@@ -160,5 +160,15 @@
   "flag.asr_spelling_or_uncertain_name": "Gemini isn't sure of the name: maybe a speech-to-text spelling mistake. Check the spelling on Google Maps.",
   "flag.low_confidence_field": "Gemini isn't sure of the category, price or district. Check those.",
   "flag.area_not_in_areas_list": "Gemini gave an area that is not a district (it was added to the location text). Pick the district.",
-  "flag.unknown": "A flag this page doesn't know. See the field guide."
+  "flag.unknown": "A flag this page doesn't know. See the field guide.",
+  "page.help_icon": "?",
+  "page.help_label": "What is “{title}”?",
+  "page.help.problems": "Mistakes in this place's data, e.g. \"N/A\" instead of empty, or a district that isn't on the list. Same check as stage5b_validate_clips.py. \"No problems\" doesn't mean done: see Next step.",
+  "page.help.next_step": "What is still left to do before you can verify this place.",
+  "page.help.flags": "Warnings from stage 4 (Gemini and the code). Each one says what to check.",
+  "page.help.caption": "What the creator wrote under the TikTok video. Names are usually spelled right here.",
+  "page.help.area_description": "Where the place is, in the words of the video or the caption. Use it to pick the district.",
+  "page.help.evidence": "The exact words from the transcript or the caption that name this place.",
+  "page.help.transcript": "What is said in the video, cut into numbered sentences. The highlighted ones are about this place.",
+  "page.help.same_heading": "Places that 5c already made and that may be this same shop. Same shop? Use its Maps link, so it isn't made twice."
 }
