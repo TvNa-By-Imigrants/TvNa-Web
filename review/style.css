@@ -286,8 +286,6 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 
 .transcript {
   list-style: none;
-  max-height: 60vh;
-  overflow: auto;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
   background: var(--bg);
