@@ -201,12 +201,12 @@ function sourceSide(data, place, info) {
 
 // --- one place: the form ---
 
-function field(id, labelKey, control, { required = false, hintKey = null } = {}) {
-  const hintId = hintKey ? `${id}-hint` : null;
-  if (hintId) control.setAttribute("aria-describedby", hintId);
+function field(id, labelKey, control, { required = false, placeholderKey = null, aside = null } = {}) {
+  if (placeholderKey) control.placeholder = t(placeholderKey);
   return el("div", { class: "field" },
-    el("label", { for: id }, t(labelKey), required ? el("span", { class: "req", "aria-hidden": "true", text: " *" }) : null),
-    hintKey ? el("p", { id: hintId, class: "hint", text: t(hintKey) }) : null,
+    el("div", { class: "label-row" },
+      el("label", { for: id }, t(labelKey), required ? el("span", { class: "req", "aria-hidden": "true", text: " *" }) : null),
+      aside),
     control);
 }
 
@@ -306,24 +306,26 @@ async function searchSame() {
 
 function placeForm(place) {
   const form = el("form", { class: "form", novalidate: true, onsubmit: (e) => e.preventDefault() },
-    el("h3", { text: t("page.form_heading") }),
-    el("p", { class: "hint" }, el("span", { class: "req", text: t("page.required") })),
+    el("div", { class: "form-head" },
+      el("h3", { text: t("page.form_heading") }),
+      el("span", { class: "hint req", text: t("page.required") })),
     field("f-name", "page.place_name", el("input", { id: "f-name", type: "text", autocomplete: "off",
-      value: place.place_name ?? "" }), { required: true, hintKey: "page.place_name_hint" }),
+      value: place.place_name ?? "" }), { required: true }),
     el("div", { id: "f-swaps", class: "row" }),
-    field("f-alt", "page.place_name_alt", el("textarea", { id: "f-alt", rows: "3" }), { hintKey: "page.place_name_alt_hint" }),
-    field("f-area", "page.area", areaSelect(place.area), { required: true }),
+    field("f-alt", "page.place_name_alt", el("textarea", { id: "f-alt", rows: "2" }), { placeholderKey: "page.place_name_alt_hint" }),
     field("f-maps", "page.maps", el("input", { id: "f-maps", type: "url", inputmode: "url", autocomplete: "off",
-      value: place.google_maps_url ?? "" }), { required: true, hintKey: "page.maps_hint" }),
-    el("p", {}, el("a", { id: "f-maps-search", class: "button-link", target: "_blank", rel: "noopener noreferrer",
-      text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } })),
-    el("section", { class: "block same-box" },
-      el("h4", { text: t("page.same_heading") }),
-      el("p", { class: "hint", text: t("page.same_hint") }),
-      el("div", { id: "same-results" }),
-      el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
-    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, hintKey: "page.note_hint" }),
-    field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true }),
+      value: place.google_maps_url ?? "" }), { required: true, placeholderKey: "page.maps_hint",
+      aside: el("a", { id: "f-maps-search", class: "aside-link", target: "_blank", rel: "noopener noreferrer",
+        text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } }) }),
+    el("section", { class: "same-box" },
+      el("div", { class: "label-row" },
+        el("h4", { text: t("page.same_heading") }),
+        el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
+      el("div", { id: "same-results" })),
+    el("div", { class: "pair" },
+      field("f-area", "page.area", areaSelect(place.area), { required: true }),
+      field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
+    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, placeholderKey: "page.note_hint" }),
     el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
     el("div", { class: "actions" },
       el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
