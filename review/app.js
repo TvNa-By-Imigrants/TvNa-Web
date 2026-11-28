@@ -326,13 +326,14 @@ function placeForm(place) {
       field("f-area", "page.area", areaSelect(place.area), { required: true }),
       field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
     field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, placeholderKey: "page.note_hint" }),
-    el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
-    el("div", { class: "actions" },
-      el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
-      el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
-      el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
-      el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })),
-    el("div", { id: "message", class: "message", role: "status" }));
+    el("div", { class: "form-foot" },
+      el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
+      el("div", { class: "actions" },
+        el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
+        el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
+        el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
+        el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })),
+      el("div", { id: "message", class: "message", role: "status" })));
   form.querySelector("#f-alt").value = (Array.isArray(place.place_name_alt) ? place.place_name_alt : [])
     .filter((n) => typeof n === "string").join("\n");
   form.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
@@ -424,9 +425,10 @@ async function openPlace(open, again = false) {
     if (!place || typeof place !== "object") throw new ApiError(404, t("review.no_place", { number: open.number, count: data.clip.fields.length }));
     state.form = data;
     detail.replaceChildren(
-      el("h2", { text: t("page.place_of", { clip_id: open.clipId, number: open.number, count: data.places.length }) }),
-      el("p", {}, el("span", { class: `badge badge-${info.group}`, text: t(`page.group.${info.group}`) }),
-        ` ${t("page.status", { status: place.verification_status ?? "null" })}`),
+      el("div", { class: "detail-head" },
+        el("h2", { text: t("page.place_of", { clip_id: open.clipId, number: open.number, count: data.places.length }) }),
+        el("p", {}, el("span", { class: `badge badge-${info.group}`, text: t(`page.group.${info.group}`) }),
+          ` ${t("page.status", { status: place.verification_status ?? "null" })}`)),
       el("div", { class: "columns" }, sourceSide(data, place, info), placeForm(place)));
     state.initial = formValues();
     formChanged();

@@ -34,7 +34,6 @@
   --text-sm: 0.875rem;
   --text-md: 1.0625rem;
   --text-lg: 1.3125rem;
-  --text-xl: 2.5rem;
   --list-width: 320px;
   --header-h: 52px;
   --read-width: 720px;
@@ -138,29 +137,29 @@ a:hover { text-decoration: underline; }
 .layout {
   display: grid;
   grid-template-columns: var(--list-width) minmax(0, 1fr);
-  gap: var(--space-5);
-  padding: var(--space-5);
+  gap: var(--space-4);
+  padding: var(--space-4);
   align-items: start;
 }
 
 .list, .detail {
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
 .list {
   position: sticky;
-  top: calc(var(--header-h) + var(--space-5));
-  max-height: calc(100vh - var(--header-h) - 2 * var(--space-5));
+  top: calc(var(--header-h) + var(--space-4));
+  max-height: calc(100vh - var(--header-h) - 2 * var(--space-4));
   overflow: auto;
 }
-.list > h2 { margin-bottom: var(--space-4); }
+.list > h2 { margin-bottom: var(--space-3); font-size: var(--text-lg); }
 
 fieldset {
   min-width: 0;
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-4);
   padding: 0;
   border: 0;
 }
@@ -255,16 +254,33 @@ button.danger { color: var(--bad); }
 
 .detail { scroll-margin-top: calc(var(--header-h) + var(--space-4)); }
 .detail:focus, .detail:focus-visible { box-shadow: none; }
-.detail > h2 { font-size: var(--text-xl); letter-spacing: -0.02em; }
+.detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+.detail-head h2 { margin: 0; font-size: var(--text-lg); }
+.detail-head p { margin: 0; font-size: var(--text-sm); color: var(--muted); }
 
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-6);
-  margin-top: var(--space-5);
+  gap: var(--space-5);
+  margin-top: var(--space-3);
+  align-items: start;
 }
 
-.block { margin-bottom: var(--space-5); }
+.block { margin-bottom: var(--space-4); }
+.block > h3 { margin-bottom: var(--space-1); }
+@media (min-width: 901px) {
+  .columns > .form {
+    position: sticky;
+    top: calc(var(--header-h) + var(--space-4));
+    /* short enough to fit under the place title before the page scrolls */
+    max-height: calc(100vh - var(--header-h) - 6 * var(--space-4));
+    overflow: auto;
+    padding: 0 var(--space-1);
+  }
+  .form-foot .actions button { padding-inline: var(--space-3); }
+  .form-foot { position: sticky; bottom: 0; padding-bottom: var(--space-2); background: var(--surface); }
+}
+.form-foot > .hint { margin: 0; }
 .hint { font-size: var(--text-sm); color: var(--muted); }
 .empty { color: var(--muted); }
 .error { color: var(--bad); }
@@ -328,6 +344,7 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 
 .message { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-3); font-size: var(--text-sm); }
+.message:empty { margin: 0; }
 .message.ok { color: var(--ok); }
 .message.error { color: var(--bad); }
 
@@ -339,9 +356,9 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 .tutorial {
   max-width: var(--page-width);
   margin: 0 auto;
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-5);
 }
-.tutorial > .hint { margin-bottom: var(--space-6); font-size: var(--text-lg); text-align: center; }
+.tutorial > .hint { margin-bottom: var(--space-4); font-size: var(--text-lg); text-align: center; }
 
 .mindmap {
   position: relative;
@@ -409,7 +426,7 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 .map-branch li strong { font-weight: 600; }
 .map-branch li span { color: var(--muted); }
 
-.more-heading { margin: var(--space-6) 0 var(--space-3); font-size: var(--text-sm); color: var(--muted); }
+.more-heading { margin: var(--space-5) 0 var(--space-3); font-size: var(--text-sm); color: var(--muted); }
 details { margin-bottom: var(--space-2); border-radius: var(--radius); background: var(--surface); }
 summary { display: flex; align-items: center; min-height: var(--tap); padding: var(--space-2) var(--space-4); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
 details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
