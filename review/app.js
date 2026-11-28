@@ -6,21 +6,9 @@ const STORE = { name: "tvna.reviewer", range: "tvna.range", filter: "tvna.filter
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 
 const state = {
-  texts: {}, choices: null, clips: [], filter: "all", range: { from: null, to: null },
+  choices: null, clips: [], filter: "all", range: { from: null, to: null },
   open: null, form: null, initial: null, busy: false, flash: null,
 };
-
-const $ = (id) => document.getElementById(id);
-
-function t(key, values = {}) {
-  const text = state.texts[key];
-  if (typeof text !== "string") return key;
-  return text.replace(/\{\{|\}\}|\{(\w+)\}/g, (m, name) => {
-    if (m === "{{") return "{";
-    if (m === "}}") return "}";
-    return name in values ? String(values[name]) : m;
-  });
-}
 
 function el(tag, props = {}, ...kids) {
   const node = document.createElement(tag);
@@ -46,34 +34,6 @@ function recall(key, fallback) {
   } catch {
     return fallback;
   }
-}
-
-class ApiError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function api(path, body) {
-  const options = body === undefined ? {}
-    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  let answer;
-  try {
-    answer = await fetch(path, options);
-  } catch {
-    throw new ApiError(0, t("page.offline"));
-  }
-  let data = null;
-  try { data = await answer.json(); } catch { /* not JSON: the message below */ }
-  if (!answer.ok) throw new ApiError(answer.status, data && data.error ? data.error : t("page.http_error", { code: answer.status }));
-  return data;
-}
-
-function showAlert(message) {
-  const box = $("alert");
-  box.textContent = message || "";
-  box.hidden = !message;
 }
 
 function textOrNull(value) {
@@ -173,18 +133,8 @@ function readRange() {
 
 // --- one place: what the video says ---
 
-function heading(tag, key) {
-  const title = t(`page.${key}`);
-  const help = `page.help.${key}`;
-  if (!(help in state.texts)) return el(tag, { text: title });
-  const id = `help-${key}`;
-  const button = el("button", { type: "button", class: "help-button", "aria-label": t("page.help_label", { title }),
-    "aria-describedby": id, text: t("page.help_icon"), onkeydown: (e) => { if (e.key === "Escape") e.currentTarget.blur(); } });
-  return el(tag, { class: "with-help" }, title, " ", button, el("span", { id, role: "tooltip", class: "tip", text: t(help) }));
-}
-
-function section(key, ...kids) {
-  return el("section", { class: "block" }, heading("h3", key), ...kids);
+function section(title, ...kids) {
+  return el("section", { class: "block" }, el("h3", { text: title }), ...kids);
 }
 
 function transcript(segments, used) {
@@ -199,7 +149,7 @@ function flagList(flags) {
   if (!known.length) return el("p", { class: "empty", text: t("page.no_flags") });
   return el("dl", { class: "flags" }, ...known.flatMap((flag) => [
     el("dt", {}, el("code", { text: flag })),
-    el("dd", { text: `flag.${flag}` in state.texts ? t(`flag.${flag}`) : t("flag.unknown") }),
+    el("dd", { text: `flag.${flag}` in TEXTS ? t(`flag.${flag}`) : t("flag.unknown") }),
   ]));
 }
 
@@ -214,13 +164,13 @@ function sourceSide(data, place, info) {
   const video = typeof source.url === "string" && source.url.startsWith("https://") ? source.url : null;
   return el("div", { class: "source" },
     video ? el("p", {}, el("a", { href: video, target: "_blank", rel: "noopener noreferrer", text: t("page.open_video") })) : null,
-    section("problems", problemList(info.problems)),
-    info.next_step ? section("next_step", el("p", { text: info.next_step })) : null,
-    section("flags", flagList(Array.isArray(place.flags) ? place.flags : [])),
-    section("caption", el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
-    textOrNull(place.area_description) ? section("area_description", el("p", { text: place.area_description })) : null,
-    textOrNull(place.evidence_text) ? section("evidence", el("blockquote", { text: place.evidence_text })) : null,
-    section("transcript", el("p", { class: "hint", text: t("page.transcript_hint") }),
+    section(t("page.problems"), problemList(info.problems)),
+    info.next_step ? section(t("page.next_step"), el("p", { text: info.next_step })) : null,
+    section(t("page.flags"), flagList(Array.isArray(place.flags) ? place.flags : [])),
+    section(t("page.caption"), el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
+    textOrNull(place.area_description) ? section(t("page.area_description"), el("p", { text: place.area_description })) : null,
+    textOrNull(place.evidence_text) ? section(t("page.evidence"), el("blockquote", { text: place.evidence_text })) : null,
+    section(t("page.transcript"), el("p", { class: "hint", text: t("page.transcript_hint") }),
       transcript(data.segments || [], place.segment_ids)));
 }
 
@@ -343,7 +293,7 @@ function placeForm(place) {
     el("p", {}, el("a", { id: "f-maps-search", class: "button-link", target: "_blank", rel: "noopener noreferrer",
       text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } })),
     el("section", { class: "block same-box" },
-      heading("h4", "same_heading"),
+      el("h4", { text: t("page.same_heading") }),
       el("p", { class: "hint", text: t("page.same_hint") }),
       el("div", { id: "same-results" }),
       el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
@@ -467,13 +417,11 @@ async function openPlace(open, again = false) {
 
 async function start() {
   try {
-    state.texts = await api("/api/texts");
+    await loadTexts();
   } catch (e) {
     showAlert(e.message);
     return;
   }
-  document.title = t("page.title");
-  for (const node of document.querySelectorAll("[data-text]")) node.textContent = t(node.dataset.text);
   try {
     state.choices = await api("/api/choices");
     state.filter = GROUPS.includes(recall(STORE.filter, "all")) ? recall(STORE.filter, "all") : "all";

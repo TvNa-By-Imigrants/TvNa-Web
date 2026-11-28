@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-text="help.title">TvNa review</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="common.js" defer></script>
+  <script src="help.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1 data-text="help.title"></h1>
+    <a href="/" data-text="help.back"></a>
+  </header>
+  <div id="alert" class="alert" role="alert" hidden></div>
+  <main class="tutorial" aria-busy="true">
+    <p data-text="help.intro"></p>
+
+    <section class="block">
+      <h2 data-text="help.steps_heading"></h2>
+      <ol class="steps">
+        <li data-text="help.step_range"></li>
+        <li data-text="help.step_read"></li>
+        <li data-text="help.step_name"></li>
+        <li data-text="help.step_maps"></li>
+        <li data-text="help.step_district"></li>
+        <li data-text="help.step_same"></li>
+        <li data-text="help.step_decide"></li>
+      </ol>
+    </section>
+
+    <section class="block">
+      <h2 data-text="help.buttons_heading"></h2>
+      <dl class="terms">
+        <dt data-text="page.verify"></dt><dd data-text="help.verify"></dd>
+        <dt data-text="page.hold"></dt><dd data-text="help.hold"></dd>
+        <dt data-text="page.reject"></dt><dd data-text="help.reject"></dd>
+        <dt data-text="page.save_next"></dt><dd data-text="help.save_next"></dd>
+      </dl>
+    </section>
+
+    <section class="block">
+      <h2 data-text="help.parts_heading"></h2>
+      <dl class="terms">
+        <dt data-text="page.problems"></dt><dd data-text="help.problems"></dd>
+        <dt data-text="page.next_step"></dt><dd data-text="help.next_step"></dd>
+        <dt data-text="page.flags"></dt><dd data-text="help.flags"></dd>
+        <dt data-text="page.caption"></dt><dd data-text="help.caption"></dd>
+        <dt data-text="page.area_description"></dt><dd data-text="help.area_description"></dd>
+        <dt data-text="page.evidence"></dt><dd data-text="help.evidence"></dd>
+        <dt data-text="page.transcript"></dt><dd data-text="help.transcript"></dd>
+        <dt data-text="page.same_heading"></dt><dd data-text="help.same"></dd>
+      </dl>
+    </section>
+
+    <section class="block">
+      <h2 data-text="help.flags_heading"></h2>
+      <dl class="terms">
+        <dt><code>name_from_caption</code></dt><dd data-text="flag.name_from_caption"></dd>
+        <dt><code>asr_spelling_or_uncertain_name</code></dt><dd data-text="flag.asr_spelling_or_uncertain_name"></dd>
+        <dt><code>area_not_in_areas_list</code></dt><dd data-text="flag.area_not_in_areas_list"></dd>
+        <dt><code>low_confidence_field</code></dt><dd data-text="flag.low_confidence_field"></dd>
+        <dt><code>evidence_not_found_in_transcript</code></dt><dd data-text="flag.evidence_not_found_in_transcript"></dd>
+        <dt><code>no_valid_segment_ids</code></dt><dd data-text="flag.no_valid_segment_ids"></dd>
+        <dt><code>no_place_name</code></dt><dd data-text="flag.no_place_name"></dd>
+        <dt><code>name_is_tag</code></dt><dd data-text="flag.name_is_tag"></dd>
+      </dl>
+    </section>
+
+    <section class="block">
+      <h2 data-text="help.trouble_heading"></h2>
+      <dl class="terms">
+        <dt data-text="help.trouble_changed_q"></dt><dd data-text="help.trouble_changed_a"></dd>
+        <dt data-text="help.trouble_verify_q"></dt><dd data-text="help.trouble_verify_a"></dd>
+        <dt data-text="help.trouble_other_q"></dt><dd data-text="help.trouble_other_a"></dd>
+        <dt data-text="help.trouble_down_q"></dt><dd data-text="help.trouble_down_a"></dd>
+      </dl>
+    </section>
+
+    <section class="block">
+      <h2 data-text="help.after_heading"></h2>
+      <p data-text="help.after"></p>
+      <pre><code>python stage5b_validate_clips.py data/clips/*.json</code></pre>
+    </section>
+  </main>
+</body>
+</html>

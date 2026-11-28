@@ -365,6 +365,19 @@ for stt, wanted, why in [({"transcript": "Hello there. Next stop is Tea Kingdom!
     status, ans, _ = call("/api/clips/PP-010")
     check(f"11 one clip's sentences: {why}", status == 200 and ans["segments"] == wanted, (status, ans))
 
+# 12. the page's texts
+import re  # noqa: E402
+TEXTS = json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8"))
+used = set()
+for page in (PIPE / "review").glob("*.html"):
+    used |= set(re.findall(r'data-text="([^"]+)"', page.read_text(encoding="utf-8")))
+for script in (PIPE / "review").glob("*.js"):
+    used |= set(re.findall(r'\bt\("([^"]+)"', script.read_text(encoding="utf-8")))
+check("12 every text the pages use is in review/texts_en.json", used and not used - set(TEXTS), sorted(used - set(TEXTS)))
+check("12 the pages load no script or style from another site, and have none inline",
+      not any(re.search(r"<script>|<style|style=|src=\"https?:|href=\"https?:[^\"]*\.css", p.read_text(encoding="utf-8"))
+              for p in (PIPE / "review").glob("*.html")))
+
 server.shutdown()
 server.server_close()
 sys.stderr = sys.__stderr__
