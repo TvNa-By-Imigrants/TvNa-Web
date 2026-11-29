@@ -4,6 +4,18 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-29: How we join to the team's database later (stage 7), not our own DB
+
+**Decision:** Keep the git-backed JSON files (`data/places/`, one file per place) as the source of truth. We do **not** build our own database. When the website team's database (TvNa-Prototype) is ready, a thin "stage 7" load script reads every place file and **upserts** it into their database, keyed by our `place_id` (e.g. `tvna_p_0001` stored on their row as a `source_ref`). Running it twice changes nothing (the "safe to run twice" rule). Our `place_id` is the join key between our files and their rows.
+
+**Two things to agree with the website team before writing stage 7:**
+1. **Field mapping** — their columns vs ours (`place_name`, `aliases`, `area`, `google_maps_url`, `photos`). Agree it first so we don't build the load twice.
+2. **Who gives out ids** — while we are file-based we number `tvna_p_NNNN` locally, which is why 5c has the rule "one person at a time, git pull before, push after" (two people would grab the same next number). Once the database owns id assignment, that rule retires.
+
+**Staged plan:** finish the review page on the files (R5, R6) → after the field mapping is agreed, write stage 7 (upsert by `place_id`) → when the database is live, it owns ids and the git-pull rule is dropped.
+
+**Why:** at today's size (a few reviewers, a few hundred clips) git is enough, free, and versioned, and the whole team already uses it. A database adds a server, migrations and auth. Keeping one clean record per place with a stable id makes the later load a small job, so deferring costs us nothing now.
+
 ## 2026-11-29: Review page "Match my clips" (stage 5c): place ids decided here
 
 **Decision:**
