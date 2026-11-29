@@ -348,10 +348,28 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 .message.ok { color: var(--ok); }
 .message.error { color: var(--bad); }
 
-#check { margin-top: var(--space-3); }
+.range .row { margin-top: var(--space-3); margin-bottom: var(--space-2); }
 .check-result:empty { display: none; }
 .check-result { margin-top: var(--space-3); font-size: var(--text-sm); }
 .check-result .problems li { overflow-wrap: anywhere; }
+
+/* Match my clips (stage 5c) report, shown where the place form usually is */
+.match-report { font-size: var(--text-sm); }
+.match-report h2 { margin: 0 0 var(--space-2); }
+.match-summary { font-weight: 600; margin: var(--space-2) 0 var(--space-4); }
+.match-group { margin-bottom: var(--space-4); }
+.match-group h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); }
+.match-group > .hint { margin: 0 0 var(--space-2); }
+.match-lines, .match-cards { list-style: none; margin: 0; }
+.match-lines .match-item { padding: var(--space-1) 0; overflow-wrap: anywhere; }
+.match-cards .match-item { padding: var(--space-3); margin-bottom: var(--space-3); border-radius: var(--radius); background: var(--bg); }
+.match-cards .match-item p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.match-item .same { padding: var(--space-2) 0; }
+.match-item .same button { margin-top: var(--space-1); }
+.decide { margin-top: var(--space-2); }
+.decide > .row { margin-bottom: 0; }
+.search-box:not(:empty) { margin-top: var(--space-2); }
+.match-foot { margin-top: var(--space-4); }
 
 .tutorial {
   max-width: var(--page-width);

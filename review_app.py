@@ -18,15 +18,18 @@ import argparse
 import json
 import re
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import stage5c_match_places as s5c
 import tvna_review as tr
 from stage4_extract_places import split_transcript
 from stage5b_validate_clips import check_place, still_to_do
-from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, PLACES_DIR, as_list, display_path, load_areas,
-                         load_json, load_places, name_key, name_score, text_or_none)
+from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, PLACE_ID, PLACES_DIR, as_list, display_path,
+                         is_verified, load_areas, load_json, load_places, name_key, name_score, place_file, save_json,
+                         text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -198,10 +201,128 @@ def find_places(server, query) -> dict:
     return {"places": found[:SEARCH_LIMIT]}
 
 
+# --- Match (stage 5c): give verified places a place_id ---
+
+MATCH_LOCK = threading.Lock()  # one match at a time (5c numbers new places; two at once would clash)
+GROUP_KEYS = {"matched": "matched", "new": "new", "unclear": "unclear", "unknown_id": "unknown_id",
+              "waiting for review": "waiting"}
+
+
+def clip_bound(value) -> "int | None":
+    """A "from"/"to" clip number: a whole number 1 or more, or null for no end."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ApiError(400, "api.bad_range")
+    return value
+
+
+def clips_in_range(server, low, high) -> list:
+    """The PP-NNN clip files in the folder whose number is within [low, high] (null = open end), sorted."""
+    paths = [p for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
+    chosen = [p for p in paths if (low is None or int(p.stem[3:]) >= low) and (high is None or int(p.stem[3:]) <= high)]
+    chosen.sort(key=lambda p: int(p.stem[3:]))
+    return chosen
+
+
+def suggestion(place_id: str, by_id: dict) -> dict:
+    """A suggested existing place, for an unclear place's "same place?" card on the page."""
+    place = by_id.get(place_id)
+    if not isinstance(place, dict):
+        return {"place_id": place_id, "place_name": None, "aliases": [], "area": None,
+                "google_maps_url": None, "photos": None}
+    count, _ = tr.photo_problems(place)
+    return {"place_id": place_id, "place_name": place.get("place_name"), "aliases": names_of(place)[1:],
+            "area": place.get("area"), "google_maps_url": place.get("google_maps_url"), "photos": count}
+
+
+def match_response(result: dict) -> dict:
+    """Turn a stage5c.match_clips result into the page's JSON (clean group keys; unclear places carry suggestions)."""
+    by_id = result["by_id"]
+    groups = {}
+    for group, key in GROUP_KEYS.items():
+        entries = []
+        for e in result["report"][group]:
+            item = {"clip_id": e["clip_id"], "number": e["number"], "place_name": e["place_name"],
+                    "place_id": e["place_id"], "text": e["text"]}
+            if group == "unclear":
+                item["suggestions"] = [suggestion(pid, by_id) for pid in e["suggestions"]]
+            entries.append(item)
+        groups[key] = entries
+    return {"applied": result["applied"], "place_notes": result["place_notes"],
+            "maps_problems": result["maps_problems"], "skipped": result["skipped"], "groups": groups}
+
+
+def run_match(server, body) -> dict:
+    """POST /api/match {"from", "to", "apply"}: run stage 5c on the clip range. apply=false previews (saves
+    nothing); apply=true saves, like the command. The old results/places.json is never touched from here."""
+    try:
+        request = json.loads(body or b"{}")
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict):
+        raise ApiError(400, "api.bad_match")
+    low, high = clip_bound(request.get("from")), clip_bound(request.get("to"))
+    apply = request.get("apply") is True
+    if not MATCH_LOCK.acquire(blocking=False):
+        raise ApiError(409, "api.match_busy")
+    try:
+        paths = clips_in_range(server, low, high)
+        try:
+            result = s5c.match_clips(paths, server.places_dir, server.areas, apply=apply)
+        except s5c.MatchError as e:
+            raise ApiError(422, "api.as_is", message=str(e)) from None
+        return match_response(result)
+    finally:
+        MATCH_LOCK.release()
+
+
+def set_place_id(server, body, clip_id: str, number: str) -> dict:
+    """POST /api/clips/PP-002/places/1/place-id {"version", "place_id"}: write the team's choice for an unclear or
+    new place into the clip (an existing place_id, or "new"). Then the next match reads it, like the command's flow."""
+    path = clip_path(server, clip_id)
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "place_id" not in request:
+        raise ApiError(400, "api.bad_place_id_body")
+    choice = request["place_id"]
+    if choice != s5c.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
+        raise ApiError(400, "api.bad_place_id", value=tr.show(choice))
+    n = int(number)
+    with tr.file_lock(path):
+        try:
+            raw, clip = tr.read_clip(path)
+        except tr.ReviewError as e:
+            raise ApiError(422, "api.as_is", message=str(e)) from None
+        if request["version"] != tr.file_version(raw):
+            raise ApiError(409, "api.as_is", message=tr.text("review.changed", file=display_path(path)))
+        places = clip["fields"]
+        if not 1 <= n <= len(places) or not isinstance(places[n - 1], dict):
+            raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(places)))
+        place = places[n - 1]
+        if not is_verified(place):
+            raise ApiError(400, "api.id_not_verified")
+        current = place.get("place_id")
+        if isinstance(current, str) and PLACE_ID.fullmatch(current):
+            raise ApiError(400, "api.id_already", place_id=current)
+        if choice != s5c.NEW and not place_file(server.places_dir, choice).is_file():
+            raise ApiError(404, "api.id_no_file", place_id=choice,
+                           file=display_path(place_file(server.places_dir, choice)))
+        if current == choice:
+            return {"version": request["version"], "place_id": choice, "saved": False}
+        place["place_id"] = choice
+        save_json(path, clip)
+        return {"version": tr.file_version(path.read_bytes()), "place_id": choice, "saved": True}
+
+
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
+    ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
     ("GET", re.compile(r"/api/clips/([^/]+)"), read_one),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})"), save_one),
+    ("POST", re.compile(r"/api/match"), run_match),
     ("GET", re.compile(r"/api/texts"), texts),
     ("GET", re.compile(r"/api/choices"), choices),
     ("GET", re.compile(r"/api/places"), find_places),

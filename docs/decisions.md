@@ -4,6 +4,19 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-29: Review page "Match my clips" (stage 5c): place ids decided here
+
+**Decision:**
+- The review page gets a "Match my clips" button (screen 1). It runs stage 5c on the "My clips" range (empty range = every clip) and shows the report: matched / new / unclear / unknown id / waiting.
+- Place ids (including "use this place's existing id") are decided here, in R4, not on screen 1 (5b). Screen 1 never touches `place_id`.
+- Match runs as a **preview first** (`POST /api/match` with `apply: false`): it changes nothing on disk, so the person sees what would happen. "Save matches" (`apply: true`) then writes the place files and the ids into the clips, the same as the command.
+- An unclear place is decided on the report: take a suggested existing id, or say "a different place (new)". A "new" place also offers "It's an existing place", which searches the place files by name so the person can pick an existing id by hand. The choice is saved with `POST /api/clips/PP-NNN/places/N/place-id` (`{"version", "place_id": "tvna_p_0001" | "new"}`), which writes that id into the clip — exactly what the command expects on its next run. The page then matches again.
+- The range never lowers the chance of a match: 5c always compares each place against **every** place file, whatever the range. The range only chooses which clips get an id this run.
+- Only one match runs at a time (a second request gets 409): 5c numbers new places, so two at once would clash. The one-time migration of the old `data/results/places.json` is **never** done from the page (only the command does it), so a run on a practice copy can't move real data.
+- Guard rails on the place-id route: only a `verified` place may get an id; a place that already has a real id is refused (edit the clip to change it); an id with no place file is refused; a stale file version is refused (409).
+
+**Why:** matching changes data (new place files, ids in clips), so the person should see a preview and decide the unclear ones before saving. Keeping ids off screen 1 means 5b stays "is this place right?" and 5c stays "which place is it?". The team rule (one person runs 5c at a time, git pull before, push after) is unchanged; the page shows it.
+
 ## 2026-11-28: Review page screen 1 (Clean, 5b): what it saves and how it searches
 
 **Decision:**

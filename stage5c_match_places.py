@@ -53,6 +53,12 @@ SAME_SCORE = 95
 UNCLEAR_SCORE = 75
 MIN_INSIDE = 3  # a name at least this long that sits inside another name makes it "unclear"
 MAX_SUGGESTIONS = 3
+GROUPS = ["matched", "new", "unclear", "unknown_id", "waiting for review"]  # report order (also the review page's)
+
+
+class MatchError(Exception):
+    """A run can't start: a place file or the old places.json is broken. The message says why; nothing is changed.
+    The command stops with this message; the review page shows it as an error."""
 
 
 class MapsLinks:
@@ -103,7 +109,7 @@ def read_old_places(old_file: Path) -> List[dict]:
         if len({e["place_id"] for e in places}) != len(places):
             raise ValueError("two places have the same place_id")
     except (OSError, ValueError) as e:
-        sys.exit(f"Can't read {display_path(old_file)} ({e}). Fix it, then run this again. Nothing changed.")
+        raise MatchError(f"Can't read {display_path(old_file)} ({e}). Fix it, then run this again. Nothing changed.")
     return places
 
 
@@ -121,8 +127,8 @@ def read_places(folder: Path, old_file: Path) -> Tuple[List[dict], List[str], Se
     try:
         places = load_places(folder)
     except ValueError as e:
-        sys.exit(f"Can't read {e}. Fix it (or get it again with git pull). Nothing changed.")
-    if not old_file.exists():
+        raise MatchError(f"Can't read {e}. Fix it (or get it again with git pull). Nothing changed.")
+    if old_file is None or not old_file.exists():
         return places, [], set(), False
     have = {e["place_id"]: e for e in places}
     moved, differ = [], []
@@ -241,47 +247,48 @@ def describe(candidates) -> str:
                      for score, inside, _, pid, name in candidates[:MAX_SUGGESTIONS])
 
 
-def find_match(place, names, name_index, by_id, links) -> Tuple[str, Optional[str], str]:
-    """Returns (group, place_id, note); group is "matched", "unclear" or "new"."""
+def find_match(place, names, name_index, by_id, links) -> Tuple[str, Optional[str], str, List[str]]:
+    """Returns (group, place_id, note, suggestions); group is "matched", "unclear" or "new".
+    suggestions: for an unclear place, the existing place_ids the team may choose from (the review page shows them)."""
     link = links.key(place.get("google_maps_url"))
     ids = links.places_with(link, by_id) if link else []
     if ids:
         if len(ids) == 1:
-            return "matched", ids[0], "same Google Maps link"
-        return "unclear", None, f"same Google Maps link as {', '.join(ids)}"
+            return "matched", ids[0], "same Google Maps link", []
+        return "unclear", None, f"same Google Maps link as {', '.join(ids)}", ids
 
     ids = sorted(set().union(*(name_index.get(k, set()) for k in name_keys(names))))
     if len(ids) > 1:
-        return "unclear", None, f"candidates {', '.join(ids)}"
+        return "unclear", None, f"candidates {', '.join(ids)}", ids
     if ids:
         other = links.key(by_id[ids[0]].get("google_maps_url")) if link else None
         if other and link != other:
             return "unclear", None, (f"same name as {ids[0]}, but a different Google Maps link: another branch "
-                                     f"(write {ids[0]}) or a different place (write \"{NEW}\")?")
-        return "matched", ids[0], ""
+                                     f"(write {ids[0]}) or a different place (write \"{NEW}\")?"), ids
+        return "matched", ids[0], "", []
 
     candidates = closest(names, by_id)
     sure = [c for c in candidates if c[0] >= SAME_SCORE]
     if len(sure) == 1 and not sure[0][2]:
         score, _, _, place_id, name = sure[0]
-        return "matched", place_id, f'fuzzy {score}% like "{name}"'
+        return "matched", place_id, f'fuzzy {score}% like "{name}"', []
     maybe = [c for c in candidates if c[0] >= UNCLEAR_SCORE or c[1]]
     if maybe:
         khmer = " Khmer names are always checked by the team." if any(c[2] for c in sure) else ""
-        return "unclear", None, f"maybe {describe(maybe)}.{khmer}"
-    return "new", None, ""
+        return "unclear", None, f"maybe {describe(maybe)}.{khmer}", [c[3] for c in maybe[:MAX_SUGGESTIONS]]
+    return "new", None, "", []
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", help="Clip JSON files")
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
-    ap.add_argument("--old-places", type=Path, default=OLD_PLACES_FILE, help=argparse.SUPPRESS)
-    ap.add_argument("--areas", default=AREAS_FILE)
-    args = ap.parse_args()
-
-    places, place_notes, moved, delete_old = read_places(args.places_dir, args.old_places)
-    areas = load_areas(args.areas)
+def match_clips(clips, places_dir: Path, areas, old_places: Optional[Path] = None, apply: bool = True) -> dict:
+    """Give each verified place in `clips` a place_id from the place files in `places_dir`. This does the work the
+    command and the review page share: with apply=True it saves (clips and place files); with apply=False it changes
+    nothing on disk (a preview) but returns the same report, so the page can show it before saving.
+    old_places is only used by the command's one-time migration; the review page passes None.
+    Returns {"place_notes", "report" (group -> [entry]), "skipped", "maps_problems", "delete_old", "applied"}.
+    Each entry: {"text" (the command's line), "clip_id", "number", "place_name", "place_id", "suggestions" [ids]}.
+    Raises MatchError when a place file or the old places.json is broken; nothing is changed then."""
+    places_dir = Path(places_dir)
+    places, place_notes, moved, delete_old = read_places(places_dir, old_places)
     by_id = {e["place_id"]: e for e in places}
     links = MapsLinks()
     name_index: Dict[str, Set[str]] = {}
@@ -292,15 +299,20 @@ def main():
 
     for entry in places:
         index(entry)
-    report = {"matched": [], "new": [], "unclear": [], "unknown_id": [], "waiting for review": []}
+    report = {group: [] for group in GROUPS}
     skipped = 0
     changed_places = set(moved)
     changed_clips = []
 
-    for path in args.clips:
+    def add(group, number, place, text, place_id=None, suggestions=()):
+        report[group].append({"text": text, "clip_id": Path(path).stem, "number": number,
+                              "place_name": place.get("place_name"), "place_id": place_id,
+                              "suggestions": list(suggestions)})
+
+    for path in clips:
         clip = load_json(path)
         clip_changed = False
-        for f in clip.get("fields") or []:
+        for number, f in enumerate(clip.get("fields") or [], 1):
             label = f'{Path(path).name}  "{f.get("place_name")}"'
             names = [f.get("place_name"), *as_list(f.get("place_name_alt"))]
             set_by_team = f.get("place_id")
@@ -313,12 +325,12 @@ def main():
                     details.append('cleaned_by is filled: write "verified" if the place is checked')
                 if set_by_team:
                     details.append(f"has place_id {set_by_team}, not published until verified")
-                report["waiting for review"].append(f"{label} ({'; '.join(details)})")
+                add("waiting for review", number, f, f"{label} ({'; '.join(details)})")
                 continue
             if set_by_team and set_by_team != NEW:
                 if set_by_team not in by_id:
-                    report["unknown_id"].append(f"{label} -> {set_by_team} has no place file "
-                                                f"({display_path(place_file(args.places_dir, set_by_team))})")
+                    add("unknown_id", number, f, f"{label} -> {set_by_team} has no place file "
+                        f"({display_path(place_file(places_dir, set_by_team))})", place_id=set_by_team)
                     continue
                 entry = by_id[set_by_team]
                 changes = remember(entry, f, names, areas)
@@ -328,7 +340,8 @@ def main():
                 # District note every run (explains stage 6's warning); website name note only on a change.
                 notes = changes + other_district(entry, f.get("area"), areas) + (website_name(entry, f) if changes else [])
                 if notes:
-                    report["matched"].append(f"{label} -> {set_by_team} (has a place_id; {'; '.join(notes)})")
+                    add("matched", number, f, f"{label} -> {set_by_team} (has a place_id; {'; '.join(notes)})",
+                        place_id=set_by_team)
                 else:
                     skipped += 1
                 continue
@@ -337,11 +350,11 @@ def main():
                 continue
 
             if set_by_team == NEW:
-                group, place_id, why = "new", None, "the team said: a different place"
+                group, place_id, why, suggestions = "new", None, "the team said: a different place", []
             else:
-                group, place_id, why = find_match(f, names, name_index, by_id, links)
+                group, place_id, why, suggestions = find_match(f, names, name_index, by_id, links)
             if group == "unclear":
-                report["unclear"].append(f"{label} -> {why} (left null)")
+                add("unclear", number, f, f"{label} -> {why} (left null)", suggestions=suggestions)
                 continue
             if group == "new":
                 place_id = next_place_id(by_id)
@@ -352,7 +365,8 @@ def main():
             if group == "new":
                 notes = [n for n in notes if not n.startswith("new aliases")]
             notes += other_district(by_id[place_id], f.get("area"), areas) + website_name(by_id[place_id], f)
-            report[group].append(f"{label} -> {place_id}" + (f" ({'; '.join(notes)})" if notes else ""))
+            add(group, number, f, f"{label} -> {place_id}" + (f" ({'; '.join(notes)})" if notes else ""),
+                place_id=place_id)
             index(by_id[place_id])
             f["place_id"] = place_id
             changed_places.add(place_id)
@@ -361,25 +375,32 @@ def main():
         if clip_changed:
             changed_clips.append((path, clip))
 
-    # Place files first, so a clip never points to a missing place file (e.g. after Ctrl-C).
-    for place_id in sorted(changed_places):
-        save_json(place_file(args.places_dir, place_id), by_id[place_id])
-    if delete_old:
-        os.remove(args.old_places)
-    for path, clip in changed_clips:
-        save_json(path, clip)
+    if apply:
+        # Place files first, so a clip never points to a missing place file (e.g. after Ctrl-C).
+        for place_id in sorted(changed_places):
+            save_json(place_file(places_dir, place_id), by_id[place_id])
+        if delete_old and old_places is not None:
+            os.remove(old_places)
+        for path, clip in changed_clips:
+            save_json(path, clip)
 
-    for note in place_notes:
+    return {"place_notes": place_notes, "report": report, "skipped": skipped,
+            "maps_problems": links.problems, "delete_old": delete_old, "applied": apply, "by_id": by_id}
+
+
+def print_report(result: dict) -> None:
+    """Print a match_clips result exactly as the command always has."""
+    report = result["report"]
+    for note in result["place_notes"]:
         print(note)
-
-    for group, lines in report.items():
-        print(f"{group} ({len(lines)}):")
-        for line in lines:
-            print(f"  {line}")
-    print(f"skipped ({skipped}): already have a place_id, rejected, or no name")
-    if links.problems:
-        print(f"Maps link problems ({len(links.problems)}):")
-        for line in links.problems:
+    for group, entries in report.items():
+        print(f"{group} ({len(entries)}):")
+        for entry in entries:
+            print(f"  {entry['text']}")
+    print(f"skipped ({result['skipped']}): already have a place_id, rejected, or no name")
+    if result["maps_problems"]:
+        print(f"Maps link problems ({len(result['maps_problems'])}):")
+        for line in result["maps_problems"]:
             print(f"  {line}")
     if report["waiting for review"]:
         print('Waiting places are matched (and published by stage 6) once the team checks them (5b) and writes '
@@ -387,9 +408,25 @@ def main():
     if report["unclear"]:
         print(f'For each unclear place: write the place_id in the clip if it is the same place, or "{NEW}" if not. '
               "Then run this again.")
-    add = "git add -A data/places data/clips data/results" if delete_old else "git add data/places data/clips"
+    add = "git add -A data/places data/clips data/results" if result["delete_old"] else "git add data/places data/clips"
     print(f"Next: {add} && git commit, then git push. Then:\n"
           "  python stage6_build_final_dataset.py data/clips/*.json")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("clips", nargs="+", help="Clip JSON files")
+    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
+    ap.add_argument("--old-places", type=Path, default=OLD_PLACES_FILE, help=argparse.SUPPRESS)
+    ap.add_argument("--areas", default=AREAS_FILE)
+    args = ap.parse_args()
+
+    areas = load_areas(args.areas)
+    try:
+        result = match_clips(args.clips, args.places_dir, areas, old_places=args.old_places, apply=True)
+    except MatchError as e:
+        sys.exit(str(e))
+    print_report(result)
 
 
 if __name__ == "__main__":
