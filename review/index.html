@@ -6,12 +6,14 @@
   <title data-text="page.title">TvNa review</title>
   <link rel="stylesheet" href="style.css">
   <script src="common.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="photo-window.js" defer></script>
+  <script src="clean.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#detail" data-text="page.skip"></a>
   <header class="top">
-    <h1 data-text="page.title"></h1>
+    <h1 data-text="page.brand"></h1>
+    <nav id="steps" class="steps"></nav>
     <a href="help.html" target="_blank" rel="noopener" data-text="page.help_link"></a>
   </header>
   <div id="alert" class="alert" role="alert" hidden></div>
@@ -31,7 +33,6 @@
         <p class="hint" data-text="page.range_hint"></p>
         <div class="row">
           <button id="check" type="button" class="small" data-text="page.check"></button>
-          <button id="match" type="button" class="small" data-text="page.match"></button>
         </div>
         <div id="check-result" class="check-result" role="status"></div>
       </fieldset>
@@ -39,15 +40,5 @@
     </aside>
     <section id="detail" class="detail" tabindex="-1"></section>
   </main>
-  <div id="photo-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <h2 id="photo-modal-title"></h2>
-        <button id="photo-modal-close" type="button" class="small" data-text="page.photo_close"></button>
-      </div>
-      <div id="photo-modal-body" class="modal-body"></div>
-    </div>
-  </div>
-
 </body>
 </html>

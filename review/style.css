@@ -126,6 +126,24 @@ a:hover { text-decoration: underline; }
 .top h1 { margin: 0; }
 .top a { font-size: var(--text-sm); }
 
+.steps ol { display: flex; flex-wrap: wrap; gap: var(--space-1); list-style: none; }
+.steps li { display: flex; align-items: center; gap: var(--space-1); }
+.steps li + li::before { content: "→"; color: var(--muted); }
+.steps a, .steps span { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); border-radius: var(--pill); }
+.steps a { color: var(--text); }
+.steps a:hover { background: var(--fill); text-decoration: none; }
+.steps [aria-current="step"] { background: var(--text); color: var(--surface); font-weight: 600; }
+.steps [aria-disabled="true"] { color: var(--muted); opacity: 0.6; }
+
+.button-link.primary { background: var(--accent); color: var(--accent-text); }
+.button-link.primary:hover { background: var(--accent-hover); }
+
+.step-page { max-width: var(--page-width); margin: 0 auto; padding: var(--space-4); }
+.card { margin-bottom: var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); background: var(--surface); }
+.card:focus, .card:focus-visible { box-shadow: none; }
+.card > h2 { margin-bottom: var(--space-3); }
+.card .range { margin: var(--space-3) 0 0; }
+
 .alert {
   margin: var(--space-4) var(--space-5) 0;
   padding: var(--space-3) var(--space-4);
@@ -463,7 +481,7 @@ details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
 @media (max-width: 700px) {
   .top { padding: var(--space-2) var(--space-4); }
   .layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
-  .list, .detail { padding: var(--space-4); }
+  .list, .detail, .card { padding: var(--space-4); }
   .list { position: static; max-height: 45vh; }
   .actions button { flex: 1 1 calc(50% - var(--space-2)); }
   .tutorial { padding: var(--space-5) var(--space-4); }
