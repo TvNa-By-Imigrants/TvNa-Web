@@ -185,6 +185,18 @@ legend { margin-bottom: var(--space-2); padding: 0; font-size: var(--text-sm); f
 
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  min-height: var(--tap);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.toggle input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+
 .range { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .range input { width: 4em; }
 .range .hint { flex-basis: 100%; margin: 0; }

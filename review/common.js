@@ -1,7 +1,7 @@
 "use strict";
 
 const TEXTS = {};
-const STORE = { name: "tvna.reviewer", range: "tvna.range", filter: "tvna.filter" };
+const STORE = { name: "tvna.reviewer", range: "tvna.range", filter: "tvna.filter", done: "tvna.show_done" };
 // The pipeline's steps, in order; href null = that page is not built yet.
 const STEPS = [
   { key: "clean", href: "/" },

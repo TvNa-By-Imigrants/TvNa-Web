@@ -1,13 +1,31 @@
 "use strict";
 
 const GROUPS = ["all", "problems", "to_review", "ready", "rejected"];
+// Chips shown on the to-do list; "done" places (ready/rejected) only appear with the Show done switch.
+const TODO_CHIPS = ["todo", "problems", "to_review"];
+const DONE_CHIPS = ["all", "problems", "to_review", "ready", "rejected"];
 const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 
 const state = {
-  choices: null, clips: [], filter: "all", range: { from: null, to: null },
+  choices: null, clips: [], filter: "todo", showDone: false, range: { from: null, to: null },
   open: null, form: null, initial: null, busy: false, flash: null,
 };
+
+function chips() {
+  return state.showDone ? DONE_CHIPS : TODO_CHIPS;
+}
+
+// "todo" = still to do (problems or to review); "all" = every group.
+function matchesFilter(group) {
+  if (state.filter === "all") return true;
+  if (state.filter === "todo") return group === "problems" || group === "to_review";
+  return group === state.filter;
+}
+
+function todoFilter() {
+  return state.filter === "todo" || state.filter === "problems" || state.filter === "to_review";
+}
 
 function lines(value) {
   return value.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -29,7 +47,7 @@ function visiblePlaces() {
   const shown = [];
   for (const clip of state.clips.filter((c) => inRange(c.clip_id))) {
     for (const place of clip.places || []) {
-      if (state.filter === "all" || place.group === state.filter) shown.push({ clipId: clip.clip_id, number: place.number });
+      if (matchesFilter(place.group)) shown.push({ clipId: clip.clip_id, number: place.number });
     }
   }
   return shown;
@@ -44,6 +62,7 @@ function groupCounts() {
       counts[place.group] += 1;
     }
   }
+  counts.todo = counts.problems + counts.to_review;
   return counts;
 }
 
@@ -75,7 +94,9 @@ async function checkClips() {
 
 function renderFilters() {
   const counts = groupCounts();
-  $("filters").replaceChildren(...GROUPS.map((group) => el("button", {
+  const groups = chips();
+  if (!groups.includes(state.filter)) state.filter = groups[0];
+  $("filters").replaceChildren(...groups.map((group) => el("button", {
     type: "button", class: "chip", "aria-pressed": String(state.filter === group),
     text: t("page.filter_count", { label: t(`page.group.${group}`), count: counts[group] }),
     onclick: () => { state.filter = group; remember(STORE.filter, group); renderList(); },
@@ -92,8 +113,8 @@ function placeButton(clip, place) {
 }
 
 function clipBlock(clip) {
-  const places = (clip.places || []).filter((p) => state.filter === "all" || p.group === state.filter);
-  const showError = clip.error && (state.filter === "all" || state.filter === "problems");
+  const places = (clip.places || []).filter((p) => matchesFilter(p.group));
+  const showError = clip.error && (state.filter === "all" || state.filter === "todo" || state.filter === "problems");
   const notYet = clip.places === null && !clip.error && state.filter === "all";
   if (!places.length && !showError && !notYet) return null;
   return el("li", { class: "clip" },
@@ -106,8 +127,15 @@ function clipBlock(clip) {
 function renderList() {
   renderFilters();
   const blocks = state.clips.filter((c) => inRange(c.clip_id)).map(clipBlock).filter(Boolean);
-  const empty = state.clips.length ? t("page.list_empty") : t("page.no_clips");
-  $("clips").replaceChildren(blocks.length ? el("ul", { class: "clip-list" }, ...blocks) : el("p", { class: "empty", text: empty }));
+  if (blocks.length) {
+    $("clips").replaceChildren(el("ul", { class: "clip-list" }, ...blocks));
+    return;
+  }
+  // Nothing to show: if the to-do list is empty, the step is done — offer the next step.
+  const allDone = todoFilter() && groupCounts().todo === 0;
+  const empty = !state.clips.length ? t("page.no_clips") : allDone ? t("page.all_clean") : t("page.list_empty");
+  const next = allDone ? nextStepLink("clean") : null;
+  $("clips").replaceChildren(el("p", { class: "empty", text: empty }), ...(next ? [next] : []));
 }
 
 async function loadList() {
@@ -419,7 +447,14 @@ async function start() {
   renderSteps("clean");
   try {
     state.choices = await api("/api/choices");
-    state.filter = GROUPS.includes(recall(STORE.filter, "all")) ? recall(STORE.filter, "all") : "all";
+    state.showDone = recall(STORE.done, false) === true;
+    state.filter = recall(STORE.filter, "todo");
+    $("show-done").checked = state.showDone;
+    $("show-done").addEventListener("change", (e) => {
+      state.showDone = e.target.checked;
+      remember(STORE.done, state.showDone);
+      renderList();
+    });
     fillRangeInputs();
     $("range-from").addEventListener("input", readRange);
     $("range-to").addEventListener("input", readRange);
