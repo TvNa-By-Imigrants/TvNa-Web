@@ -152,6 +152,13 @@ check("apply: PP-002 now has place_id tvna_p_0003", clip_place_id("PP-002") == "
 check("apply: PP-003 Hanjan now has tvna_p_0001", clip_place_id("PP-003") == "tvna_p_0001", clip_place_id("PP-003"))
 check("apply: unclear Sunrise A still has no id", clip_place_id("PP-004") is None, clip_place_id("PP-004"))
 
+# ---------- /api/clips carries place_id (the Match to-do list needs it) ----------
+status, data = call("/api/clips")
+listed = {c["clip_id"]: c for c in data.get("clips", [])}
+check("list: a matched place shows its place_id, an unmatched one shows null",
+      listed.get("PP-002", {}).get("places", [{}])[0].get("place_id") == "tvna_p_0003"
+      and listed.get("PP-004", {}).get("places", [{}])[0].get("place_id") is None, listed.get("PP-002"))
+
 # ---------- apply again: nothing changes ----------
 after_apply = snapshot()
 status, data = call("/api/match", {"from": 2, "to": 4, "apply": True})

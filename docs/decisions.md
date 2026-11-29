@@ -47,6 +47,17 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Why:** matching changes data (new place files, ids in clips), so the person should see a preview and decide the unclear ones before saving. Keeping ids off screen 1 means 5b stays "is this place right?" and 5c stays "which place is it?". The team rule (one person runs 5c at a time, git pull before, push after) is unchanged; the page shows it.
 
+## 2026-11-29: Match page is a to-do list, one place at a time (replaces the batch preview/apply)
+
+**Decision:**
+- The Match page (`review/match.html` + `match.js`) is now its own page (step 2 of 4, see the pages plan) and a **to-do list**: it lists only `verified` places that still have no `place_id`. A place with a `place_id` (an existing id or `"new"`) is done and leaves the list.
+- The person opens **one** place at a time. The page searches the place files by the place's names/Maps link (`GET /api/places`) and shows the possible same places. The person clicks **"Same place: use tvna_p_XXXX"** or **"New place"**; the choice is saved for that one clip with `POST /api/clips/PP-NNN/places/N/place-id`, then that place leaves the list and the next one opens.
+- This replaces the batch flow (range → `POST /api/match` preview → "Save matches" → grouped report). `POST /api/match` and `match_clips()` (the command's engine) stay for the command line; the page no longer calls `/api/match`.
+- `/api/clips` now returns `place_id` for each place (it did not before), so the page can tell a matched place from one still to do. This is the only server change; the place-id route and its guard rails (verified-only, no overwrite, 409 on stale) are unchanged.
+- Empty list → "all matched"; the "Next: Publish" button appears only once the Publish page exists (`nextStepLink` returns null until then).
+
+**Why:** the team wanted each review step to be a plain to-do list where finished items disappear, and matching one place at a time (see the suggestions, click once) is simpler than reading a five-group batch report and deciding "apply all". The safety is the same because every save still goes through the same place-id route; only the screen changed.
+
 ## 2026-11-28: Review page screen 1 (Clean, 5b): what it saves and how it searches
 
 **Decision:**

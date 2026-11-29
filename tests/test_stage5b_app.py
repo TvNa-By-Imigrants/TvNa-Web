@@ -131,10 +131,10 @@ check("1 list: only PP-NNN files straight in the folder, in number order (not du
       [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010"], ans)
 c2 = clips.get("PP-002", {})
 check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
-check("1 list: each place with number, name, status, group and problem count",
-      [(p["number"], p["place_name"], p["verification_status"], p["group"]) for p in c2["places"]]
-      == [(1, "Hanjan Coffee", "needs_review", "to_review"), (2, "Old Shop", "rejected", "rejected"),
-          (3, "Bad Area", "needs_review", "problems")] and c2["places"][2]["problems"] == 1
+check("1 list: each place with number, name, status, place_id, group and problem count",
+      [(p["number"], p["place_name"], p["verification_status"], p["place_id"], p["group"]) for p in c2["places"]]
+      == [(1, "Hanjan Coffee", "needs_review", None, "to_review"), (2, "Old Shop", "rejected", None, "rejected"),
+          (3, "Bad Area", "needs_review", None, "problems")] and c2["places"][2]["problems"] == 1
       and c2["places"][0]["problems"] == 0, c2)
 check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is None, clips["PP-003"])
 check("1 list: broken file -> a short error for that clip (file name, line, column), the rest still listed",
@@ -142,7 +142,8 @@ check("1 list: broken file -> a short error for that clip (file name, line, colu
       "Fix it, or git pull.", clips["PP-004"])
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
-                                     "group": "problems", "problems": 1}] and clips["PP-005"]["caption"] is None,
+                                     "place_id": None, "group": "problems", "problems": 1}]
+      and clips["PP-005"]["caption"] is None,
       clips["PP-005"])
 check("1 answers are JSON, not cached, with safe headers",
       head["Content-Type"] == "application/json; charset=utf-8" and head["Cache-Control"] == "no-store"

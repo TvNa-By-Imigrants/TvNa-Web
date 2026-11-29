@@ -108,6 +108,7 @@ def clip_summary(path: Path, areas) -> dict:
             place = place if isinstance(place, dict) else {}
             places.append({"number": number, "place_name": place.get("place_name"),
                            "verification_status": place.get("verification_status"),
+                           "place_id": place.get("place_id"),
                            "group": info["group"], "problems": len(info["problems"])})
     return {"clip_id": path.stem, "caption": caption_start(clip), "places": places}
 
