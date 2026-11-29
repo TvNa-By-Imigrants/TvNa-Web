@@ -22,6 +22,7 @@ Usage:
 """
 import argparse
 import base64
+import binascii
 import json
 import re
 import sys
@@ -379,8 +380,8 @@ def add_place_photo(server, body, place_id: str) -> dict:
         else:
             b64_str = data
         try:
-            image_bytes = base64.b64decode(b64_str)
-        except Exception:
+            image_bytes = base64.b64decode(b64_str, validate=True)
+        except (binascii.Error, ValueError):
             raise ApiError(400, "api.bad_image_data") from None
         if len(image_bytes) > tr.IMAGE_MAX_BYTES:
             raise ApiError(400, "api.as_is", message=tr.text("photo.too_big", size=tr.size_mb(len(image_bytes))))

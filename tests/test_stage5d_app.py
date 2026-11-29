@@ -183,8 +183,10 @@ check("5 POST without url/data: 400", s == 400)
 s, res = call("/api/places/tvna_p_0001/photos", {"url": "not-a-url", "credit": "Someone"})
 check("5 POST invalid url: 400", s == 400)
 
-s, res = call("/api/places/tvna_p_0001/photos", {"data": "badbase64!!!", "credit": "Someone"})
-check("5 POST bad base64: 400", s == 400)
+for bad in ["badbase64!!!", "data:image/jpeg;base64,/9j/4AA*QSkZJRg==", "data:image/jpeg;base64,abc"]:
+    s, res = call("/api/places/tvna_p_0001/photos", {"data": bad, "credit": "Someone"})
+    check(f"5 POST bad base64 {bad[-12:]!r}: 400, says the image data is broken",
+          s == 400 and res.get("error") == tr.text("api.bad_image_data"), res)
 
 small_b64 = "data:image/jpeg;base64," + base64.b64encode(PIC_SMALL.read_bytes()).decode("ascii")
 s, res = call("/api/places/tvna_p_0001/photos", {"data": small_b64, "credit": "Someone"})
