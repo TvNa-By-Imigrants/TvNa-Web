@@ -40,10 +40,6 @@ function suggestionCard(entry, s) {
   return el("li", { class: "same" },
     el("p", {}, el("strong", { text: s.place_name || t("page.no_name") }), ` ${s.place_id}`),
     el("p", { class: "hint" }, `${s.area || ""} · ${photos}`,
-      s.place_id ? el("button", {
-        type: "button", class: "small match-item-action",
-        text: t("page.photos"), onclick: () => openPhotoModal(s.place_id)
-      }) : null,
       link ? el("a", { class: "aside-link", href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") }) : null),
     el("button", { type: "button", class: "small primary", disabled: state.busy,
       text: t("page.match_use_id", { place_id: s.place_id }), onclick: () => choosePlaceId(entry, s.place_id) }));
@@ -87,13 +83,7 @@ function unclearCard(entry) {
 }
 
 function matchItem(entry) {
-  const photoBtn = entry.place_id ? el("button", {
-    type: "button", class: "small match-item-action",
-    text: t("page.photos"), onclick: () => openPhotoModal(entry.place_id)
-  }) : null;
-  return el("li", { class: "match-item" },
-    el("span", { text: entry.text }),
-    photoBtn);
+  return el("li", { class: "match-item", text: entry.text });
 }
 
 function matchGroup(key, entries) {
@@ -160,7 +150,6 @@ async function start() {
     return;
   }
   renderSteps("match");
-  initPhotoWindow();
   fillRangeInputs();
   const readRange = () => { state.range = readRangeInputs(); };
   $("range-from").addEventListener("input", readRange);

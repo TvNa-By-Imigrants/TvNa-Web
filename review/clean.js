@@ -244,11 +244,7 @@ function sameCard(found) {
     others.length ? el("p", { class: "hint", text: t("page.same_also", { names: others.join(", ") }) }) : null,
     el("p", {}, el("span", { class: found.why === "link" ? "badge badge-ready" : "badge",
       text: found.why === "link" ? t("page.same_link") : t("page.same_name", { score: found.score }) }),
-      ` ${found.area || ""} · ${photos}`,
-      found.place_id ? el("button", {
-        type: "button", class: "small match-item-action",
-        text: t("page.photos"), onclick: () => openPhotoModal(found.place_id)
-      }) : null),
+      ` ${found.area || ""} · ${photos}`),
     link ? el("p", { class: "row" },
       el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") }),
       el("button", { type: "button", class: "small", text: t("page.same_use_link"),
@@ -396,11 +392,7 @@ async function openPlace(open, again = false) {
         el("h2", { text: t("page.place_of", { clip_id: open.clipId, number: open.number, count: data.places.length }) }),
         el("p", {}, el("span", { class: `badge badge-${info.group}`, text: t(`page.group.${info.group}`) }),
           ` ${t("page.status", { status: place.verification_status ?? "null" })}`,
-          place.place_id ? ` · ${place.place_id}` : null,
-          place.place_id ? el("button", {
-            type: "button", class: "small match-item-action",
-            text: t("page.photos"), onclick: () => openPhotoModal(place.place_id)
-          }) : null)),
+          place.place_id ? ` · ${place.place_id}` : null)),
       el("div", { class: "columns" }, sourceSide(data, place, info), placeForm(place)));
     state.initial = formValues();
     formChanged();
@@ -425,7 +417,6 @@ async function start() {
     return;
   }
   renderSteps("clean");
-  initPhotoWindow();
   try {
     state.choices = await api("/api/choices");
     state.filter = GROUPS.includes(recall(STORE.filter, "all")) ? recall(STORE.filter, "all") : "all";

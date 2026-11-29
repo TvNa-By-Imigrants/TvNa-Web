@@ -643,6 +643,3 @@ details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
   border-radius: var(--radius-sm);
   display: block;
 }
-.match-item-action {
-  margin-left: var(--space-2);
-}
