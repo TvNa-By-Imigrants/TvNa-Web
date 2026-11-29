@@ -4,6 +4,24 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-29: Review page "Photos" (stage 5d, R5): in-browser photo management
+
+**Decision:**
+- Reviewers can view, add, reorder and remove place photos directly on the review page via a Photo Modal accessible from the Match report (new and matched places), place suggestions, and the place review header.
+- **Three ways to add a photo:**
+  1. Direct file upload via file picker (`<input type="file">`);
+  2. Drag & drop image files into the upload dropzone;
+  3. Direct clipboard paste (`Ctrl+V` / `Cmd+V`) from anywhere when the modal is open (useful for screenshots or copied web photos);
+  4. Paste direct image URL.
+- **Photo upload API (`POST /api/places/<place_id>/photos`):** accepts JSON with `data` (base64 DataURL for files and clipboard pastes) or `url` (for remote links), plus `source` and `credit`. The server decodes base64 into a temp file and delegates directly to `tvna_review.add_photo`, ensuring identical checks (20 MB limit, min 600 px, 1200 px JPG, EXIF stripping, Cloudinary upload, SHA-256 deduplication).
+- `MAX_PHOTO_BODY` is set to 30 MB specifically for photo uploads (supporting 20 MB images in base64), while keeping all other API endpoints limited to 64 KB.
+- `POST /api/places/<place_id>/photos/<number>/move` reorders photos (photo 1 is the main photo on the website); `POST /api/places/<place_id>/photos/<number>/remove` deletes a photo entry from the place file with a confirmation prompt.
+- Handled safely offline with 21 automated tests in `tests/test_stage5d_app.py`.
+
+**Why:** Photos are required before publishing in Stage 6. Integrating photo management into the browser lets reviewers upload photos, set attribution, and verify covers without switching to the terminal CLI.
+
+---
+
 ## 2026-11-29: How we join to the team's database later (stage 7), not our own DB
 
 **Decision:** Keep the git-backed JSON files (`data/places/`, one file per place) as the source of truth. We do **not** build our own database. When the website team's database (TvNa-Prototype) is ready, a thin "stage 7" load script reads every place file and **upserts** it into their database, keyed by our `place_id` (e.g. `tvna_p_0001` stored on their row as a `source_ref`). Running it twice changes nothing (the "safe to run twice" rule). Our `place_id` is the join key between our files and their rows.

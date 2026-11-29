@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
 """Step R: the review page's local server. Serves the page in review/ and a small JSON API, so the team can do
-5b in a browser instead of editing JSON. Only on this computer (127.0.0.1); saves go through tvna_review.save_review,
-with the same checks as stage5b_validate_clips.py. Every message is in review/texts_en.json.
+5b, 5c and 5d in a browser instead of editing JSON. Only on this computer (127.0.0.1); saves go through tvna_review,
+with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Every message is in review/texts_en.json.
 
 API:
-    GET  /api/clips                      every clip: id, caption start, its places with group and problem count
-    GET  /api/clips/PP-002               one clip, its version, and each place's problems and next step
-    POST /api/clips/PP-002/places/1      {"version": "...", "changes": {...}} -> the saved place
-    GET  /api/texts                      review/texts_en.json
-    GET  /api/choices                    districts, categories, the statuses a person may set and the reviewers
-    GET  /api/places?q=name&maps=link    place files that may be the same place, each with its photo count
+    GET  /api/clips                              every clip: id, caption start, its places with group and problem count
+    GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
+    POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
+    POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
+    POST /api/match                              {"from", "to", "apply": bool} -> match report
+    GET  /api/places/tvna_p_0001/photos          place photos, problems and count
+    POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
+    POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
+    POST /api/places/tvna_p_0001/photos/2/move   {"to": 1} -> reordered photos
+    GET  /api/places?q=name&maps=link            place files that may be the same place, each with its photo count
+    GET  /api/texts                              review/texts_en.json
+    GET  /api/choices                            districts, categories, statuses, reviewers
 
 Usage:
     python review_app.py [--port 8765] [--clips-dir data/clips] [--places-dir data/places] [--areas data/reference/areas.json]
 """
 import argparse
+import base64
 import json
 import re
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,6 +46,7 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".svg": "image/svg+xml"}
 MAX_BODY = 64 * 1024
+MAX_PHOTO_BODY = 30 * 1024 * 1024  # up to 20 MB raw photo in base64
 CAPTION_CHARS = 100
 CLIP_ID = re.compile(r"PP-[0-9]+")  # ASCII digits only: the id becomes a file name
 SEARCH_LIMIT = 10
@@ -209,7 +218,7 @@ GROUP_KEYS = {"matched": "matched", "new": "new", "unclear": "unclear", "unknown
 
 
 def clip_bound(value) -> "int | None":
-    """A "from"/"to" clip number: a whole number 1 or more, or null for no end."""
+    """A \"from\"/\"to\" clip number: a whole number 1 or more, or null for no end."""
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
@@ -226,7 +235,7 @@ def clips_in_range(server, low, high) -> list:
 
 
 def suggestion(place_id: str, by_id: dict) -> dict:
-    """A suggested existing place, for an unclear place's "same place?" card on the page."""
+    """A suggested existing place, for an unclear place's \"same place?\" card on the page."""
     place = by_id.get(place_id)
     if not isinstance(place, dict):
         return {"place_id": place_id, "place_name": None, "aliases": [], "area": None,
@@ -254,7 +263,7 @@ def match_response(result: dict) -> dict:
 
 
 def run_match(server, body) -> dict:
-    """POST /api/match {"from", "to", "apply"}: run stage 5c on the clip range. apply=false previews (saves
+    """POST /api/match {\"from\", \"to\", \"apply\"}: run stage 5c on the clip range. apply=false previews (saves
     nothing); apply=true saves, like the command. The old results/places.json is never touched from here."""
     try:
         request = json.loads(body or b"{}")
@@ -278,8 +287,8 @@ def run_match(server, body) -> dict:
 
 
 def set_place_id(server, body, clip_id: str, number: str) -> dict:
-    """POST /api/clips/PP-002/places/1/place-id {"version", "place_id"}: write the team's choice for an unclear or
-    new place into the clip (an existing place_id, or "new"). Then the next match reads it, like the command's flow."""
+    """POST /api/clips/PP-002/places/1/place-id {\"version\", \"place_id\"}: write the team's choice for an unclear or
+    new place into the clip (an existing place_id, or \"new\"). Then the next match reads it, like the command's flow."""
     path = clip_path(server, clip_id)
     try:
         request = json.loads(body)
@@ -317,6 +326,144 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
         return {"version": tr.file_version(path.read_bytes()), "place_id": choice, "saved": True}
 
 
+# --- Photos (stage 5d): manage photos for a place file ---
+
+def get_place_photos(server, body, place_id: str) -> dict:
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    if not place_file(server.places_dir, place_id).is_file():
+        raise ApiError(404, "api.id_no_file", place_id=place_id,
+                       file=display_path(place_file(server.places_dir, place_id)))
+    try:
+        _, _, place = tr.read_place(place_id, server.places_dir)
+    except tr.PhotoError as e:
+        raise ApiError(422, "api.as_is", message=str(e)) from None
+    count, problems = tr.photo_problems(place)
+    return {
+        "place_id": place_id,
+        "place_name": place.get("place_name"),
+        "area": place.get("area"),
+        "google_maps_url": place.get("google_maps_url"),
+        "photos": tr.photos_of(place),
+        "problems": problems,
+        "count": count or 0,
+        "max": tr.MAX_PHOTOS,
+        "sources": tr.SOURCES,
+    }
+
+
+def add_place_photo(server, body, place_id: str) -> dict:
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    if not place_file(server.places_dir, place_id).is_file():
+        raise ApiError(404, "api.id_no_file", place_id=place_id,
+                       file=display_path(place_file(server.places_dir, place_id)))
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict):
+        raise ApiError(400, "api.bad_body")
+    source = request.get("source") or "Google Maps"
+    credit = tr.text_or_none(request.get("credit"))
+    if not credit:
+        raise ApiError(400, "api.as_is", message=tr.text("photo.no_credit"))
+
+    data = request.get("data")
+    url = request.get("url")
+    if data:
+        if not isinstance(data, str):
+            raise ApiError(400, "api.bad_image_data")
+        if "," in data and data.startswith("data:"):
+            _, b64_str = data.split(",", 1)
+        else:
+            b64_str = data
+        try:
+            image_bytes = base64.b64decode(b64_str)
+        except Exception:
+            raise ApiError(400, "api.bad_image_data") from None
+        if len(image_bytes) > tr.IMAGE_MAX_BYTES:
+            raise ApiError(400, "api.as_is", message=tr.text("photo.too_big", size=tr.size_mb(len(image_bytes))))
+        with tempfile.NamedTemporaryFile(prefix="tvna-upload-", suffix=".img", delete=False) as tmp:
+            tmp.write(image_bytes)
+            tmp_path = Path(tmp.name)
+        try:
+            entry = tr.add_photo(place_id, str(tmp_path), source, credit, server.places_dir)
+        except tr.PhotoError as e:
+            status = 409 if "changed" in str(e) else 400
+            raise ApiError(status, "api.as_is", message=str(e)) from None
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    elif url:
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            raise ApiError(400, "api.as_is", message=tr.text("check.bad_url", number=1, value=tr.show(url)))
+        try:
+            entry = tr.add_photo(place_id, url, source, credit, server.places_dir)
+        except tr.PhotoError as e:
+            status = 409 if "changed" in str(e) else 400
+            raise ApiError(status, "api.as_is", message=str(e)) from None
+    else:
+        raise ApiError(400, "api.no_image")
+
+    _, _, place = tr.read_place(place_id, server.places_dir)
+    count, _ = tr.photo_problems(place)
+    return {
+        "saved": True,
+        "entry": entry,
+        "photos": tr.photos_of(place),
+        "count": count or 0,
+        "max": tr.MAX_PHOTOS,
+    }
+
+
+def remove_place_photo(server, body, place_id: str, number: str) -> dict:
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    if not place_file(server.places_dir, place_id).is_file():
+        raise ApiError(404, "api.id_no_file", place_id=place_id,
+                       file=display_path(place_file(server.places_dir, place_id)))
+    try:
+        removed = tr.remove_photo(place_id, int(number), server.places_dir)
+    except tr.PhotoError as e:
+        status = 409 if "changed" in str(e) else 400
+        raise ApiError(status, "api.as_is", message=str(e)) from None
+    _, _, place = tr.read_place(place_id, server.places_dir)
+    count, _ = tr.photo_problems(place)
+    return {
+        "removed": removed,
+        "photos": tr.photos_of(place),
+        "count": count or 0,
+        "max": tr.MAX_PHOTOS,
+    }
+
+
+def move_place_photo(server, body, place_id: str, number: str) -> dict:
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    if not place_file(server.places_dir, place_id).is_file():
+        raise ApiError(404, "api.id_no_file", place_id=place_id,
+                       file=display_path(place_file(server.places_dir, place_id)))
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict) or "to" not in request:
+        raise ApiError(400, "api.no_move_to", count=tr.MAX_PHOTOS)
+    to = request["to"]
+    if not isinstance(to, int) or isinstance(to, bool):
+        raise ApiError(400, "api.no_move_to", count=tr.MAX_PHOTOS)
+    try:
+        photos = tr.move_photo(place_id, int(number), to, server.places_dir)
+    except tr.PhotoError as e:
+        status = 409 if "changed" in str(e) else 400
+        raise ApiError(status, "api.as_is", message=str(e)) from None
+    return {
+        "photos": photos,
+        "count": len(photos),
+        "max": tr.MAX_PHOTOS,
+    }
+
+
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
@@ -325,6 +472,10 @@ ROUTES = [
     ("POST", re.compile(r"/api/match"), run_match),
     ("GET", re.compile(r"/api/texts"), texts),
     ("GET", re.compile(r"/api/choices"), choices),
+    ("GET", re.compile(r"/api/places/([a-z0-9_]+)/photos"), get_place_photos),
+    ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos"), add_place_photo),
+    ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos/([0-9]{1,2})/remove"), remove_place_photo),
+    ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos/([0-9]{1,2})/move"), move_place_photo),
     ("GET", re.compile(r"/api/places"), find_places),
 ]
 
@@ -342,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
     def answer(self, method: str) -> None:
         route = urlsplit(self.path).path
         try:
-            body = self.read_body() if method == "POST" else urlsplit(self.path).query.encode()  # GET: its query
+            body = self.read_body(route) if method == "POST" else urlsplit(self.path).query.encode()  # GET: its query
             self.check_from_here(method)
             if route.startswith("/api/"):
                 self.send(200, json.dumps(self.call_api(method, route, body), ensure_ascii=False).encode(),
@@ -358,13 +509,14 @@ class Handler(BaseHTTPRequestHandler):
             message = tr.text("api.server_error")
             self.send(500, json.dumps({"error": message}, ensure_ascii=False).encode(), STATIC_TYPES[".json"])
 
-    def read_body(self) -> bytes:
+    def read_body(self, route: str = "") -> bytes:
         """The whole body is read before any answer, so the browser always gets it (no reset connection)."""
         length = self.headers.get("Content-Length", "0")
         if not (length.isascii() and length.isdigit()):
             raise ApiError(400, "api.bad_length")
-        if int(length) > MAX_BODY:
-            raise ApiError(413, "api.too_big", max=MAX_BODY // 1024)
+        limit = MAX_PHOTO_BODY if route.endswith("/photos") else MAX_BODY
+        if int(length) > limit:
+            raise ApiError(413, "api.too_big", max=limit // 1024)
         return self.rfile.read(int(length))
 
     def check_from_here(self, method: str) -> None:

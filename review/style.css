@@ -473,3 +473,158 @@ details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Photo Modal & Management (Stage 5d) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  padding: var(--space-4);
+}
+.modal-backdrop[hidden] {
+  display: none !important;
+}
+.modal-card {
+  width: 100%;
+  max-width: 660px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.modal-head h2 {
+  font-size: var(--text-md);
+  margin: 0;
+}
+.modal-body {
+  padding: var(--space-4);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.photo-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.photo-card {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--fill);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.photo-card.is-main {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.photo-thumb {
+  width: 100%;
+  height: 95px;
+  object-fit: cover;
+  display: block;
+  background: var(--fill-hover);
+}
+.photo-card-info {
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-xs);
+  flex: 1;
+}
+.photo-card-info .credit {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.photo-card-info .source {
+  color: var(--muted);
+}
+.photo-main-badge {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  font-size: var(--text-xs);
+  padding: 2px 7px;
+  border-radius: var(--pill);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+.photo-card-actions {
+  display: flex;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2);
+}
+.photo-card-actions button {
+  flex: 1;
+  font-size: var(--text-xs);
+  padding: 2px 4px;
+}
+.photo-add-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-4);
+}
+.photo-dropzone {
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  text-align: center;
+  background: var(--fill);
+  cursor: pointer;
+  transition: border-color var(--speed), background var(--speed);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.photo-dropzone:hover, .photo-dropzone.dragover {
+  border-color: var(--accent);
+  background: var(--fill-hover);
+}
+.photo-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--fill);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.photo-preview-img {
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+.match-item-action {
+  margin-left: var(--space-2);
+}
