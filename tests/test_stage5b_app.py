@@ -69,6 +69,11 @@ clip_file("PP-003", None)
 (CLIPS / "PP-004.json").write_text('{"clip_id": "PP-004",}', encoding="utf-8")
 clip_file("PP-005", ["not a place"], caption=None)
 clip_file("PP-010", [place(place_name="Ten")])
+# PP-011: verified places with place_ids, to check photo_count and published (tvna_p_0004 is in the dataset below).
+clip_file("PP-011", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004"),
+                     place(place_name="No Photo", verification_status="verified", place_id="tvna_p_0002"),
+                     place(place_name="No File", verification_status="verified", place_id="tvna_p_0404"),
+                     place(place_name="Unmatched")])
 clip_file("PP-006", [place()], folder=CLIPS / "duplicates")
 clip_file("PP-abc", [place()])
 clip_file("notes", [place()])
@@ -93,9 +98,13 @@ place_entry("tvna_p_0003", "Brown Coffee", maps="https://maps.app.goo.gl/xyz")
 place_entry("tvna_p_0004", "Ha", photos=[PHOTO])
 place_entry("tvna_p_0005", "ហាងកាហ្វេ", photos="not a list")
 
+DATASET = WORK / "dataset.json"  # the "published" places: tvna_p_0004 is live, so its clip place drops off the list
+DATASET.write_text(json.dumps([{"place_id": "tvna_p_0004"}, {"place_id": "tvna_p_0099"}]), encoding="utf-8")
+
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
+server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES,
+                          dataset_file=DATASET)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -128,7 +137,7 @@ def save(clip_id, number, changes, ver, **kw):
 status, ans, head = call("/api/clips")
 clips = {c["clip_id"]: c for c in ans["clips"]} if status == 200 else {}
 check("1 list: only PP-NNN files straight in the folder, in number order (not duplicates/, PP-abc, notes)",
-      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010"], ans)
+      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010", "PP-011"], ans)
 c2 = clips.get("PP-002", {})
 check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
 check("1 list: each place with number, name, status, place_id, group and problem count",
@@ -142,9 +151,14 @@ check("1 list: broken file -> a short error for that clip (file name, line, colu
       "Fix it, or git pull.", clips["PP-004"])
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
-                                     "place_id": None, "group": "problems", "problems": 1}]
+                                     "place_id": None, "photo_count": None, "published": False,
+                                     "group": "problems", "problems": 1}]
       and clips["PP-005"]["caption"] is None,
       clips["PP-005"])
+c11 = clips.get("PP-011", {})
+check("1 list: photo_count and published per place (real id only; no file or no id -> null/false)",
+      [(p["place_id"], p["photo_count"], p["published"]) for p in c11.get("places", [])]
+      == [("tvna_p_0004", 1, True), ("tvna_p_0002", 0, False), ("tvna_p_0404", None, False), (None, None, False)], c11)
 check("1 answers are JSON, not cached, with safe headers",
       head["Content-Type"] == "application/json; charset=utf-8" and head["Cache-Control"] == "no-store"
       and head["X-Content-Type-Options"] == "nosniff" and "default-src 'self'" in head["Content-Security-Policy"], head)

@@ -4,7 +4,8 @@
 with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Every message is in review/texts_en.json.
 
 API:
-    GET  /api/clips                              every clip: id, caption start, its places with group and problem count
+    GET  /api/clips                              every clip: id, caption start, its places with group, photo count,
+                                                 published and problem count
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
     POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
@@ -18,7 +19,8 @@ API:
     GET  /api/choices                            districts, categories, statuses, reviewers
 
 Usage:
-    python review_app.py [--port 8765] [--clips-dir data/clips] [--places-dir data/places] [--areas data/reference/areas.json]
+    python review_app.py [--port 8765] [--clips-dir data/clips] [--places-dir data/places]
+                         [--areas data/reference/areas.json] [--dataset data/results/final_dataset.json]
 """
 import argparse
 import base64
@@ -36,9 +38,9 @@ import stage5c_match_places as s5c
 import tvna_review as tr
 from stage4_extract_places import split_transcript
 from stage5b_validate_clips import check_place, still_to_do
-from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, PLACE_ID, PLACES_DIR, as_list, display_path,
-                         is_verified, load_areas, load_json, load_places, name_key, name_score, place_file, save_json,
-                         text_or_none)
+from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, FINAL_DATASET_FILE, PLACE_ID, PLACES_DIR, as_list,
+                         display_path, is_verified, load_areas, load_json, load_places, name_key, name_score,
+                         place_file, save_json, text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -90,7 +92,39 @@ def caption_start(clip: dict):
     return caption[:CAPTION_CHARS] if caption else None
 
 
-def clip_summary(path: Path, areas) -> dict:
+def real_place_id(value):
+    """A place_id only if it is a real id (tvna_p_XXXX), not "new", null, or anything else."""
+    return value if isinstance(value, str) and PLACE_ID.fullmatch(value) else None
+
+
+def published_ids(server) -> set:
+    """The place_ids already in the dataset (so a published place drops off the review list). Missing or broken
+    dataset -> no published places, never a crash."""
+    try:
+        data = load_json(server.dataset_file)
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, list):
+        return set()
+    return {r["place_id"] for r in data if isinstance(r, dict) and isinstance(r.get("place_id"), str)}
+
+
+def photo_counts(server) -> dict:
+    """place_id -> photo count, for the place files that exist (count None when a file's photos are unreadable).
+    A broken place folder -> no counts, so every photo_count is null; the list still loads."""
+    try:
+        places = load_places(server.places_dir)
+    except (OSError, ValueError):
+        return {}
+    counts = {}
+    for place in places:
+        place_id = place.get("place_id")
+        if isinstance(place_id, str):
+            counts[place_id] = tr.photo_problems(place)[0]
+    return counts
+
+
+def clip_summary(path: Path, areas, published, counts) -> dict:
     try:
         clip = load_json(path)
     except json.JSONDecodeError as e:
@@ -106,9 +140,12 @@ def clip_summary(path: Path, areas) -> dict:
         for number, place in enumerate(fields, 1):
             info = place_status(place, areas)
             place = place if isinstance(place, dict) else {}
+            real = real_place_id(place.get("place_id"))
             places.append({"number": number, "place_name": place.get("place_name"),
                            "verification_status": place.get("verification_status"),
                            "place_id": place.get("place_id"),
+                           "photo_count": counts.get(real) if real else None,
+                           "published": bool(real) and real in published,
                            "group": info["group"], "problems": len(info["problems"])})
     return {"clip_id": path.stem, "caption": caption_start(clip), "places": places}
 
@@ -116,7 +153,8 @@ def clip_summary(path: Path, areas) -> dict:
 def list_clips(server, body) -> dict:
     paths = [p for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
     paths.sort(key=lambda p: int(p.stem[3:]))
-    return {"clips": [clip_summary(p, server.areas) for p in paths]}
+    published, counts = published_ids(server), photo_counts(server)
+    return {"clips": [clip_summary(p, server.areas, published, counts) for p in paths]}
 
 
 def clip_path(server, clip_id: str) -> Path:
@@ -573,10 +611,11 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int, clips_dir: Path, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 places_dir: Path = PLACES_DIR):
+                 places_dir: Path = PLACES_DIR, dataset_file: Path = FINAL_DATASET_FILE):
         self.clips_dir = Path(clips_dir).resolve()
         self.places_dir = Path(places_dir).resolve()
         self.static_dir = Path(static_dir).resolve()
+        self.dataset_file = Path(dataset_file).resolve()
         self.areas = load_areas(areas_file)
         super().__init__((HOST, port), Handler)
 
@@ -587,11 +626,13 @@ def main():
     ap.add_argument("--clips-dir", type=Path, default=CLIPS_DIR)
     ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
     ap.add_argument("--areas", type=Path, default=AREAS_FILE)
+    ap.add_argument("--dataset", type=Path, default=FINAL_DATASET_FILE)
     args = ap.parse_args()
     if not args.clips_dir.is_dir():
         sys.exit(tr.text("app.no_clips_dir", folder=display_path(args.clips_dir)))
     try:
-        server = ReviewServer(args.port, args.clips_dir, args.areas, places_dir=args.places_dir)
+        server = ReviewServer(args.port, args.clips_dir, args.areas, places_dir=args.places_dir,
+                              dataset_file=args.dataset)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)
