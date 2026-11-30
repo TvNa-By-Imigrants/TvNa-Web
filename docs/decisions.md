@@ -4,6 +4,24 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-11-30: Review page is ONE page — one clip through all steps (replaces the 4 separate pages)
+
+**Decision:**
+- The review page is **one page** (`review/index.html` + `review/review.js`), not a page per stage. A sidebar lists the clips; you pick one and take it through its **current step only**, in order: **Clean** (5b) → **Match** (5c) → **Photo** (5d) → **Publish** (6). The detail pane shows just that step's work (the Clean form, the Match suggestions, the Photo window, or the Publish button).
+- A clip's **current step** = the earliest unfinished step across its places: a place needs Clean until verified or rejected; a verified place needs Match until it has a real `place_id`; a matched place needs Photo until its place file has ≥1 photo; then it is ready to Publish. A clip with only rejected places is done after Clean.
+- **"Published" is read from `final_dataset.json`** (a place is published when its real `place_id` is a record there). No data-shape change to clip files. A clip leaves the sidebar only once all its verified places are published.
+- **Publish builds the whole dataset.** The per-clip "Publish" button runs stage 6 (`POST /api/publish`, which runs `stage6_build_final_dataset.py` to `--dataset`); it makes no new place and is safe to run twice. Finished clips then drop off.
+- **"New place" (Match) creates a real place now.** It calls `POST /api/clips/PP-NNN/places/N/new-place`, which mints the next `tvna_p_XXXX` and writes the place file + the id into the clip (shared helper `new_place_entry` in stage 5c). Before, the page only wrote the string `"new"`, so Photo and Publish could not proceed.
+- `/api/clips` now also returns, per place, `photo_count` and `published`, so the sidebar can show each clip's step. The server takes `--dataset` (default `final_dataset.json`).
+- **No manual labels.** An earlier "Later"/"Stuck" idea was dropped: "Later" duplicated the existing **Hold** action (Hold sets a place to `needs_review`, which keeps it on the Clean step to revisit). The computed step badges (Clean/Match/Photo/Ready) plus a "Needs fixing" badge already show which clips need attention.
+- **Look:** the page is restyled after bridgemind.ai — a dark theme, headings in **Sora** and body in **Inter** (both **self-hosted** in `review/fonts/`, because the page is served under a strict `default-src 'self'` policy and loads nothing from the web; `.woff2` was added to the server's served types). Khmer text falls back to the system Khmer font.
+
+**Why:** the team wanted to finish one clip end-to-end in one place, in pipeline order, instead of hopping between four pages. Reading "published" from the dataset keeps the clip files unchanged and makes "done" mean "actually on the website".
+
+**Replaces:** the short-lived 4-page design (`index.html` clean-only, `match.html`, and planned `photos.html`/`publish.html`); `match.html`, `clean.js` and `match.js` were retired, their logic folded into `review.js`.
+
+---
+
 ## 2026-11-29: Review page "Photos" (stage 5d, R5): in-browser photo management
 
 **Decision:**

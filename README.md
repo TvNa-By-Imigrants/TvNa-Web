@@ -212,10 +212,12 @@ _Last updated: 2026-11-28_
 | 5c. Match places (one file per place; one person at a time) | `stage5c_match_places.py` | ✅ |
 | 5d. Photos for new places (1–5, on Cloudinary) | `stage5d_add_photo.py`, checked by `stage5d_check_photos.py` | ✅ (waiting for the Cloudinary keys) |
 | 6. Final dataset (with photos, video links and covers) | `stage6_build_final_dataset.py` | ✅ |
+| R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `review_app.py` + `review/` | ✅ |
 
-**Coming next, in order:**
-1. The review page for the team (clean, match and add photos in the browser)
-2. Load the places into the website's database (TvNa-Prototype), once the field differences are agreed with the website team
+**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). `--clips-dir`, `--places-dir` and `--dataset` point it at a practice copy so it never touches `data/`.
+
+**Coming next:**
+1. Load the places into the website's database (TvNa-Prototype), once the field differences are agreed with the website team
 
 Later: stages 2–4 refuse a clip file that is a copy of another clip; the Phnom Penh check in stage 4.
 
