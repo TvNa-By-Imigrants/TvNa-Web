@@ -47,7 +47,7 @@ DEFAULT_PORT = 8765
 STATIC_DIR = BASE_DIR / "review"
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
-                ".svg": "image/svg+xml"}
+                ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 MAX_BODY = 64 * 1024
 MAX_PHOTO_BODY = 30 * 1024 * 1024  # up to 20 MB raw photo in base64
 CAPTION_CHARS = 100

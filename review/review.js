@@ -1,0 +1,519 @@
+"use strict";
+
+// The one review page: a sidebar of clips, each taken through its current step (Clean -> Match -> Photo -> Publish).
+// A clip leaves the list only once it is published. The detail pane shows only the clip's current step.
+
+const STEP_ORDER = ["clean", "match", "photo", "publish"];
+const FILTERS = ["all", "clean", "match", "photo", "publish"];
+const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "cleaner_note"];
+const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
+const PLACE_ID_RE = /^tvna_p_[0-9]{4,}$/;
+
+const state = {
+  choices: null, clips: [], filter: "all", showDone: false, range: { from: null, to: null },
+  openClip: null, openPlace: null, clipData: null, form: null, initial: null, busy: false, flash: null,
+};
+
+// --- a clip's / place's current step ---
+
+function realId(value) {
+  return typeof value === "string" && PLACE_ID_RE.test(value);
+}
+
+// The step a single place still waits on ("done" = finished or rejected).
+function placeStep(place) {
+  if (place.group === "rejected") return "done";
+  if (place.group === "problems" || place.group === "to_review") return "clean";
+  if (place.published) return "done";                 // group is "ready" (verified) from here
+  if (!realId(place.place_id)) return "match";
+  if (!(typeof place.photo_count === "number" && place.photo_count >= 1)) return "photo";
+  return "publish";
+}
+
+// The clip's current step = the earliest step any of its places still waits on.
+function clipStep(clip) {
+  if (clip.error || !Array.isArray(clip.places)) return "clean";   // broken, or stage 4 not run yet
+  const steps = new Set(clip.places.map(placeStep));
+  return STEP_ORDER.find((s) => steps.has(s)) || "done";
+}
+
+function placesAt(clip, step) {
+  return (clip.places || []).filter((p) => placeStep(p) === step);
+}
+
+function clipHasProblem(clip) {
+  return Boolean(clip.error) || (clip.places || []).some((p) => p.group === "problems");
+}
+
+function clipNumber(clipId) {
+  return Number(clipId.slice(3));
+}
+
+function inRange(clipId) {
+  const n = clipNumber(clipId);
+  const { from, to } = state.range;
+  return (from === null || n >= from) && (to === null || n <= to);
+}
+
+function clipsInRange() {
+  return state.clips.filter((c) => inRange(c.clip_id));
+}
+
+// --- the sidebar ---
+
+function stepLabel(step) {
+  return t(step === "publish" ? "page.step_ready" : `page.step_${step}`);
+}
+
+function visibleClips() {
+  return clipsInRange().filter((c) => {
+    const step = clipStep(c);
+    if (step === "done") return state.showDone;
+    return state.filter === "all" || state.filter === step;
+  });
+}
+
+function stepCounts() {
+  const counts = { all: 0, clean: 0, match: 0, photo: 0, publish: 0, done: 0 };
+  for (const clip of clipsInRange()) {
+    const step = clipStep(clip);
+    counts[step] += 1;
+    if (step !== "done") counts.all += 1;
+  }
+  return counts;
+}
+
+function renderFilters() {
+  const counts = stepCounts();
+  $("filters").replaceChildren(...FILTERS.map((f) => el("button", {
+    type: "button", class: "chip", "aria-pressed": String(state.filter === f),
+    text: t("page.filter_count", { label: f === "all" ? t("page.step_all") : stepLabel(f), count: counts[f] }),
+    onclick: () => { state.filter = f; remember(STORE.filter, f); renderList(); },
+  })));
+}
+
+function clipRow(clip) {
+  const step = clipStep(clip);
+  const open = state.openClip === clip.clip_id;
+  return el("div", { class: "clip-row", role: "button", tabindex: "0", "aria-current": open ? "true" : null,
+    onclick: () => goClip(clip.clip_id),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goClip(clip.clip_id); } } },
+    el("div", { class: "row1" },
+      el("span", { class: "cid", text: clip.clip_id }),
+      el("span", { class: `badge badge-${step === "publish" ? "publish" : step}`, text: stepLabel(step) }),
+      clipHasProblem(clip) ? el("span", { class: "badge badge-problems", text: t("page.needs_fixing") }) : null),
+    clip.caption ? el("div", { class: "cap", text: clip.caption }) : null);
+}
+
+function renderList() {
+  renderFilters();
+  const clips = visibleClips();
+  if (clips.length) {
+    $("clips").replaceChildren(...clips.map(clipRow));
+  } else {
+    const anyLeft = clipsInRange().some((c) => clipStep(c) !== "done");
+    const msg = !state.clips.length ? t("page.no_clips") : anyLeft ? t("page.list_empty") : t("page.all_done");
+    $("clips").replaceChildren(el("p", { class: "empty", text: msg }));
+  }
+}
+
+async function loadList() {
+  state.clips = (await api("/api/clips")).clips;
+  renderList();
+}
+
+function readRange() {
+  state.range = readRangeInputs();
+  renderList();
+}
+
+// --- opening a clip ---
+
+function goClip(clipId) {
+  if (location.hash === `#${clipId}`) openClip(clipId);
+  else location.hash = `#${clipId}`;
+}
+
+function parseHash() {
+  const m = /^#(PP-[0-9]+)$/.exec(location.hash);
+  return m ? m[1] : null;
+}
+
+function summaryOf(clipId) {
+  return state.clips.find((c) => c.clip_id === clipId) || null;
+}
+
+async function openClip(clipId, again = false) {
+  const detail = $("detail");
+  if (!clipId) {
+    state.openClip = null; state.openPlace = null; state.clipData = null;
+    detail.replaceChildren(el("p", { class: "empty", text: t("page.pick") }));
+    renderList();
+    return;
+  }
+  const changed = state.openClip !== clipId;
+  state.openClip = clipId;
+  if (changed) state.openPlace = null;
+  renderList();
+  detail.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+  try {
+    state.clipData = await api(`/api/clips/${clipId}`);
+  } catch (e) {
+    state.clipData = null;
+    // A clip that can't be read yet (broken, or stage 4 not run): still show it with the reason.
+    const summary = summaryOf(clipId);
+    detail.replaceChildren(renderHead(clipId, "clean"),
+      el("p", { class: "error", role: "alert", text: (summary && summary.error) || e.message }));
+    return;
+  }
+  renderDetail(!again);
+}
+
+function clipTitle(clipId) {
+  const first = state.clipData && state.clipData.clip.fields && state.clipData.clip.fields[0];
+  const name = first && typeof first === "object" ? textOrNull(first.place_name) : null;
+  return name ? `${clipId} · ${name}` : clipId;
+}
+
+function renderHead(clipId, step) {
+  const rail = el("ol", { class: "step-rail" }, ...STEP_ORDER.map((s, i) => {
+    const at = STEP_ORDER.indexOf(step);
+    const cls = s === step ? "cur" : (at > i ? "ok" : null);
+    return el("li", { class: cls }, el("span", { class: "dot", text: `${i + 1} ${t(`page.step_${s}`)}` }));
+  }));
+  return el("div", { class: "detail-head" }, el("div", {}, el("h2", { text: clipTitle(clipId) }), rail));
+}
+
+function renderDetail(focus = false) {
+  const detail = $("detail");
+  const summary = summaryOf(state.openClip);
+  const step = summary ? clipStep(summary) : "clean";
+  const body = step === "clean" ? cleanBody(summary)
+    : step === "done" ? el("p", { class: "ok", text: t("page.clip_done") })
+    : stepPlaceholder(step, summary);
+  detail.replaceChildren(renderHead(state.openClip, step), body);
+  if (state.flash) { showMessage(state.flash.text, state.flash.kind); state.flash = null; }
+  if (focus) detail.focus();
+}
+
+// Match / Photo / Publish bodies come in later parts; show where the clip stands for now.
+function stepPlaceholder(step, summary) {
+  const n = placesAt(summary, step).length;
+  return el("div", {}, el("p", { class: "notice", text: t("page.step_todo", { step: stepLabel(step), count: n }) }),
+    el("p", { class: "hint", text: t("page.step_soon") }));
+}
+
+// --- the Clean step (5b) ---
+
+function activeCleanPlace(summary) {
+  const todo = placesAt(summary, "clean").map((p) => p.number);
+  if (state.openPlace && state.openPlace.clipId === state.openClip && todo.includes(state.openPlace.number)) {
+    return state.openPlace.number;
+  }
+  return todo[0] ?? null;
+}
+
+function cleanBody(summary) {
+  if (!summary || summary.error) return el("p", { class: "error", text: (summary && summary.error) || t("page.pick") });
+  if (!Array.isArray(summary.places)) return el("p", { class: "notice", text: t("page.not_stage4") });
+  const todo = placesAt(summary, "clean");
+  if (!todo.length) return el("p", { class: "ok", text: t("page.clean_all") });
+  const active = activeCleanPlace(summary);
+  state.openPlace = { clipId: state.openClip, number: active };
+  const list = el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
+    el("span", { class: `badge badge-${p.group}`, text: t(`page.group.${p.group}`) }),
+    el("a", { class: "place-link", href: `#${state.openClip}`, "aria-current": p.number === active ? "true" : null,
+      onclick: (e) => { e.preventDefault(); state.openPlace = { clipId: state.openClip, number: p.number }; renderDetail(); },
+      text: `${p.number}. ${p.place_name || t("page.no_name")}` }))));
+  const place = state.clipData.clip.fields[active - 1];
+  const info = state.clipData.places[active - 1];
+  if (!place || typeof place !== "object") {
+    return el("div", {}, list, el("p", { class: "error", text: t("review.no_place", { number: active, count: state.clipData.clip.fields.length }) }));
+  }
+  state.form = state.clipData;
+  const columns = el("div", { class: "columns" }, sourceSide(state.clipData, place, info), placeForm(place));
+  // The form ids exist only once this tree is attached to the page, so read them after the detail is rendered.
+  queueMicrotask(() => { if (!$("f-name")) return; state.initial = formValues(); formChanged(); searchSame(); });
+  return el("div", {}, el("p", { class: "notice", text: t("page.clean_todo", { count: todo.length }) }), list, columns);
+}
+
+// --- one place: what the video says (ported from the Clean page) ---
+
+function lines(value) { return value.split("\n").map((l) => l.trim()).filter(Boolean); }
+
+function section(title, ...kids) { return el("section", { class: "block" }, el("h3", { text: title }), ...kids); }
+
+function transcript(segments, used) {
+  if (!segments.length) return el("p", { class: "empty", text: t("page.no_transcript") });
+  const ids = new Set(Array.isArray(used) ? used : []);
+  return el("ol", { class: "transcript", start: "0" }, ...segments.map((s) => el("li",
+    { value: String(s.id), class: ids.has(s.id) ? "used" : null }, ids.has(s.id) ? el("mark", { text: s.text }) : s.text)));
+}
+
+function flagList(flags) {
+  const known = flags.filter((f) => typeof f === "string");
+  if (!known.length) return el("p", { class: "empty", text: t("page.no_flags") });
+  return el("dl", { class: "flags" }, ...known.map((flag) => el("div", { class: "notice" },
+    el("dt", {}, el("code", { text: flag })),
+    el("dd", { text: `flag.${flag}` in TEXTS ? t(`flag.${flag}`) : t("flag.unknown") }))));
+}
+
+function problemList(problems) {
+  if (!problems.length) return el("p", { class: "ok", text: t("page.no_problems") });
+  return el("div", {}, el("ul", { class: "problems" }, ...problems.map((p) => el("li", { text: p }))),
+    el("p", { class: "hint", text: t("page.problems_elsewhere") }));
+}
+
+function sourceSide(data, place, info) {
+  const source = data.clip.source && typeof data.clip.source === "object" ? data.clip.source : {};
+  const video = typeof source.url === "string" && source.url.startsWith("https://") ? source.url : null;
+  return el("div", { class: "source" },
+    video ? el("p", {}, el("a", { href: video, target: "_blank", rel: "noopener noreferrer", text: t("page.open_video") })) : null,
+    section(t("page.problems"), problemList(info.problems)),
+    info.next_step ? section(t("page.next_step"), el("p", { class: "notice", text: info.next_step })) : null,
+    section(t("page.flags"), flagList(Array.isArray(place.flags) ? place.flags : [])),
+    section(t("page.caption"), el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
+    textOrNull(place.area_description) ? section(t("page.area_description"), el("p", { text: place.area_description })) : null,
+    textOrNull(place.evidence_text) ? section(t("page.evidence"), el("blockquote", { text: place.evidence_text })) : null,
+    section(t("page.transcript"), el("p", { class: "hint", text: t("page.transcript_hint") }),
+      transcript(data.segments || [], place.segment_ids)));
+}
+
+// --- one place: the form (ported from the Clean page) ---
+
+function field(id, labelKey, control, { required = false, placeholderKey = null, aside = null } = {}) {
+  if (placeholderKey) control.placeholder = t(placeholderKey);
+  return el("div", { class: "field" },
+    el("div", { class: "label-row" },
+      el("label", { for: id }, t(labelKey), required ? el("span", { class: "req", "aria-hidden": "true", text: " *" }) : null),
+      aside),
+    control);
+}
+
+function selectOf(id, options, value) {
+  return el("select", { id }, ...options.map(([v, label]) => el("option", { value: v, selected: v === value, text: label })));
+}
+
+function areaSelect(value) {
+  const options = [["", t("page.area_none")], ...state.choices.areas.map((a) => [a.district, `${a.district} (${a.district_km})`])];
+  if (typeof value === "string" && value && !options.some(([v]) => v === value)) options.push([value, t("page.area_bad", { value })]);
+  return selectOf("f-area", options, typeof value === "string" ? value : "");
+}
+
+function reviewerSelect(cleanedBy) {
+  const names = [...state.choices.reviewers];
+  if (typeof cleanedBy === "string" && cleanedBy && !names.includes(cleanedBy)) names.push(cleanedBy);
+  const value = typeof cleanedBy === "string" && cleanedBy ? cleanedBy : recall(STORE.name, "");
+  return selectOf("f-reviewer", [["", t("page.reviewer_pick")], ...names.map((n) => [n, n])], names.includes(value) ? value : "");
+}
+
+function formValues() {
+  return {
+    place_name: textOrNull($("f-name").value),
+    place_name_alt: lines($("f-alt").value),
+    area: textOrNull($("f-area").value),
+    google_maps_url: textOrNull($("f-maps").value),
+    cleaner_note: textOrNull($("f-note").value),
+  };
+}
+
+function changedFields() {
+  const now = formValues();
+  return Object.fromEntries(FORM_FIELDS.filter((k) => JSON.stringify(now[k]) !== JSON.stringify(state.initial[k])).map((k) => [k, now[k]]));
+}
+
+function swapName(other) {
+  const current = textOrNull($("f-name").value);
+  const alt = lines($("f-alt").value).map((name) => (name === other ? current : name)).filter(Boolean);
+  $("f-name").value = other;
+  $("f-alt").value = alt.join("\n");
+  formChanged();
+}
+
+function renderSwaps() {
+  const current = textOrNull($("f-name").value);
+  $("f-swaps").replaceChildren(...lines($("f-alt").value).filter((n) => n !== current).map((name) =>
+    el("button", { type: "button", class: "small", text: t("page.use_name", { name }), onclick: () => swapName(name) })));
+}
+
+function readyToVerify() {
+  const v = formValues();
+  const district = state.choices.areas.some((a) => a.district === v.area);
+  return Boolean(v.place_name && district && v.google_maps_url && $("f-reviewer").value);
+}
+
+function formChanged() {
+  if (!$("f-name")) return;
+  renderSwaps();
+  const name = textOrNull($("f-name").value);
+  const maps = $("f-maps-search");
+  maps.href = name ? MAPS_SEARCH + encodeURIComponent(name) : "#";
+  maps.setAttribute("aria-disabled", String(!name));
+  $("b-verify").disabled = state.busy || !readyToVerify();
+  $("verify-hint").hidden = readyToVerify();
+}
+
+function sameCard(found) {
+  const photos = found.photos === null ? t("page.same_photos_bad") : t("page.same_photos", { count: found.photos });
+  const link = typeof found.google_maps_url === "string" && found.google_maps_url.startsWith("https://") ? found.google_maps_url : null;
+  const others = found.aliases.filter((name) => name !== found.place_name);
+  return el("li", { class: "same" },
+    el("p", {}, el("strong", { text: found.place_name || t("page.no_name") }), ` ${found.place_id}`),
+    others.length ? el("p", { class: "hint", text: t("page.same_also", { names: others.join(", ") }) }) : null,
+    el("p", {}, el("span", { class: found.why === "link" ? "badge badge-ready" : "badge",
+      text: found.why === "link" ? t("page.same_link") : t("page.same_name", { score: found.score }) }),
+      ` ${found.area || ""} · ${photos}`),
+    link ? el("p", { class: "row" },
+      el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") }),
+      el("button", { type: "button", class: "small", text: t("page.same_use_link"),
+        onclick: () => { $("f-maps").value = link; formChanged(); $("f-maps").focus(); } })) : null);
+}
+
+async function searchSame() {
+  const box = $("same-results");
+  if (!box) return;
+  const v = formValues();
+  const query = new URLSearchParams();
+  for (const name of [v.place_name, ...v.place_name_alt].filter(Boolean)) query.append("q", name);
+  if (v.google_maps_url) query.append("maps", v.google_maps_url);
+  box.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+  try {
+    const found = (await api(`/api/places?${query}`)).places;
+    box.replaceChildren(found.length ? el("ul", { class: "same-list" }, ...found.map(sameCard))
+      : el("p", { class: "empty", text: t("page.same_none") }));
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "error", text: t("page.same_failed", { reason: e.message }) }));
+  }
+}
+
+function placeForm(place) {
+  const form = el("form", { class: "form", novalidate: true, onsubmit: (e) => e.preventDefault() },
+    el("div", { class: "form-head" },
+      el("h3", { text: t("page.form_heading") }),
+      el("span", { class: "hint req", text: t("page.required") })),
+    field("f-name", "page.place_name", el("input", { id: "f-name", type: "text", autocomplete: "off",
+      value: place.place_name ?? "" }), { required: true }),
+    el("div", { id: "f-swaps", class: "row" }),
+    field("f-alt", "page.place_name_alt", el("textarea", { id: "f-alt", rows: "2" }), { placeholderKey: "page.place_name_alt_hint" }),
+    field("f-maps", "page.maps", el("input", { id: "f-maps", type: "url", inputmode: "url", autocomplete: "off",
+      value: place.google_maps_url ?? "" }), { required: true, placeholderKey: "page.maps_hint",
+      aside: el("a", { id: "f-maps-search", class: "aside-link", target: "_blank", rel: "noopener noreferrer",
+        text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } }) }),
+    el("section", { class: "same-box" },
+      el("div", { class: "label-row" },
+        el("h4", { text: t("page.same_heading") }),
+        el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
+      el("div", { id: "same-results" })),
+    el("div", { class: "pair" },
+      field("f-area", "page.area", areaSelect(place.area), { required: true }),
+      field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
+    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, placeholderKey: "page.note_hint" }),
+    el("div", { class: "form-foot" },
+      el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
+      el("div", { class: "actions" },
+        el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
+        el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
+        el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
+        el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })),
+      el("div", { id: "message", class: "message", role: "status" })));
+  form.querySelector("#f-alt").value = (Array.isArray(place.place_name_alt) ? place.place_name_alt : [])
+    .filter((n) => typeof n === "string").join("\n");
+  form.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
+  form.addEventListener("input", formChanged);
+  form.querySelector("#f-reviewer").addEventListener("change", (e) => remember(STORE.name, e.target.value));
+  return form;
+}
+
+function showMessage(text, kind = "", withReload = false) {
+  const box = $("message");
+  if (!box) return;
+  box.className = `message ${kind}`;
+  const reload = el("button", { type: "button", class: "small", text: t("page.reload"), onclick: () => openClip(state.openClip, true) });
+  box.replaceChildren(el("span", { text }), ...(withReload ? [reload] : []));
+}
+
+// --- saving a Clean decision ---
+
+function decision(kind) {
+  const reviewer = textOrNull($("f-reviewer").value);
+  const note = formValues().cleaner_note;
+  if (kind === "next") return { changes: {} };
+  if (!reviewer) return { stop: "page.need_reviewer", focus: "f-reviewer" };
+  if (kind === "hold" && !note) return { stop: "page.need_note", focus: "f-note" };
+  const status = { verify: "verified", hold: "needs_review", reject: "rejected" }[kind];
+  return { changes: { verification_status: status, cleaned_by: reviewer } };
+}
+
+// The next clip to open once this one leaves the Clean list.
+function nextCleanClip() {
+  const order = visibleClips().map((c) => c.clip_id);
+  const at = order.indexOf(state.openClip);
+  return order[at + 1] || order.find((id) => id !== state.openClip) || null;
+}
+
+async function save(kind) {
+  if (state.busy) return;
+  const ask = decision(kind);
+  if (ask.stop) { showMessage(t(ask.stop), "error"); $(ask.focus).focus(); return; }
+  const open = state.openPlace;
+  const changes = { ...changedFields(), ...ask.changes };
+  state.busy = true;
+  formChanged();
+  showMessage(t("page.saving"));
+  try {
+    const answer = await api(`/api/clips/${open.clipId}/places/${open.number}`, { version: state.form.version, changes });
+    const done = { clip_id: open.clipId, number: open.number, status: answer.place.verification_status };
+    state.flash = { text: answer.saved ? t("page.saved", done) : t("page.not_changed", done), kind: "ok" };
+    await loadList();
+    const summary = summaryOf(open.clipId);
+    if (summary && clipStep(summary) === "clean" && placesAt(summary, "clean").length) {
+      await openClip(open.clipId, true);               // same clip, next place still to clean
+    } else {
+      const next = nextCleanClip();                    // this clip advanced or left the list
+      if (next && next !== open.clipId) { goClip(next); }
+      else { state.flash.text += ` ${t("page.last")}`; await openClip(open.clipId, true); }
+    }
+  } catch (e) {
+    showMessage(t("page.not_saved", { reason: e.message }), "error", e.status === 409);
+  } finally {
+    state.busy = false;
+    formChanged();
+  }
+}
+
+// --- start ---
+
+async function start() {
+  try {
+    await loadTexts();
+  } catch (e) {
+    showAlert(e.message);
+    return;
+  }
+  if (typeof initPhotoWindow === "function") initPhotoWindow();
+  try {
+    state.choices = await api("/api/choices");
+    state.showDone = recall(STORE.done, false) === true;
+    state.filter = FILTERS.includes(recall(STORE.filter, "all")) ? recall(STORE.filter, "all") : "all";
+    $("show-done").checked = state.showDone;
+    $("show-done").addEventListener("change", (e) => {
+      state.showDone = e.target.checked;
+      remember(STORE.done, state.showDone);
+      renderList();
+    });
+    fillRangeInputs();
+    $("range-from").addEventListener("input", readRange);
+    $("range-to").addEventListener("input", readRange);
+    state.range = readRangeInputs();
+    $("clips").replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+    await loadList();
+    window.addEventListener("hashchange", () => openClip(parseHash()));
+    await openClip(parseHash());
+  } catch (e) {
+    showAlert(e.message);
+  } finally {
+    document.querySelector("main").removeAttribute("aria-busy");
+  }
+}
+
+start();
