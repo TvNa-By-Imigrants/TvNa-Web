@@ -99,6 +99,15 @@ def next_place_id(by_id: Dict[str, dict]) -> str:
     return f"{PLACE_ID_PREFIX}{max(numbers, default=0) + 1:04d}"
 
 
+def new_place_entry(place: dict, by_id: Dict[str, dict]) -> str:
+    """Start a new place file entry from a verified place, give it the next free id, and add it to by_id.
+    The caller then calls remember() to copy the clip's names/district/link onto it. Returns the new place_id."""
+    place_id = next_place_id(by_id)
+    by_id[place_id] = {"place_id": place_id, "place_name": place["place_name"], "aliases": [], "area": None,
+                       "google_maps_url": place.get("google_maps_url") or None, "photos": []}
+    return place_id
+
+
 def read_old_places(old_file: Path) -> List[dict]:
     """The places in the old one-file places.json (before 2026-11-28). Stops with a message if it is wrong."""
     try:
@@ -357,10 +366,7 @@ def match_clips(clips, places_dir: Path, areas, old_places: Optional[Path] = Non
                 add("unclear", number, f, f"{label} -> {why} (left null)", suggestions=suggestions)
                 continue
             if group == "new":
-                place_id = next_place_id(by_id)
-                entry = {"place_id": place_id, "place_name": f["place_name"], "aliases": [], "area": None,
-                         "google_maps_url": f.get("google_maps_url") or None, "photos": []}
-                by_id[place_id] = entry
+                place_id = new_place_entry(f, by_id)
             notes = ([why] if why else []) + remember(by_id[place_id], f, names, areas)
             if group == "new":
                 notes = [n for n in notes if not n.startswith("new aliases")]

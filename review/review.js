@@ -189,6 +189,7 @@ function renderDetail(focus = false) {
   const summary = summaryOf(state.openClip);
   const step = summary ? clipStep(summary) : "clean";
   const body = step === "clean" ? cleanBody(summary)
+    : step === "match" ? matchBody(summary)
     : step === "done" ? el("p", { class: "ok", text: t("page.clip_done") })
     : stepPlaceholder(step, summary);
   detail.replaceChildren(renderHead(state.openClip, step), body);
@@ -479,6 +480,106 @@ async function save(kind) {
     state.busy = false;
     formChanged();
   }
+}
+
+// --- the Match step (5c): give each verified place a place_id ---
+
+function activeMatchPlace(summary) {
+  const todo = placesAt(summary, "match").map((p) => p.number);
+  if (state.openPlace && state.openPlace.clipId === state.openClip && todo.includes(state.openPlace.number)) {
+    return state.openPlace.number;
+  }
+  return todo[0] ?? null;
+}
+
+function matchMessage(text, kind = "", withReload = false) {
+  const box = $("match-message");
+  if (!box) return;
+  box.className = `message ${kind}`;
+  const reload = el("button", { type: "button", class: "small", text: t("page.reload"), onclick: () => openClip(state.openClip, true) });
+  box.replaceChildren(el("span", { text }), ...(withReload ? [reload] : []));
+}
+
+function matchCard(found) {
+  const photos = found.photos === null ? t("page.same_photos_bad") : t("page.same_photos", { count: found.photos });
+  const link = typeof found.google_maps_url === "string" && found.google_maps_url.startsWith("https://") ? found.google_maps_url : null;
+  const others = (Array.isArray(found.aliases) ? found.aliases : []).filter((name) => name !== found.place_name);
+  return el("li", { class: "same" },
+    el("p", {}, el("strong", { text: found.place_name || t("page.no_name") }), ` ${found.place_id}`),
+    others.length ? el("p", { class: "hint", text: t("page.same_also", { names: others.join(", ") }) }) : null,
+    el("p", {}, el("span", { class: found.why === "link" ? "badge badge-ready" : "badge",
+      text: found.why === "link" ? t("page.same_link") : t("page.same_name", { score: found.score }) }),
+      ` ${found.area || ""} · ${photos}`),
+    link ? el("p", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") })) : null,
+    el("button", { type: "button", class: "small primary", disabled: state.busy,
+      text: t("page.match_use_id", { place_id: found.place_id }), onclick: () => chooseMatch(found.place_id) }));
+}
+
+async function searchMatch() {
+  const box = $("match-results");
+  if (!box) return;
+  const place = state.clipData.clip.fields[state.openPlace.number - 1];
+  const names = [place.place_name, ...(Array.isArray(place.place_name_alt) ? place.place_name_alt : [])]
+    .filter((n) => typeof n === "string" && n.trim());
+  const query = new URLSearchParams();
+  for (const name of names) query.append("q", name);
+  if (typeof place.google_maps_url === "string" && place.google_maps_url.trim()) query.append("maps", place.google_maps_url);
+  box.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+  try {
+    const found = (await api(`/api/places?${query}`)).places;
+    box.replaceChildren(found.length ? el("ul", { class: "same-list" }, ...found.map(matchCard))
+      : el("p", { class: "empty", text: t("page.match_same_none") }));
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "error", text: t("page.same_failed", { reason: e.message }) }));
+  }
+}
+
+async function matchSave(suffix, body) {
+  if (state.busy || !state.openPlace) return;
+  const open = state.openPlace;
+  state.busy = true;
+  matchMessage(t("page.match_saving"));
+  try {
+    const answer = await api(`/api/clips/${open.clipId}/places/${open.number}/${suffix}`, { version: state.clipData.version, ...body });
+    state.flash = { text: t("page.match_saved", { clip_id: open.clipId, number: open.number, place_id: answer.place_id }), kind: "ok" };
+    await loadList();
+    await openClip(open.clipId, true);   // reopen: the clip moves itself to its next step (another match, or Photo)
+  } catch (e) {
+    state.busy = false;
+    matchMessage(t("page.match_choice_failed", { reason: e.message }), "error", e.status === 409);
+    return;
+  }
+  state.busy = false;
+}
+
+function chooseMatch(placeId) { matchSave("place-id", { place_id: placeId }); }
+function createNewPlace() { matchSave("new-place", {}); }
+
+function matchBody(summary) {
+  const todo = placesAt(summary, "match");
+  if (!todo.length) return el("p", { class: "ok", text: t("page.match_all_done") });
+  const active = activeMatchPlace(summary);
+  state.openPlace = { clipId: state.openClip, number: active };
+  const list = el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
+    el("a", { class: "place-link", href: `#${state.openClip}`, "aria-current": p.number === active ? "true" : null,
+      onclick: (e) => { e.preventDefault(); state.openPlace = { clipId: state.openClip, number: p.number }; renderDetail(); },
+      text: `${p.number}. ${p.place_name || t("page.no_name")}` }))));
+  const place = state.clipData.clip.fields[active - 1];
+  const maps = typeof place.google_maps_url === "string" && place.google_maps_url.startsWith("https://") ? place.google_maps_url : null;
+  const alts = (Array.isArray(place.place_name_alt) ? place.place_name_alt : []).filter((n) => typeof n === "string" && n.trim());
+  queueMicrotask(() => { if ($("match-results")) searchMatch(); });
+  return el("div", {},
+    el("p", { class: "notice", text: t("page.match_todo", { count: todo.length }) }), list,
+    el("div", { class: "detail-head" }, el("div", {},
+      el("h3", {}, el("strong", { text: place.place_name || t("page.no_name") }), place.area ? ` · ${place.area}` : null),
+      alts.length ? el("p", { class: "hint", text: t("page.same_also", { names: alts.join(", ") }) }) : null,
+      maps ? el("p", {}, el("a", { href: maps, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") })) : null)),
+    el("p", { class: "hint", text: t("page.match_intro") }),
+    el("section", { class: "same-box" }, el("h4", { text: t("page.match_same_heading") }), el("div", { id: "match-results" })),
+    el("div", { class: "decide row" },
+      el("button", { type: "button", class: "small", disabled: state.busy, text: t("page.match_search_again"), onclick: searchMatch }),
+      el("button", { type: "button", class: "small primary", disabled: state.busy, text: t("page.match_is_new"), onclick: createNewPlace })),
+    el("div", { id: "match-message", class: "message", role: "status" }));
 }
 
 // --- start ---

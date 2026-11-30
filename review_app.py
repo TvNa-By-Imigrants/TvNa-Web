@@ -9,6 +9,7 @@ API:
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
     POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
+    POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place file + its id, written into the clip
     POST /api/match                              {"from", "to", "apply": bool} -> match report
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
@@ -366,6 +367,54 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
         return {"version": tr.file_version(path.read_bytes()), "place_id": choice, "saved": True}
 
 
+def new_place(server, body, clip_id: str, number: str) -> dict:
+    """POST /api/clips/PP-002/places/1/new-place {\"version\"}: create a new place file (the next tvna_p_XXXX) from
+    this verified place and write its id into the clip, so Photo and Publish can proceed. One at a time (5c numbers
+    the ids), version-checked. Same guard rails as the place-id route: verified only, not already matched."""
+    path = clip_path(server, clip_id)
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict) or not isinstance(request.get("version"), str):
+        raise ApiError(400, "api.bad_new_place_body")
+    n = int(number)
+    if not MATCH_LOCK.acquire(blocking=False):   # 5c numbers new places; two at once would clash
+        raise ApiError(409, "api.match_busy")
+    try:
+        with tr.file_lock(path):
+            try:
+                raw, clip = tr.read_clip(path)
+            except tr.ReviewError as e:
+                raise ApiError(422, "api.as_is", message=str(e)) from None
+            if request["version"] != tr.file_version(raw):
+                raise ApiError(409, "api.as_is", message=tr.text("review.changed", file=display_path(path)))
+            places = clip["fields"]
+            if not 1 <= n <= len(places) or not isinstance(places[n - 1], dict):
+                raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(places)))
+            place = places[n - 1]
+            if not is_verified(place):
+                raise ApiError(400, "api.id_not_verified")
+            current = place.get("place_id")
+            if isinstance(current, str) and PLACE_ID.fullmatch(current):
+                raise ApiError(400, "api.id_already", place_id=current)
+            if not text_or_none(place.get("place_name")):
+                raise ApiError(400, "api.new_place_no_name")
+            try:
+                by_id = {e["place_id"]: e for e in load_places(server.places_dir)}
+            except (OSError, ValueError) as e:
+                raise ApiError(422, "api.as_is", message=str(e)) from None
+            names = [place.get("place_name"), *as_list(place.get("place_name_alt"))]
+            place_id = s5c.new_place_entry(place, by_id)
+            s5c.remember(by_id[place_id], place, names, server.areas)
+            save_json(place_file(server.places_dir, place_id), by_id[place_id])
+            place["place_id"] = place_id
+            save_json(path, clip)
+            return {"version": tr.file_version(path.read_bytes()), "place_id": place_id, "saved": True}
+    finally:
+        MATCH_LOCK.release()
+
+
 # --- Photos (stage 5d): manage photos for a place file ---
 
 def get_place_photos(server, body, place_id: str) -> dict:
@@ -507,6 +556,7 @@ def move_place_photo(server, body, place_id: str, number: str) -> dict:
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
+    ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/new-place"), new_place),
     ("GET", re.compile(r"/api/clips/([^/]+)"), read_one),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})"), save_one),
     ("POST", re.compile(r"/api/match"), run_match),

@@ -74,6 +74,10 @@ clip_file("PP-011", [place(place_name="Done Place", verification_status="verifie
                      place(place_name="No Photo", verification_status="verified", place_id="tvna_p_0002"),
                      place(place_name="No File", verification_status="verified", place_id="tvna_p_0404"),
                      place(place_name="Unmatched")])
+# PP-012: a verified, unmatched place (place 1 named, place 2 nameless) to exercise the "new place" route.
+clip_file("PP-012", [place(place_name="Fresh Spot", verification_status="verified", area="Chamkar Mon",
+                           google_maps_url="https://maps.app.goo.gl/fresh"),
+                     place(place_name=None, verification_status="verified")])
 clip_file("PP-006", [place()], folder=CLIPS / "duplicates")
 clip_file("PP-abc", [place()])
 clip_file("notes", [place()])
@@ -137,7 +141,7 @@ def save(clip_id, number, changes, ver, **kw):
 status, ans, head = call("/api/clips")
 clips = {c["clip_id"]: c for c in ans["clips"]} if status == 200 else {}
 check("1 list: only PP-NNN files straight in the folder, in number order (not duplicates/, PP-abc, notes)",
-      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010", "PP-011"], ans)
+      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010", "PP-011", "PP-012"], ans)
 c2 = clips.get("PP-002", {})
 check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
 check("1 list: each place with number, name, status, place_id, group and problem count",
@@ -228,6 +232,41 @@ for clip_id, code in [("PP-abc", 404), ("PP-099", 404), ("PP-006", 404)]:
     check(f"3 save to {clip_id}: {code}", status == code, (status, ans))
 check("3 nothing written in duplicates/", json.loads((CLIPS / "duplicates/PP-006.json").read_text())["fields"][0]
       ["place_name"] == "Hanjan Coffee")
+
+# 3c. new place (5c): a verified, unmatched place gets a real place file + id written into the clip
+P12 = CLIPS / "PP-012.json"
+def new_place(clip_id, number, body, **kw):
+    return call(f"/api/clips/{clip_id}/places/{number}/new-place", body, **kw)
+status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+newid = ans.get("place_id") if status == 200 else None
+check("3c new place: 200, a real tvna_p id, written into the clip, with a new place file",
+      status == 200 and ans["saved"] and app.PLACE_ID.fullmatch(newid or "")
+      and json.loads(P12.read_text())["fields"][0]["place_id"] == newid
+      and (PLACES / f"{newid}.json").is_file() and ans["version"] == version(P12), (status, ans))
+if newid:
+    pf = json.loads((PLACES / f"{newid}.json").read_text())
+    check("3c the new place file: name, the clip's district and Maps link, the clip's name as an alias, no photos",
+          pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
+          and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
+          and "Fresh Spot" in pf["aliases"], pf)
+    check("3c the new id is the next free number (after tvna_p_0005)", newid == "tvna_p_0006", newid)
+raw12 = P12.read_bytes()
+status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+check("3c new place again on the now-matched place: 400 (already has an id), nothing written",
+      status == 400 and "already has a place id" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+status, ans, _ = new_place("PP-012", 2, {"version": version(P12)})
+check("3c new place on a nameless place: 400, nothing written",
+      status == 400 and "no name" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+status, ans, _ = new_place("PP-002", 1, {"version": version(P2)})
+check("3c new place on a place not verified: 400", status == 400 and "verified" in ans["error"], (status, ans))
+status, ans, _ = new_place("PP-012", 1, {})
+check("3c new place with no version: 400", status == 400 and "Send {" in ans["error"], (status, ans))
+status, ans, _ = new_place("PP-012", 1, {"version": "stale"})
+check("3c new place with an old version: 409", status == 409 and "changed since you opened it" in ans["error"], (status, ans))
+status, ans, _ = new_place("PP-099", 1, {"version": "x"})
+check("3c new place on no such clip: 404", status == 404, (status, ans))
+status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
+check("3c GET new-place: 405", status == 405, (status, ans))
 
 # 4. two people saving the same place at the same moment
 real_save = tr.save_json
