@@ -190,6 +190,7 @@ function renderDetail(focus = false) {
   const step = summary ? clipStep(summary) : "clean";
   const body = step === "clean" ? cleanBody(summary)
     : step === "match" ? matchBody(summary)
+    : step === "photo" ? photoBody(summary)
     : step === "done" ? el("p", { class: "ok", text: t("page.clip_done") })
     : stepPlaceholder(step, summary);
   detail.replaceChildren(renderHead(state.openClip, step), body);
@@ -580,6 +581,26 @@ function matchBody(summary) {
       el("button", { type: "button", class: "small", disabled: state.busy, text: t("page.match_search_again"), onclick: searchMatch }),
       el("button", { type: "button", class: "small primary", disabled: state.busy, text: t("page.match_is_new"), onclick: createNewPlace })),
     el("div", { id: "match-message", class: "message", role: "status" }));
+}
+
+// --- the Photo step (5d): each matched place needs at least one photo ---
+
+function photoBody(summary) {
+  const todo = placesAt(summary, "photo");
+  if (!todo.length) return el("p", { class: "ok", text: t("page.photo_all") });
+  return el("div", {},
+    el("p", { class: "notice", text: t("page.photo_todo", { count: todo.length }) }),
+    el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
+      el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")} · ${p.place_id}` }),
+      el("button", { type: "button", class: "small primary", text: t("page.photo_manage"),
+        onclick: () => openPhotoModal(p.place_id) })))));
+}
+
+// Called by the photo window when it closes: the clip may now have enough photos to publish.
+async function onPhotosChanged() {
+  if (!state.openClip) return;
+  await loadList();
+  if (state.openClip) await openClip(state.openClip, true);
 }
 
 // --- start ---
