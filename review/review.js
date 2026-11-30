@@ -191,18 +191,11 @@ function renderDetail(focus = false) {
   const body = step === "clean" ? cleanBody(summary)
     : step === "match" ? matchBody(summary)
     : step === "photo" ? photoBody(summary)
-    : step === "done" ? el("p", { class: "ok", text: t("page.clip_done") })
-    : stepPlaceholder(step, summary);
+    : step === "publish" ? publishBody(summary)
+    : el("p", { class: "ok", text: t("page.clip_done") });
   detail.replaceChildren(renderHead(state.openClip, step), body);
   if (state.flash) { showMessage(state.flash.text, state.flash.kind); state.flash = null; }
   if (focus) detail.focus();
-}
-
-// Match / Photo / Publish bodies come in later parts; show where the clip stands for now.
-function stepPlaceholder(step, summary) {
-  const n = placesAt(summary, step).length;
-  return el("div", {}, el("p", { class: "notice", text: t("page.step_todo", { step: stepLabel(step), count: n }) }),
-    el("p", { class: "hint", text: t("page.step_soon") }));
 }
 
 // --- the Clean step (5b) ---
@@ -601,6 +594,69 @@ async function onPhotosChanged() {
   if (!state.openClip) return;
   await loadList();
   if (state.openClip) await openClip(state.openClip, true);
+}
+
+// --- the Publish step (6): build the whole website dataset ---
+
+function publishMessage(text, kind = "") {
+  const box = $("publish-message");
+  if (!box) return;
+  box.className = `message ${kind}`;
+  box.replaceChildren(el("span", { text }));
+}
+
+function publishBody(summary) {
+  const todo = placesAt(summary, "publish");
+  return el("div", {},
+    el("p", { class: "notice", text: t("page.publish_todo", { count: todo.length }) }),
+    el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
+      el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")} · ${p.place_id}` }),
+      el("span", { class: "badge badge-publish", text: t("page.step_ready") })))),
+    el("p", { class: "hint", text: t("page.publish_hint") }),
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "primary", id: "b-publish", disabled: state.busy,
+        text: t("page.publish_button"), onclick: doPublish })),
+    el("div", { id: "publish-message", class: "message", role: "status" }),
+    el("div", { id: "publish-report" }));
+}
+
+async function doPublish() {
+  if (state.busy) return;
+  const clipId = state.openClip;
+  state.busy = true;
+  if ($("b-publish")) $("b-publish").disabled = true;
+  publishMessage(t("page.publishing"));
+  try {
+    const answer = await api("/api/publish", {});
+    if (!answer.ok) {
+      publishMessage(t("page.publish_failed", { reason: answer.error || "" }), "error");
+      state.busy = false;
+      if ($("b-publish")) $("b-publish").disabled = false;
+      return;
+    }
+    await loadList();
+    const summary = summaryOf(clipId);
+    if (summary && clipStep(summary) === "publish") {
+      // Built, but this clip's place was left out (e.g. a photo problem): stay and show the report.
+      state.busy = false;
+      await openClip(clipId, true);
+      publishMessage(t("page.publish_left"), "error");
+      if (answer.output && $("publish-report")) {
+        $("publish-report").replaceChildren(el("details", {}, el("summary", { text: t("page.publish_report") }),
+          el("pre", { class: "caption", text: answer.output })));
+      }
+    } else {
+      // The clip is published and drops off; move on.
+      state.flash = { text: t("page.published"), kind: "ok" };
+      const next = visibleClips()[0];
+      if (next) { goClip(next.clip_id); } else { location.hash = ""; state.busy = false; await openClip(null); }
+      state.busy = false;
+    }
+  } catch (e) {
+    publishMessage(t("page.publish_failed", { reason: e.message }), "error");
+    state.busy = false;
+    if ($("b-publish")) $("b-publish").disabled = false;
+  }
 }
 
 // --- start ---

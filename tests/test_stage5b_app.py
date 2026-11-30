@@ -268,6 +268,22 @@ check("3c new place on no such clip: 404", status == 404, (status, ans))
 status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
 check("3c GET new-place: 405", status == 405, (status, ans))
 
+# 3d. publish (stage 6): build the whole website dataset to --dataset, safe to run twice
+PUBCLIPS = WORK / "pubclips"
+clip_file("PP-020", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004")], folder=PUBCLIPS)
+orig_clips_dir = server.clips_dir
+server.clips_dir = PUBCLIPS.resolve()
+status, ans, _ = call("/api/publish", {})
+check("3d publish: 200, ok, a build report, tvna_p_0004 (has a photo) written to the dataset",
+      status == 200 and ans["ok"] and "places from" in (ans["output"] or "")
+      and "tvna_p_0004" in [r["place_id"] for r in json.loads(DATASET.read_text())], (status, ans))
+status, ans, _ = call("/api/publish", {})
+check("3d publish again: safe to run twice (still ok, the same dataset)", status == 200 and ans["ok"]
+      and [r["place_id"] for r in json.loads(DATASET.read_text())] == ["tvna_p_0004"], (status, ans))
+status, ans, _ = call("/api/publish", None, method="GET")
+check("3d GET /api/publish: 405", status == 405, (status, ans))
+server.clips_dir = orig_clips_dir
+
 # 4. two people saving the same place at the same moment
 real_save = tr.save_json
 def slow_save(path, data):

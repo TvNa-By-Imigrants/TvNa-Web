@@ -11,6 +11,7 @@ API:
     POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
     POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place file + its id, written into the clip
     POST /api/match                              {"from", "to", "apply": bool} -> match report
+    POST /api/publish                            build the whole dataset (stage 6) to --dataset -> {ok, output, error}
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
@@ -28,6 +29,7 @@ import base64
 import binascii
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -327,6 +329,37 @@ def run_match(server, body) -> dict:
         MATCH_LOCK.release()
 
 
+PUBLISH_LOCK = threading.Lock()  # one build at a time (stage 6 writes the whole dataset file)
+STAGE6 = BASE_DIR / "stage6_build_final_dataset.py"
+
+
+def run_publish(server, body) -> dict:
+    """POST /api/publish: build the whole website dataset (stage 6) to server.dataset_file, exactly like the command.
+    Safe to run twice; a place with no photo is left out (its clip stays on the list). Returns the build's output."""
+    try:
+        request = json.loads(body or b"{}")
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if not isinstance(request, dict):
+        raise ApiError(400, "api.bad_body")
+    if not PUBLISH_LOCK.acquire(blocking=False):
+        raise ApiError(409, "api.publish_busy")
+    try:
+        paths = [str(p) for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
+        if not paths:
+            raise ApiError(422, "api.publish_no_clips")
+        proc = subprocess.run(
+            [sys.executable, str(STAGE6), *sorted(paths), "--places-dir", str(server.places_dir),
+             "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
+            capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
+        return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
+                "error": proc.stderr.strip() or None}
+    except subprocess.TimeoutExpired:
+        raise ApiError(504, "api.publish_slow") from None
+    finally:
+        PUBLISH_LOCK.release()
+
+
 def set_place_id(server, body, clip_id: str, number: str) -> dict:
     """POST /api/clips/PP-002/places/1/place-id {\"version\", \"place_id\"}: write the team's choice for an unclear or
     new place into the clip (an existing place_id, or \"new\"). Then the next match reads it, like the command's flow."""
@@ -560,6 +593,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/clips/([^/]+)"), read_one),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})"), save_one),
     ("POST", re.compile(r"/api/match"), run_match),
+    ("POST", re.compile(r"/api/publish"), run_publish),
     ("GET", re.compile(r"/api/texts"), texts),
     ("GET", re.compile(r"/api/choices"), choices),
     ("GET", re.compile(r"/api/places/([a-z0-9_]+)/photos"), get_place_photos),
@@ -666,6 +700,7 @@ class ReviewServer(ThreadingHTTPServer):
         self.places_dir = Path(places_dir).resolve()
         self.static_dir = Path(static_dir).resolve()
         self.dataset_file = Path(dataset_file).resolve()
+        self.areas_file = Path(areas_file).resolve()
         self.areas = load_areas(areas_file)
         super().__init__((HOST, port), Handler)
 
