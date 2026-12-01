@@ -31,7 +31,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
   2. Drag & drop image files into the upload dropzone;
   3. Direct clipboard paste (`Ctrl+V` / `Cmd+V`) from anywhere when the modal is open (useful for screenshots or copied web photos);
   4. Paste direct image URL.
-- **Photo upload API (`POST /api/places/<place_id>/photos`):** accepts JSON with `data` (base64 DataURL for files and clipboard pastes) or `url` (for remote links), plus `source` and `credit`. The server decodes base64 into a temp file and delegates directly to `tvna_review.add_photo`, ensuring identical checks (20 MB limit, min 600 px, 1200 px JPG, EXIF stripping, Cloudinary upload, SHA-256 deduplication).
+- **Photo upload API (`POST /api/places/<place_id>/photos`):** accepts JSON with `data` (base64 DataURL for files and clipboard pastes) or `url` (for remote links), plus `source` and `credit`. The server decodes base64 into a temp file and delegates directly to `tvna_review.add_photo`, ensuring identical checks (20 MB limit, 1200 px JPG, EXIF stripping, Cloudinary upload, SHA-256 deduplication).
 - `MAX_PHOTO_BODY` is set to 30 MB specifically for photo uploads (supporting 20 MB images in base64), while keeping all other API endpoints limited to 64 KB.
 - `POST /api/places/<place_id>/photos/<number>/move` reorders photos (photo 1 is the main photo on the website); `POST /api/places/<place_id>/photos/<number>/remove` deletes a photo entry from the place file with a confirmation prompt.
 - Handled safely offline with 21 automated tests in `tests/test_stage5d_app.py`.
@@ -125,7 +125,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Decision:**
 - Photos are added after 5c, only to **new** places (0 photos); a known place already has them. 1 to 5 per place, photo 1 is the main one.
-- `stage5d_add_photo.py` (and later the review page) uses one shared function, `tvna_review.add_photo`. Each photo is checked (20 MB at most, at least 600 px on each side, 5 at most, not the same picture twice), made a 1200 px JPG without EXIF (no GPS), and put on Cloudinary as `tvna/places/<place_id>-<first 10 of sha256>`. Only the link goes in the place file.
+- `stage5d_add_photo.py` (and later the review page) uses one shared function, `tvna_review.add_photo`. Each photo is checked (20 MB at most, 5 at most, not the same picture twice), made a 1200 px JPG without EXIF (no GPS), and put on Cloudinary as `tvna/places/<place_id>-<first 10 of sha256>`. Only the link goes in the place file.
 - Each entry is `{url, source, credit, sha256}`. `source` is one of a fixed list; `credit` is needed.
 - Removing a photo takes it off the place file only; the picture stays on Cloudinary.
 - Photos stay in our place files for now. A later step loads them into the website team's database, once the field differences are agreed.
@@ -281,3 +281,9 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - A code review runs on the changes. The report says what it found and what was fixed.
 
 **Why:** a stage 2 bug (a saved `null` caption asked TikTok again on every run) got past tests that only used filled values.
+
+## 2026-12-01: No minimum photo size
+
+**Decision:** the 600 px minimum on each side is removed from photo checks. Other checks stay (20 MB, 5 per place, no duplicates, 1200 px JPG without EXIF).
+
+**Why:** the team could not find large photos on Google Maps, and the check blocked every small one. A small photo may look blurry on the site.

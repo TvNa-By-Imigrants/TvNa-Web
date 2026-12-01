@@ -55,7 +55,7 @@ flowchart LR
 | 5a. Duplicate check | script | all clip files | copies of a video moved aside | (always runs; a safety net) |
 | 5b. Team review | **a person**, checked by a script | places not checked yet | missing fields filled; status `verified` or `rejected` | a person approves the place, and the check finds no mistakes |
 | 5c. Match places | script | `verified` places | a `place_id` for each; one place file per real place | the status is `verified` |
-| 5d. Photos | **a person**, checked by a script | new places (no photo yet) | 1 to 5 photos in the place file | each photo passes the checks (at most 20 MB, at least 600 px, at most 5, not twice) |
+| 5d. Photos | **a person**, checked by a script | new places (no photo yet) | 1 to 5 photos in the place file | each photo passes the checks (at most 20 MB, at most 5, not twice) |
 | 6. Final dataset | script | clip files + place files | `final_dataset.json` for the website | `verified`, has a `place_id` **and** at least 1 photo |
 
 ---
@@ -271,7 +271,7 @@ Both stages compare clips, but they ask different questions:
 
 - **What it does:** a person adds 1 to 5 photos to each place that has none yet: new places from 5c, and places made before 5d existed (Beans Barley). Photo 1 is the main one. A guide says which: the front with the sign, inside, a dish, then optional ones.
 - **Input:** a photo file or an image link (e.g. from Google Maps), with its **source** (Google Maps, the shop's own page, own photo, or other) and its **credit** (who took or posted it).
-- **Checks:** at most 20 MB, at least 600 px on each side, at most 5 per place, not the same picture twice. Then it becomes a 1200 px JPG **without hidden data** (no GPS, no camera info) and goes to Cloudinary. A script (`stage5d_check_photos.py`) lists the places that still need photos and any mistakes.
+- **Checks:** at most 20 MB, at most 5  per place, not the same picture twice. Then it becomes a 1200 px JPG **without hidden data** (no GPS, no camera info) and goes to Cloudinary. A script (`stage5d_check_photos.py`) lists the places that still need photos and any mistakes.
 - **Output:** `photos: [{url, source, credit, sha256}]` in the place file (`sha256` is the picture's fingerprint).
 - **If a check fails:** nothing is saved, and the message says what to do (e.g. "This is a web page link: right-click the photo → Copy image address").
 - **Why it matters:** the website needs a picture for every place. **Risk (a team choice):** Google Maps photos belong to whoever posted them, and Google's terms don't allow re-hosting them. Every photo keeps its source and credit, so these can be found and replaced later.

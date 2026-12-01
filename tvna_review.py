@@ -37,7 +37,6 @@ from tvna_common import (
 TEXTS_FILE = BASE_DIR / "review" / "texts_en.json"
 MAX_PHOTOS = 5
 PHOTO_WIDTH = 1200
-MIN_SIDE = 600
 SOURCES = ["Google Maps", "Shop's own page", "Own photo"]
 OTHER = "Other:"
 PHOTO_FOLDER = "tvna/places"
@@ -176,8 +175,6 @@ def add_photo(place_id: str, image: str, source: str, credit: str, folder: Path 
             width, height = make_jpg(original, jpg, PHOTO_WIDTH)
         except ValueError as e:
             raise PhotoError(text("photo.unreadable", reason=str(e).removeprefix("can't read this picture (").removesuffix(")"))) from None
-        if min(width, height) < MIN_SIDE:
-            raise PhotoError(text("photo.too_small", width=width, height=height, min=MIN_SIDE))
         try:
             url = cloudinary_upload(jpg, f"{PHOTO_FOLDER}/{place_id}-{digest[:10]}", keys)
         except ValueError as e:

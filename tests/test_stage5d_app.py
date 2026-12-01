@@ -188,10 +188,6 @@ for bad in ["badbase64!!!", "data:image/jpeg;base64,/9j/4AA*QSkZJRg==", "data:im
     check(f"5 POST bad base64 {bad[-12:]!r}: 400, says the image data is broken",
           s == 400 and res.get("error") == tr.text("api.bad_image_data"), res)
 
-small_b64 = "data:image/jpeg;base64," + base64.b64encode(PIC_SMALL.read_bytes()).decode("ascii")
-s, res = call("/api/places/tvna_p_0001/photos", {"data": small_b64, "credit": "Someone"})
-check("5 POST too small image (<600px): 400", s == 400 and "blurry" in res["error"].lower())
-
 # 6. POST move photo
 s, res = call("/api/places/tvna_p_0001/photos/2/move", {"to": 1})
 check("6 POST move photo 2 to 1: 200", s == 200 and res["photos"][0]["source"] == "Own photo")

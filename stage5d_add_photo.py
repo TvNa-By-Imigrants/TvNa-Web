@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage 5d: add photos to a new place (after stage 5c), remove a wrong one, or change the order.
 A place needs 1 to 5 photos to be published; photo 1 is the main one. Each photo is checked (20 MB at most,
-at least 600 px on each side, not the same picture twice), made a 1200 px JPG without EXIF (no GPS), put on
+not the same picture twice), made a 1200 px JPG without EXIF (no GPS), put on
 Cloudinary as tvna/places/<place_id>-<code>, and saved in data/places/<place_id>.json with its source and credit.
 Sources: "Google Maps", "Shop's own page", "Own photo", or "Other: <where>". credit = who took or posted it.
 

@@ -6,7 +6,6 @@
   "photo.download_failed": "Couldn't download this link ({reason}). Open it in your browser: if the photo shows, right-click it → Save image as, then add the saved file.",
   "photo.web_page": "This is a web page link, not a photo. Right-click the photo → Copy image address, and paste that link.",
   "photo.unreadable": "Can't read this image ({reason}). Use a JPG, PNG, WebP or HEIC photo.",
-  "photo.too_small": "Too small ({width}×{height} px): it will look blurry. Find one at least {min} px on each side.",
   "photo.duplicate": "This photo is already on this place (photo {number}).",
   "photo.upload_failed": "Upload failed ({reason}). Check the internet, then try again.",
   "photo.no_keys": "The Cloudinary keys are not in .env (see README, Setup), so the photo can't be uploaded.",

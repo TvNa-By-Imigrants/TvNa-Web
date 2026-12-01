@@ -234,15 +234,6 @@ check("7 not a picture: can't read it, says which kinds work", "Can't read this 
       and p.read_bytes() == raw, err)
 err = add_one(MEDIA / "nowhere.jpg")
 check("7 a file that isn't there: says so", "Can't find the file" in err, err)
-n_up = len(FakeCloud.uploads)
-err = add_one(SMALL)
-check("8 under 600 px: too small (shows the size), no upload", "Too small (500×400 px)" in err
-      and len(FakeCloud.uploads) == n_up and p.read_bytes() == raw, err)
-
-n_up = len(FakeCloud.uploads)
-err = add_one(WIDE)
-check("8 wide but short (1600×500): too small, no upload", "Too small (1600×500 px)" in err
-      and len(FakeCloud.uploads) == n_up and p.read_bytes() == raw, err)
 (WORK / "small-sent.jpg").write_bytes(FakeCloud.uploads[-1]["fields"]["file"])
 check("8 a photo under 1200 px (the 800 px link photo) is not made bigger", size_of(WORK / "small-sent.jpg") == (800, 800),
       size_of(WORK / "small-sent.jpg"))
@@ -443,7 +434,7 @@ check("no half-written (.part) file left", not list(WORK.rglob("*.part")))
 check("data/ not touched", {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()} == DATA_BEFORE)
 check("every message key used exists in review/texts_en.json",
       all(k in tr._texts() for k in ["photo.no_place", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
-                                     "photo.web_page", "photo.unreadable", "photo.too_small", "photo.duplicate",
+                                     "photo.web_page", "photo.unreadable", "photo.duplicate",
                                      "photo.upload_failed", "photo.no_keys", "photo.bad_source", "photo.no_credit",
                                      "photo.changed", "photo.bad_number"]))
 
