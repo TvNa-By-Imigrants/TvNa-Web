@@ -5,7 +5,7 @@ Decided 2026-12-03 (`docs/decisions.md`): the dev Postgres (`tvna` schema) is th
 
 Saved after approval as `docs/plan-stage-db.md`.
 
-**Progress:** step 0 ✅ (2026-12-03) · step 1 next · steps 2-10 later.
+**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 next · steps 3-10 later.
 
 ## How we work (gate rule)
 - **One step per session. Each step ends with a STOP: I show what changed and what to check, then wait for your OK.** I do not start the next step, and I do not push, until you say so.
@@ -20,7 +20,7 @@ Saved after approval as `docs/plan-stage-db.md`.
 - Decided here: stages take **clip ids** instead of file paths (`run_each`, `Next:` lines), ids only, no path fallback. Needs your OK (changes the command line) — OK given 2026-12-03.
 - Done when: tests pass; nothing else changed.
 
-**Step 1 - Stage 1 Collect** (`stage1_new_clip.py`, `tests/test_stage1.py`)
+**Step 1 - Stage 1 Collect** (`stage1_new_clip.py`, `tests/test_stage1.py`) — ✅ done 2026-12-03
 - Duplicate check = `store.find_by_video`; create = `store.save`; drop `--clips-dir`. Keep short-link expansion, `--from-file`, `--check-only`, report text.
 - Done when: tests pass offline; one real link twice on the dev DB (second = Duplicate). Ask before the real DB write.
 

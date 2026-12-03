@@ -9,10 +9,11 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 **Decision:**
 - After the DB move every stage takes **clip ids** (`PP-<uuid hex>`), not file paths: `python stage2_get_audio.py PP-...`. `run_each` prints ids in its summary, its `Next:` line and the "try only the failed clips again" command; `--clips-dir` is dropped (stage 1 first).
 - `tvna_common.database_url()` and `connect_db()` are the only way a stage opens the dev DB: `.env` loaded, `DATABASE_URL` required (else the setup message), `psycopg` imported lazily, `connect_timeout=15`. `db/import_dev.py` reuses them.
+- Stage 1's duplicate message names the clip id. The old "(in duplicates/)" suffix goes: an archived duplicate is a row with `duplicate_of`, not a folder.
 
 **Why:** the DB is the source of truth, so the clip id is the one stable handle for a clip; a file path only makes sense while files are the store, and `data/clips/duplicates/` stops being a place.
 
-**Status:** step 0 of `docs/plan-stage-db.md` done (helper + tests). Stages 1-4 still read/write files; step 1 is next.
+**Status:** steps 0–1 of `docs/plan-stage-db.md` done: helper, then stage 1 on the dev DB (code, offline tests, and the real check — same link twice gives `Duplicate`). Stages 2–4 still read/write files; step 2 is next.
 
 ---
 

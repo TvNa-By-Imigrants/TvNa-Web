@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Stage 1: TikTok link(s) -> new clip file(s) data/clips/PP-NNN.json (from templates/tvna_clip_template.json).
-Duplicates are removed here, before any clip file exists, so no TikTok download or Gemini call is spent on them.
+"""Stage 1: TikTok link(s) -> new clip(s) in the dev database (from templates/tvna_clip_template.json).
+Duplicates are removed here, before any clip exists, so no TikTok download or Gemini call is spent on them.
 Short links (vt.tiktok.com, vm.tiktok.com) are expanded first. Each link is cleaned to
-https://www.tiktok.com/@user/video/<id> and its video id is compared with every clip in data/clips/ and
-data/clips/duplicates/ (and, with --from-file, with the links above it). A video that is already there is not added.
+https://www.tiktok.com/@user/video/<id> and its video id is compared with every clip in the dev database
+(and, with --from-file, with the links above it). A video that is already there is not added.
 
 Usage:
     python stage1_new_clip.py "https://www.tiktok.com/@user/video/7593339174695046416"
@@ -12,23 +12,18 @@ Usage:
     python stage1_new_clip.py --from-file links.txt                # one link per line; blank and # lines ignored
 """
 import argparse
+import contextlib
 import re
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from tvna_common import (
-    CLIPS_DIR,
-    TEMPLATES_DIR,
-    display_path,
-    follow_redirects,
-    load_json,
-    new_clip_id,
-    save_json,
-    video_key,
-)
+import psycopg
+
+from db.store import DbStore
+from tvna_common import TEMPLATES_DIR, connect_db, follow_redirects, load_json, new_clip_id
 
 TEMPLATE_FILE = TEMPLATES_DIR / "tvna_clip_template.json"
 TIKTOK_VIDEO_URL = re.compile(r"tiktok\.com/(@[^/?#]+)/video/(\d+)")
@@ -65,31 +60,17 @@ def resolve(link: str) -> Tuple[str, str, str, Optional[str]]:
     return (*clean_tiktok_url(url), short)
 
 
-def read_clips(clips_dir: Path) -> List[Tuple[Path, dict]]:
-    paths = sorted(clips_dir.glob("*.json")) + sorted((clips_dir / "duplicates").glob("*.json"))
-    clips = []
-    for path in paths:
-        try:
-            clips.append((path, load_json(path)))
-        except ValueError as e:
-            sys.exit(f"Can't read {path}: {e}\nFix or move that file, then try again. Nothing created.")
-    return clips
+@contextlib.contextmanager
+def clip_store():
+    """One dev-DB connection; each save commits on its own (autocommit), like writing a file did."""
+    with connect_db() as conn:
+        conn.autocommit = True
+        yield DbStore(conn)
 
 
-def known_videos(clips: List[Tuple[Path, dict]]) -> Dict[str, str]:
-    """Video key -> the clip that has it, e.g. "PP-002" or "PP-012 (in duplicates/)"."""
-    known = {}
-    for path, clip in clips:
-        key = video_key((clip.get("source") or {}).get("url"))
-        if key and key not in known:
-            name = clip.get("clip_id") or path.stem
-            known[key] = f"{name} (in duplicates/)" if path.parent.name == "duplicates" else name
-    return known
-
-
-def create_clip(clips_dir: Path, clip_id: str, url: str, creator: str, video_id: str,
-                posted_at: Optional[str]) -> Path:
+def create_clip(store: DbStore, url: str, creator: str, video_id: str, posted_at: Optional[str]) -> str:
     clip = load_json(TEMPLATE_FILE)
+    clip_id = new_clip_id()
     clip["clip_id"] = clip_id
     clip["source"].update({
         "url": url,
@@ -99,10 +80,8 @@ def create_clip(clips_dir: Path, clip_id: str, url: str, creator: str, video_id:
         "posted_at": posted_at,
         "collected_at": date.today().isoformat(),
     })
-    clips_dir.mkdir(parents=True, exist_ok=True)
-    target = clips_dir / f"{clip_id}.json"
-    save_json(target, clip)
-    return target
+    store.save(clip)
+    return clip_id
 
 
 def valid_date(text: str) -> str:
@@ -131,54 +110,59 @@ def one_link(args):
     if short:
         print(f"Short link expanded: {short} -> {url}")
 
-    clips = read_clips(args.clips_dir)
-    same = known_videos(clips).get(video_key(url))
-    if same:
-        sys.exit(f"Duplicate: same video as {same}. Nothing created.")
+    with clip_store() as store:
+        same = store.find_by_video(video_id)
+        if same:
+            sys.exit(f"Duplicate: same video as {same}. Nothing created.")
+        clip_id = create_clip(store, url, creator, video_id, args.posted_at)
 
-    clip_id = new_clip_id()
-    shown = display_path(create_clip(args.clips_dir, clip_id, url, creator, video_id, args.posted_at))
-    print(f"Created {shown}")
+    print(f"Created {clip_id}")
     print(f"  url:       {url}")
     print(f"  creator:   {creator}")
     print(f"  posted_at: {args.posted_at or 'null (stage 2 fills it from TikTok)'}")
-    print(f"Next: python stage2_get_audio.py {shown}")
+    print(f"Next: python stage2_get_audio.py {clip_id}")
 
 
 def link_file(args):
     links = read_links(args.from_file)
     if not links:
         sys.exit(f"No links in {args.from_file}. Nothing created.")
-    clips = read_clips(args.clips_dir)  # read once, before anything is created
-    known = known_videos(clips)
-    new, duplicates, bad = [], [], []
 
-    # 1. Check every link first. Only then create clips, so the report is the same with or without --check-only.
+    # 1. Resolve every link first (a short link asks TikTok once which video it is).
+    resolved, bad = [], []
     for n, link in links:
         try:
             url, creator, video_id, short = resolve(link)
         except ValueError as e:
             bad.append(f"line {n}: {link} -> {e}")
             continue
-        key = video_key(url)
-        if key in known:
-            duplicates.append(f"line {n}: {link} -> same video as {known[key]}")
-            continue
-        known[key] = f"line {n}"
-        new.append((n, url, creator, video_id, short))
+        resolved.append((n, link, url, creator, video_id, short))
 
-    # 2. Create the new ones, in file order.
-    created = []
-    lines = []
-    for n, url, creator, video_id, short in new:
-        expanded = f" (expanded from {short})" if short else ""
-        if args.check_only:
-            lines.append(f"line {n}: {url}{expanded}")
-            continue
-        clip_id = new_clip_id()
-        path = create_clip(args.clips_dir, clip_id, url, creator, video_id, None)
-        created.append(display_path(path))
-        lines.append(f"line {n} -> {clip_id}: {url}{expanded}")
+    # 2. Check every link, then create the new ones. The report is the same with or without --check-only.
+    new, duplicates = [], []
+    known = {}  # video id -> the clip in the database, or "line N" for a link above it in this file
+    with clip_store() as store:
+        for n, link, url, creator, video_id, short in resolved:
+            same = store.find_by_video(video_id)
+            if same:
+                duplicates.append(f"line {n}: {link} -> same video as {same}")
+                continue
+            if video_id in known:
+                duplicates.append(f"line {n}: {link} -> same video as {known[video_id]}")
+                continue
+            known[video_id] = f"line {n}"
+            new.append((n, url, creator, video_id, short))
+
+        created = []
+        lines = []
+        for n, url, creator, video_id, short in new:
+            expanded = f" (expanded from {short})" if short else ""
+            if args.check_only:
+                lines.append(f"line {n}: {url}{expanded}")
+                continue
+            clip_id = create_clip(store, url, creator, video_id, None)
+            created.append(clip_id)
+            lines.append(f"line {n} -> {clip_id}: {url}{expanded}")
 
     print(f"{args.from_file}: {len(links)} link{'s' if len(links) != 1 else ''}")
     groups = [("new videos, to create" if args.check_only else "new videos, created", lines),
@@ -204,7 +188,6 @@ def main():
     ap.add_argument("--check-only", action="store_true", help="With --from-file: report only, create nothing")
     ap.add_argument("--posted-at", type=valid_date, help="Date the video was posted, e.g. 2026-10-22 "
                                                          "(one link only; stage 2 fills it otherwise)")
-    ap.add_argument("--clips-dir", type=Path, default=CLIPS_DIR)
     args = ap.parse_args()
 
     if bool(args.url) == bool(args.from_file):
@@ -213,10 +196,13 @@ def main():
         ap.error("--posted-at works with one link only (stage 2 fills the date from TikTok)")
     if args.check_only and not args.from_file:
         ap.error("--check-only works with --from-file")
-    if args.from_file:
-        link_file(args)
-    else:
-        one_link(args)
+    try:
+        if args.from_file:
+            link_file(args)
+        else:
+            one_link(args)
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nNothing created.")
 
 
 if __name__ == "__main__":

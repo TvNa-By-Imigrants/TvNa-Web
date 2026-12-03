@@ -13,6 +13,8 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stage 1 now creates clips in the dev DB; stages 2–4 still read `data/clips/`. Don't run a bulk batch until step 4. See `docs/plan-stage-db.md`.
+
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
 ---
@@ -22,7 +24,8 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 | Word | Meaning |
 |---|---|
 | **clip** | one TikTok video |
-| **clip file** | the JSON file for one clip, e.g. `data/clips/PP-002.json`. Every stage adds to it |
+| **clip** | one TikTok video. From stage 1 it is a row in the dev database (`tvna.clips`, with its places in `tvna.clip_fields`) |
+| **clip file** | the old JSON file for one clip, e.g. `data/clips/PP-002.json`; stages 2–4 still read it until they move to the DB |
 | **place** | a shop, café or other spot in a video. One video can show several places |
 | **place record** | one place inside a clip file (the `fields` list has one record per place) |
 | **place file** | one file per **real** place, `data/places/tvna_p_0001.json`: its website name, other names, district, Maps link and photos |
@@ -44,11 +47,11 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
                  removed here)                                                                        new places)
 ```
 
-Each video is **one clip file**, `data/clips/PP-001.json`. Every stage reads it, fills its own part, prints what it did and the next command, then stops so you can check.
+Each video is **one clip**. Stage 1 saves it in the dev database; every stage fills its own part, prints what it did and the next command, then stops so you can check.
 
 | Stage | Who | Reads | Writes |
 |---|---|---|---|
-| **1. Collect** | script | TikTok link(s) | a **new clip file** `data/clips/PP-NNN.json` with `clip_id` and `source` (link, video id, creator, date). A video we already have gets **no** file |
+| **1. Collect** | script | TikTok link(s) | a new **clip** in the dev database (`tvna.clips` + `tvna.clip_fields`) with `clip_id` and `source` (link, video id, creator, date). A video we already have gets **no** clip |
 | **2. Audio** | script (TikTok, Cloudinary) | `source.url` | `data/audio/PP-NNN.wav`; in the clip: `audio_file`, `source.caption`, `source.cover_url`, `source.posted_at` |
 | **3. Transcript** | Gemini | the WAV | in the clip: `stt` (the transcript, Khmer + English) |
 | **4. Places** | Gemini + code | `stt.transcript` + `source.caption` | in the clip: `fields` (one object per place) and `extraction`; a copy in `data/gemini_answers/PP-NNN.json` |
@@ -63,6 +66,8 @@ Stages 2, 3 and 4 cost time and Gemini tokens, so duplicates are stopped **befor
 ---
 
 ## How a clip file grows
+
+> Stage 1 now saves these values in the dev database. The JSON shape below is still what stages 2–4 read from `data/clips/` until step 4; the database stores the same shape.
 
 One real clip, PP-002. Each stage adds these parts (everything else stays `null`):
 
@@ -126,7 +131,7 @@ Each file type has an empty template in `templates/`. You never copy them by han
 
 | Template | Becomes | Made by | Then used by |
 |---|---|---|---|
-| `tvna_clip_template.json` | one clip file per video, `data/clips/PP-NNN.json` | stage 1 copies it | stages 2, 3, 4 fill it; 5b people fix it; 5c adds `place_id`; 6 reads it |
+| `tvna_clip_template.json` | one clip per video: a dev-DB row (`tvna.clips` + `tvna.clip_fields`) | stage 1 fills it from the template | stages 2, 3, 4 fill it; 5b people fix it; 5c adds `place_id`; 6 reads it |
 | `tvna_clip_place_template.json` | one object in a clip's `fields` list (one per place in the video) | stage 4 | 5b, 5c, 6 |
 | `tvna_places_template.json` | one file per **real** place, `data/places/<place_id>.json` (names, district, Maps link, `photos`) | stage 5c | stage 6 (the website name) |
 | `tvna_areas_template.json` | `data/reference/areas.json`: the 14 districts (fixed, nobody runs it) | the team, once | stages 4, 5c, 6 check districts against it |
@@ -270,11 +275,11 @@ VS Code: Cmd+Shift+P → **Python: Select Interpreter** → `./.venv`. Windows: 
 
 ```sh
 source .venv/bin/activate
-git pull                                                   # get the team's clips first (needed for the duplicate check)
+git pull                                                   # get the team's latest work (5c needs it)
 
 python stage1_new_clip.py --from-file links.txt --check-only   # 1. see what is new / duplicate / bad (creates nothing)
-python stage1_new_clip.py --from-file links.txt                # 1. create clip files for the new videos only
-python stage2_get_audio.py data/clips/PP-005.json data/clips/PP-006.json        # 2. stage 1 prints this line
+python stage1_new_clip.py --from-file links.txt                # 1. create clips in the dev DB for the new videos only
+python stage2_get_audio.py data/clips/PP-005.json data/clips/PP-006.json        # 2. still a file path until step 2 of the DB move
 python stage3_transcribe.py data/clips/PP-005.json data/clips/PP-006.json       # 3.
 python stage4_extract_places.py data/clips/PP-005.json data/clips/PP-006.json   # 4.
 
@@ -291,6 +296,7 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 ```
 
 - Every command prints the next one. Copy it.
+- Until step 4 of the DB move, stage 1 writes the dev DB while stages 2–4 still take `data/clips/…` paths; a full run works again after step 4.
 - Stages 2–4 take one or many clips. One failing doesn't stop the others.
 - `--force` redoes a clip. Stages 3 and 4 never redo a clip the team already reviewed, even with `--force`.
 - Every stage is safe to **run twice**: the second run changes nothing and makes no TikTok or Gemini call (one exception: a short `vt.tiktok.com` link asks TikTok once which video it is). Adding the same photo twice is refused. `--remove` and `--move` in 5d are hand edits by photo number: they print the new list, so check it instead of running them again.
@@ -299,13 +305,16 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 
 ## Test stages 1–6 yourself
 
-Use a **practice folder outside the repo**, so `data/` and git are never touched. Every stage has an option for where its files go.
+> **Stage 1 now writes to the dev database, so this practice flow starts at stage 2.** Stages 2–6 still use files; the whole section will be reworked when they move. To practice, make `$T/clips/PP-001.json` by copying `templates/tvna_clip_template.json` and filling `clip_id` and `source` by hand.
+
+Use a **practice folder outside the repo**, so `data/` and git are never touched. Stages 2–6 have an option for where their files go.
 
 ```sh
 source .venv/bin/activate
 T=~/tvna-try                                     # the practice folder (set it again in every new terminal)
+mkdir -p $T/clips && cp templates/tvna_clip_template.json $T/clips/PP-001.json
+# edit $T/clips/PP-001.json: clip_id "PP-001", source.url, source.video_id, source.creator, source.platform "tiktok"
 
-python stage1_new_clip.py "<a Phnom Penh TikTok link>" --clips-dir $T/clips
 CLOUDINARY_CLOUD_NAME= python stage2_get_audio.py $T/clips/PP-001.json --audio-dir $T/audio   # no cover upload in practice
 python stage3_transcribe.py $T/clips/PP-001.json --audio-dir $T/audio
 python stage4_extract_places.py $T/clips/PP-001.json --answers-dir $T/answers
@@ -317,16 +326,16 @@ python stage5d_add_photo.py tvna_p_0001 <a photo of the place> --source "Own pho
 python stage6_build_final_dataset.py $T/clips/*.json --places-dir $T/places --output $T/final_dataset.json
 ```
 
-- Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the practice photo stays there, under `tvna/places/`). Stages 1, 5a, 5b, 5c and 6 cost nothing.
+- Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the practice photo stays there, under `tvna/places/`). Stages 5a, 5b, 5c and 6 cost nothing.
 - `CLOUDINARY_CLOUD_NAME=` in front of stage 2 turns the cover upload off for that one command (it says `cover: not saved`). Without it, the practice clip `PP-001` would upload its cover as `tvna/covers/PP-001` and could replace a real clip's cover.
 - The "Next:" line some stages print says `data/clips/*.json`. In practice, use `$T/clips/*.json` instead.
-- In the practice folder, stage 1 only sees practice clips, so a video you already have in `data/` is **not** a duplicate there.
+- Stage 1 no longer uses the practice folder; it checks the dev DB, where a video you already have is a duplicate.
 
 **After each stage, open the file and look:**
 
 | After | Open | You should see |
 |---|---|---|
-| 1 | `$T/clips/PP-001.json` | `source.url`, `video_id`, `creator` filled; everything else `null` |
+| 1 | the dev database (`tvna.clips`) | `source.url`, `video_id`, `creator` filled; everything else `null` |
 | 2 | the same file, and `$T/audio/PP-001.wav` | `audio_file`, `source.caption`, `source.cover_url: ""` (not saved in practice); the WAV plays the video's sound |
 | 3 | the same file | `stt.transcript` matches what is said |
 | 4 | the same file | `fields`: one object per place, with `verification_status`, `missing_fields`, `flags` |
@@ -393,7 +402,7 @@ The JSON files in git **are** the data: `git pull` gives you everyone's clips. P
 
 ## Stage 1: add videos
 
-**In:** TikTok links. **Out:** one new clip file per **new** video.
+**In:** TikTok links. **Out:** one new clip in the dev database per **new** video. (Stage 1 needs `DATABASE_URL` in `.env`; see [Setup](#setup-once-per-computer).)
 
 Put the links in a text file, one per line (blank lines and `# notes` are ignored):
 
@@ -407,7 +416,7 @@ https://vt.tiktok.com/ZSpfUj3du/
 python stage1_new_clip.py --from-file links.txt --check-only
 ```
 
-**How duplicates are found:** every TikTok link has the video's number (`/video/7706878472664222982`). Stage 1 takes that number from each link (short links are expanded first) and compares it with every clip in `data/clips/` and `data/clips/duplicates/`, and with the links above it in the file. A match creates nothing, so no tokens are spent on it.
+**How duplicates are found:** every TikTok link has the video's number (`/video/7706878472664222982`). Stage 1 takes that number from each link (short links are expanded first) and compares it with every clip's `source.video_id` in the dev database, and with the links above it in the file. A match creates nothing, so no tokens are spent on it. The database is shared, so no `git pull` is needed for this check.
 
 You'll see (real run, `--check-only`):
 
@@ -430,7 +439,7 @@ One link also works: `python stage1_new_clip.py "<link>"` (add `--posted-at 2026
 
 | Try this | You should see |
 |---|---|
-| A new TikTok link | `Created data/clips/PP-00N.json` |
+| A new TikTok link | `Created PP-<uuid hex>` |
 | A video we have (full, short or `?…` link) | `Duplicate: same video as PP-00N` / `-> same video as PP-00N` |
 | A YouTube link | `only TikTok links are in scope` |
 

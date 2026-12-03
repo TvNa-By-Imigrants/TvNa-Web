@@ -5,7 +5,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
 - The scripts are in the repo root (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
-- Where the files are: clip files in `data/clips/`, `areas.json` in `data/reference/`, one file per place in `data/places/` (until 2026-11-28 all places were in `data/results/places.json`), `final_dataset.json` in `data/results/`.
+- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; stages 2–4 still read the old `data/clips/` files until their step. `areas.json` in `data/reference/`, one file per place in `data/places/` (until 2026-11-28 all places were in `data/results/places.json`), `final_dataset.json` in `data/results/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
 Missing information is always `null` (never `""`, "N/A" or "Unknown").
@@ -212,7 +212,7 @@ Anything not filled yet stays `null`.
 
 | Stage | Who | Fields | Script |
 |---|---|---|---|
-| 1. Collect data | Person gives the links; script | `clip_id`, `source` (url, video_id, platform, creator, collected_at; posted_at if given). Duplicates get no clip file | `stage1_new_clip.py` |
+| 1. Collect data | Person gives the links; script | `clip_id`, `source` (url, video_id, platform, creator, collected_at; posted_at if given). Duplicates get no clip | `stage1_new_clip.py` |
 | 2. Video to audio | Script | `audio_file`, `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
 | 3. Audio to transcript | Script + Gemini | `stt`. Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
 | 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (see below) | `stage4_extract_places.py` |
@@ -344,8 +344,8 @@ Creators often call one place by different names. Gemini doesn't know the names 
 The same video must not be counted twice in `popularity`, and must not cost Gemini tokens twice.
 
 - **Same video** = the same TikTok video number (`/video/<number>`), saved in `source.video_id` and in `source.url`.
-- **Stage 1 (main check, before any tokens are spent):** every new link is turned into its video number (short `vt.tiktok.com` links are expanded first) and compared with every clip in `clips/` and `clips/duplicates/`, and with the links above it in a `--from-file` list. A duplicate gets **no** clip file. `--check-only` shows the report without creating anything.
-- Stage 1 can only see clips on your computer, so run `git pull` first.
+- **Stage 1 (main check, before any tokens are spent):** every new link is turned into its video number (short `vt.tiktok.com` links are expanded first) and compared with every clip's `source.video_id` in the dev database, and with the links above it in a `--from-file` list. A duplicate gets **no** clip. `--check-only` shows the report without creating anything.
+- The dev database is shared, so stage 1 needs no `git pull` to see the team's clips.
 - **Stage 5a (safety net):** catches what got past stage 1, e.g. a clip file copied by hand. It keeps the clip whose file name is its `clip_id` (`PP-004.json`, not `PP-004 copy.json`); among several, the first by file name. The others move to `clips/duplicates/` with `"duplicate_of": "<kept clip_id>"`.
 - Two clips with the same `clip_id` but different videos are listed as a problem: give one a new PP number (`clip_id` and file name).
 - Nothing is deleted. To undo, move the file back.
