@@ -1,6 +1,6 @@
 """Offline checks for the review page's "Match my clips" routes (POST /api/match and
 POST /api/clips/PP-NNN/places/N/place-id): a preview saves nothing, apply saves and is safe to run twice, the
-range filters clips, only one match runs at a time, unclear places carry suggestions, and every bad input to the
+list of clip ids picks the clips, only one match runs at a time, unclear places carry suggestions, and every bad input to the
 place-id route is refused. No internet (a socket guard), and data/ is never touched."""
 import io
 import json
@@ -27,12 +27,14 @@ def local_only(self, address):
 socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
-from fake_stores import FakeClipStore, FakePlaceStore  # noqa: E402
+import stage5c_match_places as s5c  # noqa: E402
+from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 STATIC = WORK / "review"
 CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
+connect(CLIPS, PLACES, s5c)
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 
@@ -115,7 +117,7 @@ def clip_place_id(name, number=1):
 
 # ---------- POST /api/match: preview ----------
 before = snapshot()
-status, data = call("/api/match", {"from": None, "to": None, "apply": False})
+status, data = call("/api/match", {"clip_ids": None, "apply": False})
 check("preview: 200 and applied false", status == 200 and data.get("applied") is False, (status, data))
 groups = data.get("groups", {})
 check("preview: new place listed under new", any("Totally Unique" in e["text"] for e in groups.get("new", [])), groups.get("new"))
@@ -133,18 +135,36 @@ check("preview: the not-verified place waits",
 check("preview: saved nothing in the stores", snapshot() == before, "stores changed during preview")
 check("preview: no place_id written to the clip", clip_place_id("PP-002") is None, clip_place_id("PP-002"))
 
-# ---------- range ----------
-status, data = call("/api/match", {"from": 2, "to": 5, "apply": False})
+# ---------- clip_ids ----------
+status, data = call("/api/match", {"clip_ids": ["PP-002", "PP-003", "PP-004"], "apply": False})
 texts = [e["text"] for v in data["groups"].values() for e in v]
-check("range 2..5: PP-010 (Far Away Shop) is left out",
+check("clip_ids: PP-010 (Far Away Shop) is left out",
       not any("Far Away Shop" in tx for tx in texts) and any("Totally Unique" in tx for tx in texts), texts)
-status, data = call("/api/match", {"from": 0, "to": 5, "apply": False})
-check("range: from 0 refused (400)", status == 400, (status, data))
-status, data = call("/api/match", {"from": "x", "to": None, "apply": False})
-check("range: non-number refused (400)", status == 400, (status, data))
+status, data = call("/api/match", {"clip_ids": [], "apply": False})
+texts = [e["text"] for v in data["groups"].values() for e in v]
+check("clip_ids []: every clip", any("Far Away Shop" in tx for tx in texts), texts)
+clip_file("PP-020", [place(place_name="Copy Shop")])
+dup = CLIPS.get("PP-020")
+dup["duplicate_of"] = "PP-002"
+CLIPS.save(dup)
+status, data = call("/api/match", {"clip_ids": ["PP-020", "PP-002", "PP-002"], "apply": False})
+texts = [e["text"] for v in data["groups"].values() for e in v]
+check("clip_ids: a duplicate_of clip is skipped, a repeated id counts once",
+      status == 200 and not any("Copy Shop" in tx for tx in texts)
+      and sum("Totally Unique" in tx for tx in texts) == 1, (status, texts))
+status, data = call("/api/match", {"apply": False})
+check("no clip_ids key = every clip", status == 200 and any("Far Away Shop" in e["text"] for v in data["groups"].values() for e in v), status)
+before_bad = snapshot()
+for bad, why in [(["PP-002", "PP-404"], "an id that is not in the database"), (["PP-002", "nope"], "not a clip id"),
+                 (["PP-002", 5], "a number"), ("PP-002", "a text, not a list"), ({"a": 1}, "an object"), (7, "a number")]:
+    status, data = call("/api/match", {"clip_ids": bad, "apply": True})
+    check(f"clip_ids {why}: 400, nothing changed", status == 400 and "clip_ids" in data.get("error", "")
+          and snapshot() == before_bad, (status, data))
+status, data = call("/api/match", {"from": 2, "to": 5, "apply": False})
+check("the old from/to is ignored (every clip)", status == 200 and any("Far Away Shop" in e["text"] for v in data["groups"].values() for e in v), status)
 
-# ---------- apply (range 2..4 so PP-010 stays free for the place-id tests below) ----------
-status, data = call("/api/match", {"from": 2, "to": 4, "apply": True})
+# ---------- apply (PP-002..PP-004 only, so PP-010 stays free for the place-id tests below) ----------
+status, data = call("/api/match", {"clip_ids": ["PP-002", "PP-003", "PP-004"], "apply": True})
 check("apply: 200 and applied true", status == 200 and data.get("applied") is True, (status, data))
 new_id = clip_place_id("PP-002")  # PP-002 is a brand-new place; its id is a fresh uuid
 check("apply: a new place file is created for PP-002 (fresh id, not an existing one)",
@@ -164,7 +184,7 @@ check("list: a matched place shows its place_id, an unmatched one shows null",
 
 # ---------- apply again: nothing changes ----------
 after_apply = snapshot()
-status, data = call("/api/match", {"from": 2, "to": 4, "apply": True})
+status, data = call("/api/match", {"clip_ids": ["PP-002", "PP-003", "PP-004"], "apply": True})
 check("apply again: nothing changed (safe to run twice)", snapshot() == after_apply, "stores changed on the 2nd apply")
 check("apply again: no new place", len(PLACES.places) == 3, sorted(PLACES.places))
 

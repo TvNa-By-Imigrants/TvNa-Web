@@ -1,7 +1,7 @@
 "use strict";
 
 const TEXTS = {};
-const STORE = { name: "tvna.reviewer", range: "tvna.range", filter: "tvna.filter", done: "tvna.show_done" };
+const STORE = { name: "tvna.reviewer", filter: "tvna.filter", done: "tvna.show_done" };
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,22 +34,6 @@ function recall(key, fallback) {
 function textOrNull(value) {
   const text = typeof value === "string" ? value.trim() : "";
   return text === "" ? null : text;
-}
-
-function fillRangeInputs() {
-  const range = recall(STORE.range, {});
-  $("range-from").value = Number.isInteger(range.from) ? range.from : "";
-  $("range-to").value = Number.isInteger(range.to) ? range.to : "";
-}
-
-function readRangeInputs() {
-  const value = (id) => {
-    const n = Number.parseInt($(id).value, 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  };
-  const range = { from: value("range-from"), to: value("range-to") };
-  remember(STORE.range, range);
-  return range;
 }
 
 function t(key, values = {}) {

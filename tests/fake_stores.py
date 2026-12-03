@@ -1,4 +1,5 @@
 """In-memory stand-ins for DbStore and PlaceStore (same calls, deep copies like a database), for the offline app tests."""
+import contextlib
 import copy
 import json
 
@@ -68,3 +69,40 @@ class StoredClip:
 
     def write_text(self, text, encoding="utf-8"):
         self.store.save(json.loads(text))
+
+
+class FakeCursor:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class FakeConn:
+    """A connection whose transaction is a snapshot of both stores, put back when the block raises."""
+    def __init__(self, clips, places):
+        self.clips, self.places = clips, places
+
+    @contextlib.contextmanager
+    def transaction(self):
+        before = copy.deepcopy((self.clips.clips, self.places.places))
+        try:
+            yield
+        except BaseException:
+            self.clips.clips.clear()
+            self.clips.clips.update(before[0])
+            self.places.places.clear()
+            self.places.places.update(before[1])
+            raise
+
+    def cursor(self):
+        return FakeCursor()
+
+
+def connect(clips, places, s5c):
+    """Give both fakes one shared fake connection and make stage 5c's write_place / write_clip write into them,
+    so match (apply) and new place can be tested offline, including the one-transaction rule."""
+    clips.conn = places.conn = FakeConn(clips, places)
+    s5c.write_place = lambda cur, place: places.save(place)
+    s5c.write_clip = lambda cur, clip: clips.save(clip)

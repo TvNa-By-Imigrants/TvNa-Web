@@ -7,10 +7,10 @@ const STEP_ORDER = ["clean", "match", "photo", "publish"];
 const FILTERS = ["all", "clean", "match", "photo", "publish"];
 const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
-const PLACE_ID_RE = /^tvna_p_[0-9]{4,}$/;
+const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
 
 const state = {
-  choices: null, clips: [], filter: "all", showDone: false, range: { from: null, to: null },
+  choices: null, clips: [], filter: "all", showDone: false,
   openClip: null, openPlace: null, clipData: null, form: null, initial: null, busy: false, flash: null,
 };
 
@@ -45,19 +45,6 @@ function clipHasProblem(clip) {
   return Boolean(clip.error) || (clip.places || []).some((p) => p.group === "problems");
 }
 
-function clipNumber(clipId) {
-  return Number(clipId.slice(3));
-}
-
-function inRange(clipId) {
-  const n = clipNumber(clipId);
-  const { from, to } = state.range;
-  return (from === null || n >= from) && (to === null || n <= to);
-}
-
-function clipsInRange() {
-  return state.clips.filter((c) => inRange(c.clip_id));
-}
 
 // --- the sidebar ---
 
@@ -66,7 +53,7 @@ function stepLabel(step) {
 }
 
 function visibleClips() {
-  return clipsInRange().filter((c) => {
+  return state.clips.filter((c) => {
     const step = clipStep(c);
     if (step === "done") return state.showDone;
     return state.filter === "all" || state.filter === step;
@@ -75,7 +62,7 @@ function visibleClips() {
 
 function stepCounts() {
   const counts = { all: 0, clean: 0, match: 0, photo: 0, publish: 0, done: 0 };
-  for (const clip of clipsInRange()) {
+  for (const clip of state.clips) {
     const step = clipStep(clip);
     counts[step] += 1;
     if (step !== "done") counts.all += 1;
@@ -111,7 +98,7 @@ function renderList() {
   if (clips.length) {
     $("clips").replaceChildren(...clips.map(clipRow));
   } else {
-    const anyLeft = clipsInRange().some((c) => clipStep(c) !== "done");
+    const anyLeft = state.clips.some((c) => clipStep(c) !== "done");
     const msg = !state.clips.length ? t("page.no_clips") : anyLeft ? t("page.list_empty") : t("page.all_done");
     $("clips").replaceChildren(el("p", { class: "empty", text: msg }));
   }
@@ -119,11 +106,6 @@ function renderList() {
 
 async function loadList() {
   state.clips = (await api("/api/clips")).clips;
-  renderList();
-}
-
-function readRange() {
-  state.range = readRangeInputs();
   renderList();
 }
 
@@ -135,7 +117,7 @@ function goClip(clipId) {
 }
 
 function parseHash() {
-  const m = /^#(PP-[0-9]+)$/.exec(location.hash);
+  const m = /^#(PP-[0-9a-z]+)$/.exec(location.hash);
   return m ? m[1] : null;
 }
 
@@ -679,10 +661,6 @@ async function start() {
       remember(STORE.done, state.showDone);
       renderList();
     });
-    fillRangeInputs();
-    $("range-from").addEventListener("input", readRange);
-    $("range-to").addEventListener("input", readRange);
-    state.range = readRangeInputs();
     $("clips").replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
     await loadList();
     window.addEventListener("hashchange", () => openClip(parseHash()));

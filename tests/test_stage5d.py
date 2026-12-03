@@ -485,7 +485,7 @@ check("every message key used exists in review/texts_en.json",
       all(k in tr._texts() for k in ["photo.no_place_db", "photo.changed_db", "cli.next_check_db", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
                                      "photo.web_page", "photo.unreadable", "photo.duplicate",
                                      "photo.upload_failed", "photo.no_keys", "photo.bad_source", "photo.no_credit",
-                                     "photo.changed", "photo.bad_number"]))
+                                     "photo.bad_number"]))
 
 for server in servers:
     server.shutdown()

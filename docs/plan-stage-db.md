@@ -49,7 +49,7 @@ Saved after approval as `docs/plan-stage-db.md`.
 **Step 9 - Review app, read paths** (`review_app.py`) — ✅ done 2026-12-03 (offline tests; write paths red until step 10)
 - Replace `load_json` / `load_places` / `glob` reads with the stores. Drop `--clips-dir`, `--places-dir`.
 
-**Step 10 - Review app, write paths**
+**Step 10 - Review app, write paths** — ✅ done 2026-12-03 (offline tests 975/975; real write run + browser check still to do)
 - Verify/reject, new place, match, photos, publish (still calls stage 6).
 
 **Later - Stage 7 prod publish (Track A)**: blocked on prod credentials. Not in this plan.

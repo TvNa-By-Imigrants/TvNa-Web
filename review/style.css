@@ -142,7 +142,6 @@ a:hover { text-decoration: underline; }
 .card { margin-bottom: var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); background: var(--surface); }
 .card:focus, .card:focus-visible { box-shadow: none; }
 .card > h2 { margin-bottom: var(--space-3); }
-.card .range { margin: var(--space-3) 0 0; }
 
 .alert {
   margin: var(--space-4) var(--space-5) 0;
@@ -197,10 +196,6 @@ legend { margin-bottom: var(--space-2); padding: 0; font-size: var(--text-sm); f
 }
 .toggle input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 
-.range { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.range input { width: 4em; }
-.range .hint { flex-basis: 100%; margin: 0; }
-.range label { font-size: var(--text-sm); color: var(--muted); }
 
 input, select, textarea, button, .button-link {
   font: inherit;
@@ -406,7 +401,6 @@ blockquote { margin: 0; padding-left: var(--space-3); border-left: 2px solid var
 .message.ok { color: var(--ok); }
 .message.error { color: var(--bad); }
 
-.range .row { margin-top: var(--space-3); margin-bottom: var(--space-2); }
 .check-result:empty { display: none; }
 .check-result { margin-top: var(--space-3); font-size: var(--text-sm); }
 .check-result .problems li { overflow-wrap: anywhere; }

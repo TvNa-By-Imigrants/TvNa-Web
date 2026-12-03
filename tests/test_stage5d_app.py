@@ -206,6 +206,25 @@ check("7 POST remove photo 2: 200, count is 1", s == 200 and res["count"] == 1)
 s, res = call("/api/places/tvna_p_0001/photos/9/remove", {})
 check("7 POST remove non-existent photo: 400", s == 400)
 
+# 7b. the photos live in the place store, and someone else's save meanwhile is a 409
+check("7b the photo is saved on the place in the store", len(PLACES.get("tvna_p_0001")["photos"]) == 1
+      and "res.cloudinary.com" in PLACES.get("tvna_p_0001")["photos"][0]["url"], PLACES.get("tvna_p_0001"))
+s, res = call("/api/places/tvna_p_9999/photos/1/remove", {})
+check("7b remove on a place that is not in the store: 404", s == 404 and "in the database" in res["error"], (s, res))
+real_get = PLACES.get
+seen = []
+def changing_get(place_id):
+    place = real_get(place_id)
+    seen.append(place_id)
+    if len(seen) == 3:   # the check, the read, then the re-read just before the save: someone else changed the photos
+        place["photos"] = []
+    return place
+PLACES.get = changing_get
+s, res = call("/api/places/tvna_p_0001/photos/1/remove", {})
+PLACES.get = real_get
+check("7b photos changed meanwhile: 409 and nothing saved", s == 409 and "changed" in res["error"]
+      and len(PLACES.get("tvna_p_0001")["photos"]) == 1, (s, res))
+
 # 8. Check data untouched and clean shutdown
 server.shutdown()
 server.server_close()

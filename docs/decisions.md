@@ -4,6 +4,22 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Review app writes to the dev DB (step 10)
+
+**Decision:**
+- Write routes use `server.clips` / `server.places`: verify/reject save, place-id, new place, match, publish, photo add/remove/move. No `--clips-dir` / `--places-dir`, no file helpers left in `tvna_review.py`.
+- "Changed meanwhile": inside `tr.clip_lock(clip_id)` (one lock per clip, replaces the file lock) the route re-reads the clip, and `tr.clip_version(clip)` must equal the `version` the page sent, else 409 (`review.changed_db`). `tr.save_review(store, clip, number, changes, areas)` keeps all the old checks and calls `store.save(clip)`.
+- New place: `new_place_entry` + `remember`, then `s5c.write_all(places, entries, clips)` writes place and clip in ONE transaction (the same helper `match_clips` now uses).
+- `POST /api/match` takes `{"clip_ids": [...] | null, "apply": bool}` (null or [] = every clip without `duplicate_of`, like `stage5c_match_places.py [ids]`). A bad or missing id is a 400 before anything changes. The dead `place_notes` key is gone from the answer (5c stopped returning it in step 7).
+- Publish runs `stage6_build_final_dataset.py --areas ... --output ...` (no paths, no `--places-dir`).
+- Photos: `tvna_photos.*(server.places, ...)`; a "changed" `PhotoError` is a 409.
+- Page: clip and place id regexes match real ids (`PP-<hex>`, `tvna_p_<hex>`). The sidebar "My clips" From/To boxes are removed (they filtered by clip number, which hex ids do not have); the page never called `/api/match`.
+- Texts: removed the file-era keys (`photo.no_place`, `photo.changed`, `api.id_no_file`, `api.broken_clip`, `api.not_clip`, `app.no_clips_dir`, `api.no_clip`, `api.bad_range`, `review.changed`, `review.cant_read`, `api.publish_no_clips`, `page.range_*`, `help.map.range_note`); added `review.changed_db`, `api.bad_clip_ids`. No new column, no migration, no change to the clip or place dict.
+
+**Status:** step 10 done offline: `run_all` 975/975. Mutations on the version check, the id check, the duplicate skip, the one-transaction write and the publish arguments were each caught. Not done: a real write run on the dev DB and a browser check (both asked before). Open: `write_place` deletes and re-inserts aliases/photos, and the photo re-read check is not locked (one person at a time).
+
+---
+
 ## 2026-12-03: Review app reads the dev DB (step 9)
 
 **Decision:**
@@ -14,7 +30,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - A broken clip file can no longer happen, so the list has no per-clip "error" entry any more.
 - New text keys: `api.no_clip_db`, `api.db_error`. No new column, no migration, no change to the clip or place dict.
 
-**Status:** step 9 done offline. Real read-only check on the dev DB: list (2 clips), places search, photo page of `tvna_p_68e60fcc...`, clip without places (422): OK. `run_all` 872/885 (+ `test_stage5c_app.py`, `test_stage5d_app.py` crash at their first write call). Red on purpose until step 10, all through write routes (they still use `server.clips_dir` / `places_dir`, which are gone, so they answer 500): verify/reject save, new place, place-id, match, publish, photo add/remove/move. Known for the page (not changed): `review/review.js` still reads clip ids as `PP-[0-9]+` (line ~138) and place ids as `tvna_p_[0-9]{4,}` (line 10), so real ids may not open from the page.
+**Status:** step 9 done offline. Real read-only check on the dev DB: list (2 clips), places search, photo page of `tvna_p_68e60fcc...`, clip without places (422): OK. `run_all` 872/885 (+ `test_stage5c_app.py`, `test_stage5d_app.py` crash at their first write call). Was red until step 10 (now fixed), all through write routes (they still use `server.clips_dir` / `places_dir`, which are gone, so they answer 500): verify/reject save, new place, place-id, match, publish, photo add/remove/move. Known for the page (not changed): `review/review.js` still reads clip ids as `PP-[0-9]+` (line ~138) and place ids as `tvna_p_[0-9]{4,}` (line 10), so real ids may not open from the page.
 
 ---
 

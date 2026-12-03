@@ -1,0 +1,78 @@
+// Runs the review page's own step logic (review/common.js + review/review.js) with no browser, on clips that have
+// several places. Prints one JSON object: {check name: true/false}. Used by tests/test_stage5b_page.py.
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+process.on("unhandledRejection", () => {});   // start() cannot load the texts here; that is fine
+const dom = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : dom()), apply: () => dom() });
+const context = vm.createContext({
+  document: dom(), window: dom(), localStorage: { getItem: () => null, setItem() {} },
+  location: { hash: "" }, fetch: () => Promise.reject(new Error("offline")), console,
+});
+const dir = path.join(__dirname, "..", "review");
+for (const file of ["common.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
+
+const run = (code) => vm.runInContext(code, context);
+const out = {};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const ID = "tvna_p_68e60fcccb7b42babcf23163af652dc7";
+const P = (number, group, extra = {}) => ({ number, place_name: `Place ${number}`, group, place_id: null, photo_count: null, published: false, ...extra });
+context.P = P;
+
+// a clip with 3 places: two still to clean, one rejected
+context.clipA = { clip_id: "PP-a", places: [P(1, "to_review"), P(2, "problems"), P(3, "rejected")] };
+out["clip with places to review and a rejected one: step is clean"] = run("clipStep(clipA)") === "clean";
+out["only the places still to clean are listed (1 and 2)"] = same(run("placesAt(clipA, 'clean').map(p => p.number)"), [1, 2]);
+
+// each place has its own step; the clip waits on the earliest
+context.clipB = { clip_id: "PP-b", places: [P(1, "ready"), P(2, "ready", { place_id: ID }), P(3, "ready", { place_id: ID, photo_count: 2 }),
+                                          P(4, "rejected"), P(5, "ready", { place_id: ID, photo_count: 1, published: true })] };
+out["each place's own step: match, photo, publish, done, done"] = same(run("clipB.places.map(placeStep)"), ["match", "photo", "publish", "done", "done"]);
+out["the clip waits on its earliest step (match)"] = run("clipStep(clipB)") === "match";
+context.clipLate = { clip_id: "PP-l", places: [P(1, "ready", { place_id: ID, photo_count: 1 }), P(2, "ready"), P(3, "to_review")] };
+out["a later place with an earlier step sets the clip's step (place 3 to review: clean)"] = run("clipStep(clipLate)") === "clean";
+context.clipC = { clip_id: "PP-c", places: [P(1, "ready", { place_id: ID, photo_count: 1 }), P(2, "ready", { place_id: ID, photo_count: 1, published: true })] };
+out["places waiting on publish or published: the clip step is publish"] = run("clipStep(clipC)") === "publish";
+context.clipHalf = { clip_id: "PP-h", places: [P(1, "ready", { place_id: ID, photo_count: 1, published: true }), P(2, "ready", { place_id: ID, photo_count: 0 })] };
+out["one place published, the other has no photo: the clip stays in the list at photo"] =
+  same(run("clipHalf.places.map(placeStep)"), ["done", "photo"]) && run("clipStep(clipHalf)") === "photo";
+context.clipHalf2 = { clip_id: "PP-h2", places: [P(1, "ready", { place_id: ID, photo_count: 1, published: true }), P(2, "ready")] };
+out["one place published, the other not matched: the clip is at match, and only place 2 is to match"] =
+  run("clipStep(clipHalf2)") === "match" && same(run("placesAt(clipHalf2, 'match').map(p => p.number)"), [2]);
+context.clipD = { clip_id: "PP-d", places: [P(1, "rejected"), P(2, "ready", { place_id: ID, photo_count: 1, published: true })] };
+out["every place published or rejected: the clip is done"] = run("clipStep(clipD)") === "done";
+out["a place with place_id 'new' still waits for match"] = run(`placeStep(P(1, "ready", { place_id: "new" }))`) === "match";
+out["a clip stage 4 has not run on (no places list): step is clean"] = run("clipStep({ clip_id: 'PP-e', places: null })") === "clean";
+
+// which place the Clean form opens
+run('state.openClip = "PP-a"');
+run('state.openPlace = { clipId: "PP-a", number: 2 }');
+out["the place you opened stays open (2)"] = run("activeCleanPlace(clipA)") === 2;
+run('state.openPlace = { clipId: "PP-a", number: 3 }');
+out["an opened place that is not to clean any more (rejected 3): the first still to clean (1)"] = run("activeCleanPlace(clipA)") === 1;
+run('state.openPlace = { clipId: "PP-other", number: 2 }');
+out["a place of another clip is ignored: the first still to clean"] = run("activeCleanPlace(clipA)") === 1;
+context.clipA1 = { clip_id: "PP-a", places: [P(1, "ready"), P(2, "problems"), P(3, "rejected")] };
+run('state.openPlace = { clipId: "PP-a", number: 1 }');
+out["after place 1 is verified, the next place to clean (2) opens"] = run("activeCleanPlace(clipA1)") === 2;
+context.clipA2 = { clip_id: "PP-a", places: [P(1, "ready"), P(2, "ready"), P(3, "rejected")] };
+out["after the last place is cleaned there is none to open (null) and the clip moves to match"] =
+  run("activeCleanPlace(clipA2)") === null && run("clipStep(clipA2)") === "match";
+
+// moving on to the next clip once this one leaves Clean
+context.clips = [context.clipA, { clip_id: "PP-x", places: [P(1, "to_review")] }, { clip_id: "PP-y", places: [P(1, "to_review"), P(2, "to_review")] }];
+run('state.clips = clips; state.filter = "clean"; state.showDone = false; state.openClip = "PP-x"');
+out["next clean clip after PP-x in the list is PP-y"] = run("nextCleanClip()") === "PP-y";
+run('state.openClip = "PP-y"');
+out["after the last one it goes back to the first other clip (PP-a)"] = run("nextCleanClip()") === "PP-a";
+
+// ids on the page
+out["a real place id is accepted; 'new' and null are not"] =
+  run(`realId("${ID}")`) === true && run('realId("new")') === false && run("realId(null)") === false;
+context.location.hash = "#PP-fb460817b67c45399928d240e8bf59b7";
+out["a real clip id in the address opens that clip"] = run("parseHash()") === "PP-fb460817b67c45399928d240e8bf59b7";
+context.location.hash = "#PP-ABC";
+out["a bad clip id in the address is ignored"] = run("parseHash()") === null;
+
+console.log(JSON.stringify(out));

@@ -225,6 +225,15 @@ def find_match(place, names, name_index, by_id, links) -> Tuple[str, Optional[st
     return "new", None, "", []
 
 
+def write_all(places: PlaceStore, place_entries: List[dict], clips: List[dict]) -> None:
+    """Save places, then clips, in ONE transaction: a clip never points to a missing place, any error undoes both."""
+    with places.conn.transaction(), places.conn.cursor() as cur:
+        for entry in place_entries:
+            write_place(cur, entry)
+        for clip in clips:
+            write_clip(cur, clip)
+
+
 def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True) -> dict:
     """Give each verified place in `clips` (clip dicts) a place_id from the places in the store. This does the work the
     command and the review page share: with apply=True it saves places, then clips, in one transaction; with
@@ -314,12 +323,7 @@ def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True
             changed_clips.append(clip)
 
     if apply and (changed_places or changed_clips):
-        # Places first, so a clip never points to a missing place. One transaction: any error undoes both.
-        with places.conn.transaction(), places.conn.cursor() as cur:
-            for place_id in sorted(changed_places):
-                write_place(cur, by_id[place_id])
-            for clip in changed_clips:
-                write_clip(cur, clip)
+        write_all(places, [by_id[place_id] for place_id in sorted(changed_places)], changed_clips)
 
     return {"report": report, "skipped": skipped, "maps_problems": links.problems, "applied": apply,
             "by_id": by_id}

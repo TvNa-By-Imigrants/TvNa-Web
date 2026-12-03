@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step R: the review page's local server. Serves the page in review/ and a small JSON API, so the team can do
 5b, 5c and 5d in a browser instead of editing JSON. Only on this computer (127.0.0.1); saves go through tvna_review,
-with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Every message is in review/texts_en.json.
+with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Clips and places live in the dev database. Every message is in review/texts_en.json.
 
 API:
     GET  /api/clips                              every clip: id, caption start, its places with group, photo count,
@@ -9,14 +9,15 @@ API:
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
     POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
-    POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place file + its id, written into the clip
-    POST /api/match                              {"from", "to", "apply": bool} -> match report
+    POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place + its id, written into the clip
+    POST /api/match                              {"clip_ids": ["PP-002", ...] | null, "apply": bool} -> match report
+                                                 (null or [] = every clip)
     POST /api/publish                            build the whole dataset (stage 6) to --dataset -> {ok, output, error}
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
     POST /api/places/tvna_p_0001/photos/2/move   {"to": 1} -> reordered photos
-    GET  /api/places?q=name&maps=link            place files that may be the same place, each with its photo count
+    GET  /api/places?q=name&maps=link            places that may be the same place, each with its photo count
     GET  /api/texts                              review/texts_en.json
     GET  /api/choices                            districts, categories, statuses, reviewers
 
@@ -46,8 +47,7 @@ from db.store import clip_store, place_store
 from stage4_extract_places import split_transcript
 from stage5b_validate_clips import check_place, still_to_do
 from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
-                         display_path, is_verified, load_areas, load_json, load_places, name_key, name_score,
-                         place_file, save_json, text_or_none)
+                         is_verified, load_areas, load_json, name_key, name_score, text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -149,16 +149,6 @@ def list_clips(server, body) -> dict:
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
 
-def clip_path(server, clip_id: str) -> Path:
-    """Only PP-NNN files straight in the clips folder (not duplicates/, nothing outside)."""
-    if not CLIP_ID.fullmatch(clip_id):
-        raise ApiError(404, "api.bad_id")
-    path = server.clips_dir / f"{clip_id}.json"
-    if not path.is_file():
-        raise ApiError(404, "api.no_clip", clip_id=clip_id, folder=display_path(server.clips_dir))
-    return path
-
-
 def clip_of(server, clip_id: str) -> dict:
     """The clip from the database. A bad id or a missing clip is a 404; a clip stage 4 has not run on is a 422."""
     if not CLIP_ID.fullmatch(clip_id):
@@ -168,6 +158,14 @@ def clip_of(server, clip_id: str) -> dict:
         raise ApiError(404, "api.no_clip_db", clip_id=clip_id)
     if not isinstance(clip.get("fields"), list):
         raise ApiError(422, "api.as_is", message=tr.text("review.no_fields", file=clip_id))
+    return clip
+
+
+def current_clip(server, clip_id: str, version) -> dict:
+    """The clip as it is now; 409 when it is not the version the person opened. Call inside tr.clip_lock(clip_id)."""
+    clip = clip_of(server, clip_id)
+    if tr.clip_version(clip) != version:
+        raise ApiError(409, "api.as_is", message=tr.text("review.changed_db", clip_id=clip_id))
     return clip
 
 
@@ -185,19 +183,19 @@ def segments(clip: dict) -> list:
 
 
 def save_one(server, body, clip_id: str, number: str) -> dict:
-    path = clip_path(server, clip_id)
+    clip_of(server, clip_id)  # a bad id or a missing clip is answered before the body is read
     try:
         request = json.loads(body)
     except ValueError:
         raise ApiError(400, "api.bad_json") from None
     if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "changes" not in request:
         raise ApiError(400, "api.bad_body")
-    try:
-        result = tr.save_review(path, int(number), request["changes"], request["version"], server.areas)
-    except tr.StaleVersion as e:
-        raise ApiError(409, "api.as_is", message=str(e)) from None
-    except tr.ReviewError as e:
-        raise ApiError(400, "api.as_is", message=str(e)) from None
+    with tr.clip_lock(clip_id):
+        clip = current_clip(server, clip_id, request["version"])
+        try:
+            result = tr.save_review(server.clips, clip, int(number), request["changes"], server.areas)
+        except tr.ReviewError as e:
+            raise ApiError(400, "api.as_is", message=str(e)) from None
     info = place_status(result["place"], server.areas)
     return {**result, "group": info["group"], "next_step": info["next_step"]}
 
@@ -254,23 +252,6 @@ GROUP_KEYS = {"matched": "matched", "new": "new", "unclear": "unclear", "unknown
               "waiting for review": "waiting"}
 
 
-def clip_bound(value) -> "int | None":
-    """A \"from\"/\"to\" clip number: a whole number 1 or more, or null for no end."""
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ApiError(400, "api.bad_range")
-    return value
-
-
-def clips_in_range(server, low, high) -> list:
-    """The PP-NNN clip files in the folder whose number is within [low, high] (null = open end), sorted."""
-    paths = [p for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
-    chosen = [p for p in paths if (low is None or int(p.stem[3:]) >= low) and (high is None or int(p.stem[3:]) <= high)]
-    chosen.sort(key=lambda p: int(p.stem[3:]))
-    return chosen
-
-
 def suggestion(place_id: str, by_id: dict) -> dict:
     """A suggested existing place, for an unclear place's \"same place?\" card on the page."""
     place = by_id.get(place_id)
@@ -295,27 +276,46 @@ def match_response(result: dict) -> dict:
                 item["suggestions"] = [suggestion(pid, by_id) for pid in e["suggestions"]]
             entries.append(item)
         groups[key] = entries
-    return {"applied": result["applied"], "place_notes": result["place_notes"],
+    return {"applied": result["applied"],
             "maps_problems": result["maps_problems"], "skipped": result["skipped"], "groups": groups}
 
 
+def match_clip_list(server, request) -> list:
+    """The clips to match: the ids asked for, or (null or []) every clip that is not a duplicate. A bad id or a clip
+    that is not there is a 400 before anything changes; a duplicate_of clip is skipped."""
+    ids = request.get("clip_ids")
+    if not ids:
+        if ids not in (None, []):
+            raise ApiError(400, "api.bad_clip_ids")
+        return [c for c in server.clips.all() if not c.get("duplicate_of")]
+    if not isinstance(ids, list) or not all(isinstance(i, str) and CLIP_ID.fullmatch(i) for i in ids):
+        raise ApiError(400, "api.bad_clip_ids")
+    clips = []
+    for clip_id in dict.fromkeys(ids):
+        clip = server.clips.get(clip_id)
+        if clip is None:
+            raise ApiError(400, "api.bad_clip_ids")
+        if not clip.get("duplicate_of"):
+            clips.append(clip)
+    return clips
+
+
 def run_match(server, body) -> dict:
-    """POST /api/match {\"from\", \"to\", \"apply\"}: run stage 5c on the clip range. apply=false previews (saves
-    nothing); apply=true saves, like the command. The old results/places.json is never touched from here."""
+    """POST /api/match {\"clip_ids\", \"apply\"}: run stage 5c on those clips (null or [] = every clip). apply=false
+    previews (saves nothing); apply=true saves, like the command."""
     try:
         request = json.loads(body or b"{}")
     except ValueError:
         raise ApiError(400, "api.bad_json") from None
     if not isinstance(request, dict):
         raise ApiError(400, "api.bad_match")
-    low, high = clip_bound(request.get("from")), clip_bound(request.get("to"))
     apply = request.get("apply") is True
     if not MATCH_LOCK.acquire(blocking=False):
         raise ApiError(409, "api.match_busy")
     try:
-        paths = clips_in_range(server, low, high)
+        clips = match_clip_list(server, request)
         try:
-            result = s5c.match_clips(paths, server.places_dir, server.areas, apply=apply)
+            result = s5c.match_clips(clips, server.places, server.areas, apply=apply)
         except s5c.MatchError as e:
             raise ApiError(422, "api.as_is", message=str(e)) from None
         return match_response(result)
@@ -339,12 +339,8 @@ def run_publish(server, body) -> dict:
     if not PUBLISH_LOCK.acquire(blocking=False):
         raise ApiError(409, "api.publish_busy")
     try:
-        paths = [str(p) for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
-        if not paths:
-            raise ApiError(422, "api.publish_no_clips")
         proc = subprocess.run(
-            [sys.executable, str(STAGE6), *sorted(paths), "--places-dir", str(server.places_dir),
-             "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
+            [sys.executable, str(STAGE6), "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
             capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
         return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
                 "error": proc.stderr.strip() or None}
@@ -357,7 +353,7 @@ def run_publish(server, body) -> dict:
 def set_place_id(server, body, clip_id: str, number: str) -> dict:
     """POST /api/clips/PP-002/places/1/place-id {\"version\", \"place_id\"}: write the team's choice for an unclear or
     new place into the clip (an existing place_id, or \"new\"). Then the next match reads it, like the command's flow."""
-    path = clip_path(server, clip_id)
+    clip_of(server, clip_id)
     try:
         request = json.loads(body)
     except ValueError:
@@ -368,37 +364,38 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
     if choice != s5c.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
         raise ApiError(400, "api.bad_place_id", value=tr.show(choice))
     n = int(number)
-    with tr.file_lock(path):
-        try:
-            raw, clip = tr.read_clip(path)
-        except tr.ReviewError as e:
-            raise ApiError(422, "api.as_is", message=str(e)) from None
-        if request["version"] != tr.file_version(raw):
-            raise ApiError(409, "api.as_is", message=tr.text("review.changed", file=display_path(path)))
-        places = clip["fields"]
-        if not 1 <= n <= len(places) or not isinstance(places[n - 1], dict):
-            raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(places)))
-        place = places[n - 1]
-        if not is_verified(place):
-            raise ApiError(400, "api.id_not_verified")
+    with tr.clip_lock(clip_id):
+        clip = current_clip(server, clip_id, request["version"])
+        place = verified_place(clip, n)
         current = place.get("place_id")
-        if isinstance(current, str) and PLACE_ID.fullmatch(current):
-            raise ApiError(400, "api.id_already", place_id=current)
-        if choice != s5c.NEW and not place_file(server.places_dir, choice).is_file():
-            raise ApiError(404, "api.id_no_file", place_id=choice,
-                           file=display_path(place_file(server.places_dir, choice)))
+        if choice != s5c.NEW and server.places.get(choice) is None:
+            raise ApiError(404, "api.as_is", message=tr.text("photo.no_place_db", place_id=tr.show(choice)))
         if current == choice:
             return {"version": request["version"], "place_id": choice, "saved": False}
         place["place_id"] = choice
-        save_json(path, clip)
-        return {"version": tr.file_version(path.read_bytes()), "place_id": choice, "saved": True}
+        server.clips.save(clip)
+        return {"version": tr.clip_version(clip), "place_id": choice, "saved": True}
+
+
+def verified_place(clip: dict, n: int) -> dict:
+    """Place n of the clip, if it is verified and has no real place id yet (else the 4xx the page shows)."""
+    places = clip["fields"]
+    if not 1 <= n <= len(places) or not isinstance(places[n - 1], dict):
+        raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(places)))
+    place = places[n - 1]
+    if not is_verified(place):
+        raise ApiError(400, "api.id_not_verified")
+    current = place.get("place_id")
+    if isinstance(current, str) and PLACE_ID.fullmatch(current):
+        raise ApiError(400, "api.id_already", place_id=current)
+    return place
 
 
 def new_place(server, body, clip_id: str, number: str) -> dict:
-    """POST /api/clips/PP-002/places/1/new-place {\"version\"}: create a new place file (the next tvna_p_XXXX) from
-    this verified place and write its id into the clip, so Photo and Publish can proceed. One at a time (5c numbers
-    the ids), version-checked. Same guard rails as the place-id route: verified only, not already matched."""
-    path = clip_path(server, clip_id)
+    """POST /api/clips/PP-002/places/1/new-place {\"version\"}: create a new place (a fresh tvna_p_ id) from this
+    verified place and write its id into the clip, in one transaction, so Photo and Publish can proceed. One at a time,
+    version-checked. Same guard rails as the place-id route: verified only, not already matched."""
+    clip_of(server, clip_id)
     try:
         request = json.loads(body)
     except ValueError:
@@ -406,51 +403,39 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
     if not isinstance(request, dict) or not isinstance(request.get("version"), str):
         raise ApiError(400, "api.bad_new_place_body")
     n = int(number)
-    if not MATCH_LOCK.acquire(blocking=False):   # 5c numbers new places; two at once would clash
+    if not MATCH_LOCK.acquire(blocking=False):   # keep 5c and this route from writing at the same moment
         raise ApiError(409, "api.match_busy")
     try:
-        with tr.file_lock(path):
-            try:
-                raw, clip = tr.read_clip(path)
-            except tr.ReviewError as e:
-                raise ApiError(422, "api.as_is", message=str(e)) from None
-            if request["version"] != tr.file_version(raw):
-                raise ApiError(409, "api.as_is", message=tr.text("review.changed", file=display_path(path)))
-            places = clip["fields"]
-            if not 1 <= n <= len(places) or not isinstance(places[n - 1], dict):
-                raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(places)))
-            place = places[n - 1]
-            if not is_verified(place):
-                raise ApiError(400, "api.id_not_verified")
-            current = place.get("place_id")
-            if isinstance(current, str) and PLACE_ID.fullmatch(current):
-                raise ApiError(400, "api.id_already", place_id=current)
+        with tr.clip_lock(clip_id):
+            clip = current_clip(server, clip_id, request["version"])
+            place = verified_place(clip, n)
             if not text_or_none(place.get("place_name")):
                 raise ApiError(400, "api.new_place_no_name")
-            try:
-                by_id = {e["place_id"]: e for e in load_places(server.places_dir)}
-            except (OSError, ValueError) as e:
-                raise ApiError(422, "api.as_is", message=str(e)) from None
+            by_id = {}
             names = [place.get("place_name"), *as_list(place.get("place_name_alt"))]
             place_id = s5c.new_place_entry(place, by_id)
             s5c.remember(by_id[place_id], place, names, server.areas)
-            save_json(place_file(server.places_dir, place_id), by_id[place_id])
             place["place_id"] = place_id
-            save_json(path, clip)
-            return {"version": tr.file_version(path.read_bytes()), "place_id": place_id, "saved": True}
+            s5c.write_all(server.places, [by_id[place_id]], [clip])
+            return {"version": tr.clip_version(clip), "place_id": place_id, "saved": True}
     finally:
         MATCH_LOCK.release()
 
 
-# --- Photos (stage 5d): manage photos for a place file ---
+# --- Photos (stage 5d): manage a place's photos ---
 
-def get_place_photos(server, body, place_id: str) -> dict:
+def known_place(server, place_id: str) -> dict:
+    """The place for a photo route: a bad id or a place that is not in the database is a 404."""
     if not PLACE_ID.fullmatch(place_id):
         raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
     try:
-        place = tvna_photos.get_place(server.places, place_id)
+        return tvna_photos.get_place(server.places, place_id)
     except tr.PhotoError as e:
         raise ApiError(404, "api.as_is", message=str(e)) from None
+
+
+def get_place_photos(server, body, place_id: str) -> dict:
+    place = known_place(server, place_id)
     count, problems = tr.photo_problems(place)
     return {
         "place_id": place_id,
@@ -465,12 +450,18 @@ def get_place_photos(server, body, place_id: str) -> dict:
     }
 
 
+def photo_error(e: "tr.PhotoError") -> ApiError:
+    return ApiError(409 if "changed" in str(e) else 400, "api.as_is", message=str(e))
+
+
+def photo_answer(server, place_id: str, **extra) -> dict:
+    place = tvna_photos.get_place(server.places, place_id)
+    count, _ = tr.photo_problems(place)
+    return {**extra, "photos": tr.photos_of(place), "count": count or 0, "max": tr.MAX_PHOTOS}
+
+
 def add_place_photo(server, body, place_id: str) -> dict:
-    if not PLACE_ID.fullmatch(place_id):
-        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
-    if not place_file(server.places_dir, place_id).is_file():
-        raise ApiError(404, "api.id_no_file", place_id=place_id,
-                       file=display_path(place_file(server.places_dir, place_id)))
+    known_place(server, place_id)
     try:
         request = json.loads(body)
     except ValueError:
@@ -501,61 +492,34 @@ def add_place_photo(server, body, place_id: str) -> dict:
             tmp.write(image_bytes)
             tmp_path = Path(tmp.name)
         try:
-            entry = tr.add_photo(place_id, str(tmp_path), source, credit, server.places_dir)
+            entry = tvna_photos.add_photo(server.places, place_id, str(tmp_path), source, credit)
         except tr.PhotoError as e:
-            status = 409 if "changed" in str(e) else 400
-            raise ApiError(status, "api.as_is", message=str(e)) from None
+            raise photo_error(e) from None
         finally:
             tmp_path.unlink(missing_ok=True)
     elif url:
         if not isinstance(url, str) or not url.startswith(("http://", "https://")):
             raise ApiError(400, "api.as_is", message=tr.text("check.bad_url", number=1, value=tr.show(url)))
         try:
-            entry = tr.add_photo(place_id, url, source, credit, server.places_dir)
+            entry = tvna_photos.add_photo(server.places, place_id, url, source, credit)
         except tr.PhotoError as e:
-            status = 409 if "changed" in str(e) else 400
-            raise ApiError(status, "api.as_is", message=str(e)) from None
+            raise photo_error(e) from None
     else:
         raise ApiError(400, "api.no_image")
-
-    _, _, place = tr.read_place(place_id, server.places_dir)
-    count, _ = tr.photo_problems(place)
-    return {
-        "saved": True,
-        "entry": entry,
-        "photos": tr.photos_of(place),
-        "count": count or 0,
-        "max": tr.MAX_PHOTOS,
-    }
+    return photo_answer(server, place_id, saved=True, entry=entry)
 
 
 def remove_place_photo(server, body, place_id: str, number: str) -> dict:
-    if not PLACE_ID.fullmatch(place_id):
-        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
-    if not place_file(server.places_dir, place_id).is_file():
-        raise ApiError(404, "api.id_no_file", place_id=place_id,
-                       file=display_path(place_file(server.places_dir, place_id)))
+    known_place(server, place_id)
     try:
-        removed = tr.remove_photo(place_id, int(number), server.places_dir)
+        removed = tvna_photos.remove_photo(server.places, place_id, int(number))
     except tr.PhotoError as e:
-        status = 409 if "changed" in str(e) else 400
-        raise ApiError(status, "api.as_is", message=str(e)) from None
-    _, _, place = tr.read_place(place_id, server.places_dir)
-    count, _ = tr.photo_problems(place)
-    return {
-        "removed": removed,
-        "photos": tr.photos_of(place),
-        "count": count or 0,
-        "max": tr.MAX_PHOTOS,
-    }
+        raise photo_error(e) from None
+    return photo_answer(server, place_id, removed=removed)
 
 
 def move_place_photo(server, body, place_id: str, number: str) -> dict:
-    if not PLACE_ID.fullmatch(place_id):
-        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
-    if not place_file(server.places_dir, place_id).is_file():
-        raise ApiError(404, "api.id_no_file", place_id=place_id,
-                       file=display_path(place_file(server.places_dir, place_id)))
+    known_place(server, place_id)
     try:
         request = json.loads(body)
     except ValueError:
@@ -566,15 +530,10 @@ def move_place_photo(server, body, place_id: str, number: str) -> dict:
     if not isinstance(to, int) or isinstance(to, bool):
         raise ApiError(400, "api.no_move_to", count=tr.MAX_PHOTOS)
     try:
-        photos = tr.move_photo(place_id, int(number), to, server.places_dir)
+        photos = tvna_photos.move_photo(server.places, place_id, int(number), to)
     except tr.PhotoError as e:
-        status = 409 if "changed" in str(e) else 400
-        raise ApiError(status, "api.as_is", message=str(e)) from None
-    return {
-        "photos": photos,
-        "count": len(photos),
-        "max": tr.MAX_PHOTOS,
-    }
+        raise photo_error(e) from None
+    return {"photos": photos, "count": len(photos), "max": tr.MAX_PHOTOS}
 
 
 ROUTES = [
