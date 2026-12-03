@@ -4,6 +4,48 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Stages take clip ids, not file paths; one shared DB connection helper
+
+**Decision:**
+- After the DB move every stage takes **clip ids** (`PP-<uuid hex>`), not file paths: `python stage2_get_audio.py PP-...`. `run_each` prints ids in its summary, its `Next:` line and the "try only the failed clips again" command; `--clips-dir` is dropped (stage 1 first).
+- `tvna_common.database_url()` and `connect_db()` are the only way a stage opens the dev DB: `.env` loaded, `DATABASE_URL` required (else the setup message), `psycopg` imported lazily, `connect_timeout=15`. `db/import_dev.py` reuses them.
+
+**Why:** the DB is the source of truth, so the clip id is the one stable handle for a clip; a file path only makes sense while files are the store, and `data/clips/duplicates/` stops being a place.
+
+**Status:** step 0 of `docs/plan-stage-db.md` done (helper + tests). Stages 1-4 still read/write files; step 1 is next.
+
+---
+
+## 2026-12-03: Start fresh; stages 1-4 will write straight to the dev DB (changes the "files are the source of truth" line below)
+
+**Decision:**
+- No backfill. The 7 clips, 2 places, audio and final dataset from before are archived in `data/_archive/2026-12-03-before-bulk/` and are not imported. Next work is a bulk run (10-100 links, stages 1-4).
+- Stages 1-4 will load and save clips in the dev DB, not in `data/clips/*.json`. The DB becomes the source of truth; `db/import_dev.py` is only a one-off backfill tool.
+- `db/store.py` is the access layer: it hands a stage the same clip dict the JSON file had. `fields` is `null` until stage 4 has run (an extraction value is set), then a list, possibly empty.
+- Schema changes are numbered files in `db/migrations/`, each applied once (recorded in `tvna.schema_migrations`).
+- No files mode kept next to the DB mode (confirmed by the user): the pipeline needs `DATABASE_URL` to run.
+
+**Why:** several people running bulk batches need one shared place to check "is this video / place already there", without `git pull` and merge conflicts.
+
+**Status:** `db/store.py` is built and tested offline; no stage uses it yet. Stage 1 is next, then 2, 3, 4, then the review app (B3/B4).
+
+---
+
+## 2026-12-03: The pipeline gets a dev Postgres mirror (supersedes "not our own DB")
+
+**Decision:**
+- The git JSON files stay the **source of truth**. A dev Postgres database mirrors them in the `tvna` schema on `tvna-research` (`15.204.112.214:5433`), separate from other research projects on that server.
+- IDs stay **locally generated** by the pipeline (`PP-<uuid hex>`, `tvna_p_<uuid hex>`). The database never mints an ID.
+- B0–B2 are done: `db/migrations/001_initial.sql` (six tables, rerunnable) and `db/import_dev.py` (idempotent upsert). The review app reads/writes it in B3/B4 behind a flag, falling back to files when `DATABASE_URL` is not set.
+- The prod database (website-facing subset) is **Track A**, still blocked on the friend's prod credentials. Publish remains the only path to prod.
+- `data/clips/duplicates/` is imported only when its `clip_id` is unique; an archived copy that shares the kept clip's id is skipped.
+
+**Why:** the review app needs joins and writes that files handle awkwardly at this size, and the same IDs must travel file → dev DB → prod DB → website. Keeping the files as the source of truth means the team can still work offline and git stays the review trail.
+
+**Supersedes:** the 2026-11-29 decision "How we join to the team's database later (stage 7), not our own DB". That decision's field mapping and upsert-by-`place_id` idea still apply to prod; the "we do not build our own database" part is replaced by the dev mirror.
+
+---
+
 ## 2026-11-30: Review page is ONE page — one clip through all steps (replaces the 4 separate pages)
 
 **Decision:**

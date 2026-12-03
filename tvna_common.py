@@ -43,7 +43,7 @@ CATEGORIES = [
 COMPLETENESS_FIELDS = ["place_name", "area", "speaker_opinion"]
 
 TIKTOK_VIDEO_ID = re.compile(r"tiktok\.com/.*/video/(\d+)")
-CLIP_ID = re.compile(r"PP-(\d+)")
+CLIP_ID = re.compile(r"PP-[0-9a-z]+")  # PP- + uuid hex; still matches the old PP-NNN ids
 NO_SPEECH = "[no speech]"  # stage 3's transcript for a video where nobody speaks
 
 USER_AGENT = "tvna-pipeline/0.1"
@@ -96,6 +96,25 @@ def display_path(path) -> str:
         return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
     except ValueError:
         return str(path)
+
+
+def database_url(explicit: Optional[str] = None) -> str:
+    """The dev database URL: the one given, else DATABASE_URL from .env. Exits with a clear message if neither."""
+    from dotenv import load_dotenv
+
+    load_dotenv(ENV_FILE)
+    url = explicit or os.environ.get("DATABASE_URL")
+    if not url:
+        sys.exit("DATABASE_URL is not set. Put it in .env (see .env.example) or pass --database-url.")
+    return url
+
+
+def connect_db(url: Optional[str] = None):
+    """A psycopg connection to the dev database (DATABASE_URL from .env unless a URL is given).
+    psycopg is imported here, so the stages that never touch the database don't load it."""
+    import psycopg
+
+    return psycopg.connect(database_url(url), connect_timeout=15)
 
 
 class ClipError(Exception):
@@ -272,6 +291,16 @@ def name_score(a: Optional[str], b: Optional[str]) -> int:
 
 PLACE_ID_PREFIX = "tvna_p_"
 PLACE_ID = re.compile(r"tvna_p_[0-9a-z]+")
+
+
+def new_clip_id() -> str:
+    """A fresh clip id: PP- + a uuid4 hex. Generated locally, so creating a clip needs no DB."""
+    return f"PP-{uuid.uuid4().hex}"
+
+
+def new_place_id() -> str:
+    """A fresh place id: tvna_p_ + a uuid4 hex. Generated locally, so creating a place needs no DB."""
+    return f"{PLACE_ID_PREFIX}{uuid.uuid4().hex}"
 
 
 def place_file(folder, place_id: str) -> Path:

@@ -1,5 +1,5 @@
 {
-  "clip_id": "PP-005",
+  "clip_id": "PP-36c4e240eaac4d06bc7330074ae16d6a",
   "audio_file": "PP-005.wav",
   "source": {
     "url": "https://www.tiktok.com/@motokhiev.bydm/video/7708727105760070932",
@@ -7,7 +7,6 @@
     "platform": "tiktok",
     "creator": "@motokhiev.bydm",
     "caption": "This cafe place deserves more hype 🩵☕️ 🛵Beans Barley  #cafe #olympic",
-    "cover_url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1795868221/tvna/covers/PP-005.jpg",
     "posted_at": "2026-11-16",
     "collected_at": "2026-11-18"
   },
@@ -25,7 +24,7 @@
   },
   "fields": [
     {
-      "place_id": "tvna_p_0001",
+      "place_id": null,
       "place_name": "Beans Barley",
       "place_name_alt": [
         "Beans Bali"
@@ -33,9 +32,9 @@
       "category": "cafe",
       "sub_category": null,
       "price_range": null,
-      "area": "Prampi Makara",
+      "area": null,
       "area_description": "located on street 216 near National Olympic Stadium",
-      "google_maps_url": "https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8",
+      "google_maps_url": null,
       "opening_hours": null,
       "speaker_opinion": "The cafe serves delicious coffee, soda, and pastries like apple crumble topped with unique coconut ice cream. It has an aesthetic space that is great for photos, working, or hanging out.",
       "menu_items": [
@@ -49,9 +48,9 @@
       "missing_fields": [
         "area"
       ],
-      "verification_status": "verified",
-      "cleaned_by": "panha",
-      "cleaner_note": "district is found based on area_description",
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
       "notes": null,
       "confidence": {
         "place_name": "high",
@@ -59,7 +58,12 @@
         "price_range": null,
         "area": null
       },
-      "missing_reasons": {},
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district from the allowed list was mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
       "evidence_text": "Beans Barley",
       "segment_ids": [
         0,
@@ -84,5 +88,6 @@
       ]
     }
   ],
-  "notes": null
+  "notes": null,
+  "duplicate_of": "PP-2145edf141a74d14b35a9f9c76909bec"
 }

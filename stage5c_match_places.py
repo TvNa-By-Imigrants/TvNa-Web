@@ -7,12 +7,13 @@ so a name Gemini got wrong can't become a place's name on the website. Each appr
 2. same name or alias (ignoring capitals, spaces and punctuation) -> matched
 3. name score 95 or more (Latin names only) -> matched; the new spelling is saved as an alias
 4. score 75-94, one name inside the other, or a close Khmer name -> unclear: place_id stays null
-5. anything else -> a new place file with the next number (tvna_p_0002, ...).
+5. anything else -> a new place file with a fresh id (tvna_p_ + a uuid hex).
 For an unclear place, the team writes the suggested place_id in the clip (same place) or "new" (a different
 place), then runs this again. Every name that gets a place_id is saved as an alias, so it matches exactly next time.
 Each place keeps one district (area, text). A clip that names another district is reported; the first one stays
 (one district per branch: Capstone 2).
-Team rule: one person runs 5c at a time (numbers would clash), right after git pull, and pushes right after.
+Team rule: one person runs 5c at a time, right after git pull and pushing right after, so two runs
+don't create two files for the same place.
 The first run moves the old data/results/places.json into data/places/ (one file per place).
 
 Usage:
@@ -21,7 +22,6 @@ Usage:
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -30,7 +30,6 @@ from tvna_common import (
     AREAS_FILE,
     OLD_PLACES_FILE,
     PLACE_ID,
-    PLACE_ID_PREFIX,
     PLACES_DIR,
     as_list,
     display_path,
@@ -44,6 +43,7 @@ from tvna_common import (
     match_districts,
     name_key,
     name_score,
+    new_place_id,
     place_file,
     save_json,
 )
@@ -93,16 +93,10 @@ def entry_names(entry: dict) -> List[str]:
     return [entry.get("place_name"), *as_list(entry.get("aliases"))]
 
 
-def next_place_id(by_id: Dict[str, dict]) -> str:
-    """The next free number: tvna_p_0002 after tvna_p_0001 (one person runs 5c at a time until the database)."""
-    numbers = [int(m.group(1)) for pid in by_id if (m := re.fullmatch(rf"{PLACE_ID_PREFIX}(\d+)", pid))]
-    return f"{PLACE_ID_PREFIX}{max(numbers, default=0) + 1:04d}"
-
-
 def new_place_entry(place: dict, by_id: Dict[str, dict]) -> str:
-    """Start a new place file entry from a verified place, give it the next free id, and add it to by_id.
+    """Start a new place file entry from a verified place, give it a fresh id, and add it to by_id.
     The caller then calls remember() to copy the clip's names/district/link onto it. Returns the new place_id."""
-    place_id = next_place_id(by_id)
+    place_id = new_place_id()
     by_id[place_id] = {"place_id": place_id, "place_name": place["place_name"], "aliases": [], "area": None,
                        "google_maps_url": place.get("google_maps_url") or None, "photos": []}
     return place_id

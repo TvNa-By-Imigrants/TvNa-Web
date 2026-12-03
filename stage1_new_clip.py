@@ -20,12 +20,12 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from tvna_common import (
-    CLIP_ID,
     CLIPS_DIR,
     TEMPLATES_DIR,
     display_path,
     follow_redirects,
     load_json,
+    new_clip_id,
     save_json,
     video_key,
 )
@@ -87,13 +87,6 @@ def known_videos(clips: List[Tuple[Path, dict]]) -> Dict[str, str]:
     return known
 
 
-def next_number(clips: List[Tuple[Path, dict]]) -> int:
-    numbers = [int(m.group(1)) for path, clip in clips
-               for name in (clip.get("clip_id") or "", path.stem)
-               if (m := CLIP_ID.fullmatch(name))]
-    return max(numbers, default=0) + 1
-
-
 def create_clip(clips_dir: Path, clip_id: str, url: str, creator: str, video_id: str,
                 posted_at: Optional[str]) -> Path:
     clip = load_json(TEMPLATE_FILE)
@@ -143,9 +136,7 @@ def one_link(args):
     if same:
         sys.exit(f"Duplicate: same video as {same}. Nothing created.")
 
-    clip_id = f"PP-{next_number(clips):03d}"
-    if (args.clips_dir / f"{clip_id}.json").exists():
-        sys.exit(f"{args.clips_dir / clip_id}.json already exists. Nothing created.")
+    clip_id = new_clip_id()
     shown = display_path(create_clip(args.clips_dir, clip_id, url, creator, video_id, args.posted_at))
     print(f"Created {shown}")
     print(f"  url:       {url}")
@@ -176,20 +167,15 @@ def link_file(args):
         known[key] = f"line {n}"
         new.append((n, url, creator, video_id, short))
 
-    # 2. Create the new ones, numbered in file order.
+    # 2. Create the new ones, in file order.
     created = []
-    number = next_number(clips)
     lines = []
     for n, url, creator, video_id, short in new:
         expanded = f" (expanded from {short})" if short else ""
         if args.check_only:
             lines.append(f"line {n}: {url}{expanded}")
             continue
-        clip_id = f"PP-{number:03d}"
-        number += 1
-        if (args.clips_dir / f"{clip_id}.json").exists():
-            bad.append(f"line {n}: {url} -> {clip_id}.json already exists")
-            continue
+        clip_id = new_clip_id()
         path = create_clip(args.clips_dir, clip_id, url, creator, video_id, None)
         created.append(display_path(path))
         lines.append(f"line {n} -> {clip_id}: {url}{expanded}")

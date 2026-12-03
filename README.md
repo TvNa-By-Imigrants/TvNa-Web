@@ -199,7 +199,7 @@ Every name that gets a `place_id` is added to that place's `aliases`, so next ti
 
 ## Where we are now
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-12-03_
 
 | Stage | Script | Status |
 |---|---|---|
@@ -213,11 +213,13 @@ _Last updated: 2026-11-28_
 | 5d. Photos for new places (1–5, on Cloudinary) | `stage5d_add_photo.py`, checked by `stage5d_check_photos.py` | ✅ (waiting for the Cloudinary keys) |
 | 6. Final dataset (with photos, video links and covers) | `stage6_build_final_dataset.py` | ✅ |
 | R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `review_app.py` + `review/` | ✅ |
+| B. Dev database mirror (schema + import) | `db/migrations/001_initial.sql`, `db/import_dev.py` | ✅ B0–B2 (B3/B4 next) |
 
 **The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). `--clips-dir`, `--places-dir` and `--dataset` point it at a practice copy so it never touches `data/`.
 
 **Coming next:**
-1. Load the places into the website's database (TvNa-Prototype), once the field differences are agreed with the website team
+1. Dev database (Track B): B0–B2 done (connect, schema, import). Next is B3: the review page reads from the dev DB behind a flag, falling back to the JSON files.
+2. Load the places into the website's database (TvNa-Prototype), once the field differences are agreed with the website team
 
 Later: stages 2–4 refuse a clip file that is a copy of another clip; the Phnom Penh check in stage 4.
 
@@ -371,11 +373,14 @@ TvNa-Web/
 │   └── results/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
-├── docs/                         ← field guide, decisions, diagrams
+├── db/                           ← dev Postgres mirror (Track B)
+│   ├── migrations/001_initial.sql ← B1: the six tvna tables (new changes = new numbered file)
+│   └── import_dev.py             ← B2: JSON files → dev DB (safe to run twice)
+├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
 ```
 
-There is no database in the pipeline: these JSON files in git **are** the data. `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. (The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.)
+The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `db/migrations/001_initial.sql` creates it and `python db/import_dev.py` loads the current files (safe to run twice; see `docs/database-plan.md`). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
 
 **When a condition is not met, where does the file go?**
 - **Bad link, or a duplicate in stage 1:** no file is made at all.

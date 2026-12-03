@@ -1,0 +1,21 @@
+{
+  "clip_id": "PP-a38fdb7b7af7478da53f1c2d54f90c4c",
+  "audio_file": null,
+  "source": {
+    "url": "https://www.tiktok.com/@motokhiev.bydm/video/7593339174695046416",
+    "platform": "tiktok",
+    "creator": "@motokhiev.bydm",
+    "posted_at": null,
+    "collected_at": "2026-11-10"
+  },
+  "stt": {
+    "tool": null,
+    "model": null,
+    "settings": null,
+    "transcript": null
+  },
+  "ground_truth": null,
+  "extraction": null,
+  "fields": null,
+  "notes": null
+}

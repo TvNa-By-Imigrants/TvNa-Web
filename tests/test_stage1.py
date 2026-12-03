@@ -57,12 +57,23 @@ def run(*args, clips_dir=CLIPS):
 def snapshot(folder=CLIPS):
     return {p: p.read_bytes() for p in Path(folder).rglob("*.json")}
 
+def created_clip(url, folder=CLIPS):
+    """The clip whose source.url matches. Ids are uuids now, so created clips are found by their video."""
+    for p in sorted(Path(folder).glob("*.json")):
+        try:
+            c = load(p)
+        except (ValueError, OSError):
+            continue
+        if (c.get("source") or {}).get("url") == url:
+            return p, c
+    return None, {}
+
 # 1. new clip
 code, out = run(VIDEO + "?is_from_webapp=1&lang=en", "--posted-at", "2026-10-22")
-p1 = CLIPS / "PP-001.json"
-c1 = load(p1) if p1.exists() else {}
-check("1 full link -> PP-001, link cleaned, creator and posted_at saved, no network",
-      code == 0 and c1.get("clip_id") == "PP-001" and c1["source"]["url"] == VIDEO
+p1, c1 = created_clip(VIDEO)
+cid1 = c1.get("clip_id", "")
+check("1 full link -> new clip (PP- + uuid), link cleaned, creator and posted_at saved, no network",
+      code == 0 and bool(tc.CLIP_ID.fullmatch(cid1)) and c1["source"]["url"] == VIDEO
       and c1["source"]["creator"] == "@tester" and c1["source"]["posted_at"] == "2026-10-22" and not NET, out)
 check('2 new clip has caption null (stage 2 fills it) and the template\'s other fields',
       "caption" in c1.get("source", {}) and c1["source"]["caption"] is None and c1.get("audio_file") is None, c1)
@@ -71,11 +82,11 @@ check('2 new clip has caption null (stage 2 fills it) and the template\'s other 
 before = snapshot()
 for kind, link in [("same link", VIDEO), ("tracking parts", VIDEO + "?lang=km"), ("no www", VIDEO.replace("www.", ""))]:
     code, out = run(link)
-    check(f"R {kind}: duplicate of PP-001, nothing created or changed, no network",
-          code == 1 and "Duplicate: same video as PP-001" in out and snapshot() == before and not NET, out)
+    check(f"R {kind}: duplicate of {cid1}, nothing created or changed, no network",
+          code == 1 and f"Duplicate: same video as {cid1}" in out and snapshot() == before and not NET, out)
 code, out = run("https://vt.tiktok.com/ZSshort1/")
 check("R short link to the same video: expanded (1 call to TikTok, no download), duplicate, nothing created",
-      code == 1 and "Duplicate: same video as PP-001" in out and snapshot() == before
+      code == 1 and f"Duplicate: same video as {cid1}" in out and snapshot() == before
       and NET == ["https://vt.tiktok.com/ZSshort1/"], (out, NET))
 
 # 3. other clips with every kind of value: url / source / clip_id filled, null, "" or missing
@@ -106,8 +117,9 @@ other("PP-009", None, clip_id="drop")
 other("PP-012", "https://www.tiktok.com/@other/video/7000000000000000012", folder=CLIPS / "duplicates")
 before = snapshot()
 code, out = run("https://www.tiktok.com/@new/video/7000000000000000099")
-check('3 url / source / clip_id null, "" or missing in other clips: read fine; next id counts duplicates/ too',
-      code == 0 and (CLIPS / "PP-013.json").exists() and not NET, out)
+_, c99 = created_clip("https://www.tiktok.com/@new/video/7000000000000000099")
+check('3 url / source / clip_id null, "" or missing in other clips: read fine; a new clip is created',
+      code == 0 and bool(tc.CLIP_ID.fullmatch(c99.get("clip_id", ""))) and not NET, out)
 check("3b other clips not changed", all(p.read_bytes() == b for p, b in before.items()), out)
 code, out = run("https://www.tiktok.com/@other/video/7000000000000000012")
 check("3c a video already in duplicates/ is a duplicate too", code == 1 and "same video as PP-012" in out, out)
@@ -180,32 +192,37 @@ check("F1 report: 2 new (lines 3, 6), 4 duplicates, 3 bad; BOM, CRLF, blank, spa
       and "line 11: https://vt.tiktok.com/ZSoffline/ -> couldn't expand" in out and "line 12: PP-009 -> only TikTok" in out
       and "Run again without --check-only" in out and code == 1, out)
 
+orig = set(C2.glob("*.json"))
 code, out = run("--from-file", LIST, clips_dir=C2)
-n8, n9 = C2 / "PP-008.json", C2 / "PP-009.json"
-c8, c9 = (load(n8) if n8.exists() else {}), (load(n9) if n9.exists() else {})
-check("F2 real run: only the 2 new videos created, numbered after duplicates/ (PP-008, PP-009), file order",
-      sorted(p.name for p in C2.glob("*.json")) == ["PP-001.json", "PP-002.json", "PP-003.json", "PP-004.json",
-                                                     "PP-005.json", "PP-008.json", "PP-009.json"]
-      and c8.get("source", {}).get("url") == A and c9.get("source", {}).get("url") == B, out)
+new_files = sorted(set(C2.glob("*.json")) - orig)
+pa, ca = created_clip(A, C2)
+pb, cb = created_clip(B, C2)
+cidA, cidB = ca.get("clip_id", ""), cb.get("clip_id", "")
+check("F2 real run: only the 2 new videos created (fresh uuid ids), file order",
+      len(new_files) == 2 and {pa, pb} == set(new_files)
+      and ca.get("source", {}).get("url") == A and cb.get("source", {}).get("url") == B, out)
 check("F2 new clips: clean link, video_id, creator, posted_at null, collected_at today",
-      c8["source"]["video_id"] == "7100000000000000001" and c9["source"]["video_id"] == "7100000000000000002"
-      and c8["source"]["creator"] == "@a" and c8["source"]["posted_at"] is None
-      and c8["source"]["collected_at"] == s1.date.today().isoformat() and c8["clip_id"] == "PP-008", (c8, c9))
+      ca["source"]["video_id"] == "7100000000000000001" and cb["source"]["video_id"] == "7100000000000000002"
+      and ca["source"]["creator"] == "@a" and ca["source"]["posted_at"] is None
+      and ca["source"]["collected_at"] == s1.date.today().isoformat() and bool(tc.CLIP_ID.fullmatch(cidA)), (ca, cb))
 check("F2 report names the clips; Next lists both; other clips not changed; exit 1 for the bad links",
-      "line 3 -> PP-008: " + A in out and "line 6 -> PP-009: " + B + " (expanded from https://vt.tiktok.com/ZSnewB/)" in out
-      and "stage2_get_audio.py " in out and "PP-008.json" in out.split("Next:")[-1]
+      f"line 3 -> {cidA}: " + A in out and f"line 6 -> {cidB}: " + B + " (expanded from https://vt.tiktok.com/ZSnewB/)" in out
+      and "stage2_get_audio.py " in out and f"{cidA}.json" in out.split("Next:")[-1]
       and all(p.read_bytes() == b for p, b in before.items()) and code == 1, out)
 
 before = snapshot(C2)
 code, out = run("--from-file", LIST, clips_dir=C2)
 check("F3 run twice: 0 created, nothing changed, the 2 new ones are now duplicates; only short links ask TikTok",
       snapshot(C2) == before and "new videos, created (0)" in out and "duplicates, not created (6)" in out
-      and "line 3: " + A + "?is_from_webapp=1&lang=en -> same video as PP-008" in out and "line 6: https://vt.tiktok.com/ZSnewB/ -> same video as PP-009" in out
+      and "line 3: " + A + f"?is_from_webapp=1&lang=en -> same video as {cidA}" in out
+      and f"line 6: https://vt.tiktok.com/ZSnewB/ -> same video as {cidB}" in out
       and sorted(NET) == sorted(shorts) and "Next:" not in out, (out, NET))
 
 GOOD = links_file("good.txt", ["https://www.tiktok.com/@c/video/7100000000000000010"])
 code, out = run("--from-file", GOOD, clips_dir=C2)
-check("F4 all links fine: exit 0, PP-010 created, no network", code == 0 and (C2 / "PP-010.json").exists()
+_, cc = created_clip("https://www.tiktok.com/@c/video/7100000000000000010", C2)
+check("F4 all links fine: exit 0, new clip created, no network",
+      code == 0 and bool(tc.CLIP_ID.fullmatch(cc.get("clip_id", "")))
       and not NET and "Next: python stage2_get_audio.py" in out, out)
 
 before = snapshot(C2)

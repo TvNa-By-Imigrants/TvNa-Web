@@ -147,8 +147,12 @@ check("range: non-number refused (400)", status == 400, (status, data))
 # ---------- apply (range 2..4 so PP-010 stays free for the place-id tests below) ----------
 status, data = call("/api/match", {"from": 2, "to": 4, "apply": True})
 check("apply: 200 and applied true", status == 200 and data.get("applied") is True, (status, data))
-check("apply: new place file tvna_p_0003 created", (PLACES / "tvna_p_0003.json").is_file())
-check("apply: PP-002 now has place_id tvna_p_0003", clip_place_id("PP-002") == "tvna_p_0003", clip_place_id("PP-002"))
+new_id = clip_place_id("PP-002")  # PP-002 is a brand-new place; its id is a fresh uuid
+check("apply: a new place file is created for PP-002 (fresh id, not an existing one)",
+      bool(app.PLACE_ID.fullmatch(new_id or "")) and new_id not in {"tvna_p_0001", "tvna_p_0002"}
+      and (PLACES / f"{new_id}.json").is_file(), new_id)
+check("apply: PP-002 now has a real place_id", bool(app.PLACE_ID.fullmatch(clip_place_id("PP-002") or "")),
+      clip_place_id("PP-002"))
 check("apply: PP-003 Hanjan now has tvna_p_0001", clip_place_id("PP-003") == "tvna_p_0001", clip_place_id("PP-003"))
 check("apply: unclear Sunrise A still has no id", clip_place_id("PP-004") is None, clip_place_id("PP-004"))
 
@@ -156,7 +160,7 @@ check("apply: unclear Sunrise A still has no id", clip_place_id("PP-004") is Non
 status, data = call("/api/clips")
 listed = {c["clip_id"]: c for c in data.get("clips", [])}
 check("list: a matched place shows its place_id, an unmatched one shows null",
-      listed.get("PP-002", {}).get("places", [{}])[0].get("place_id") == "tvna_p_0003"
+      listed.get("PP-002", {}).get("places", [{}])[0].get("place_id") == new_id
       and listed.get("PP-004", {}).get("places", [{}])[0].get("place_id") is None, listed.get("PP-002"))
 
 # ---------- apply again: nothing changes ----------

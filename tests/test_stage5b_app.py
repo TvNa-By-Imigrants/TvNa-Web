@@ -249,7 +249,8 @@ if newid:
           pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
           and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
           and "Fresh Spot" in pf["aliases"], pf)
-    check("3c the new id is the next free number (after tvna_p_0005)", newid == "tvna_p_0006", newid)
+    check("3c the new id is a fresh id, not one of the existing places",
+          newid not in {"tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004", "tvna_p_0005"}, newid)
 raw12 = P12.read_bytes()
 status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
 check("3c new place again on the now-matched place: 400 (already has an id), nothing written",

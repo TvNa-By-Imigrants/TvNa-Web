@@ -146,8 +146,8 @@ a = clip("PP-002", dict(place_name="Hanjang Coffee & Eatery", area="Chamkar Mon"
 b = clip("PP-003", dict(place_name="ALWAYS selfie booth", google_maps_url=maps("ALWAYS")))
 out = run(a, b)
 HJ, AL = pid(a), pid(b)
-check("1 no places yet: 2 new places, numbered tvna_p_0001 and tvna_p_0002, one file each, Next stage 6",
-      HJ == "tvna_p_0001" and AL == "tvna_p_0002"
+check("1 no places yet: 2 new places (fresh ids), one file each, Next stage 6",
+      bool(tc.PLACE_ID.fullmatch(HJ)) and bool(tc.PLACE_ID.fullmatch(AL)) and HJ != AL
       and sorted(snap()) == sorted([f"{HJ}.json", f"{AL}.json"])
       and "new (2):" in out and "python stage6_build_final_dataset.py data/clips/*.json" in out, out)
 template = json.loads((PIPE / "templates/tvna_places_template.json").read_text())
@@ -194,7 +194,8 @@ ff = load(f)
 ff["fields"][0]["place_id"] = "new"
 f.write_text(json.dumps(ff, ensure_ascii=False, indent=2), encoding="utf-8")
 out = run(f)
-check('6 team wrote "new": new place made', pid(f) == "tvna_p_0004" and "the team said: a different place" in out
+check('6 team wrote "new": new place made',
+      bool(tc.PLACE_ID.fullmatch(pid(f) or "")) and pid(f) != BR and "the team said: a different place" in out
       and entry(pid(f))["place_name"] == "Brew Coffee", out)
 
 g = clip("PP-016", dict(place_name="Han Jan"))
@@ -494,7 +495,7 @@ for old_area, want in [(["BKK1", "near market"], "BKK1"), ([], None), ([None, " 
     run(t9)
     check(f"T9 R {old_area}: 2nd run changes nothing", snap() == before)
 
-# M. counting ids and one file per place
+# M. fresh ids and one file per place
 NUM = WORK / "num"
 put({"place_id": "tvna_p_0001", "place_name": "Old One"}, NUM)
 put({"place_id": "tvna_p_89a8cdcf55", "place_name": "Maps Id Place"}, NUM)
@@ -502,7 +503,9 @@ put({"place_id": "tvna_p_0007", "place_name": "Seventh"}, NUM)
 (NUM / "clips").mkdir()
 n1 = clip("PP-500", dict(place_name="Brand New Counted Cafe"), folder=NUM / "clips")
 run(n1, places=NUM)
-check("M2 a new place gets the next free number (after the highest; other ids are skipped)", pid(n1) == "tvna_p_0008", pid(n1))
+check("M2 a new place gets a fresh id, not an existing one",
+      bool(tc.PLACE_ID.fullmatch(pid(n1) or "")) and pid(n1) not in {"tvna_p_0001", "tvna_p_89a8cdcf55", "tvna_p_0007"},
+      pid(n1))
 
 MIG = WORK / "mig"
 (MIG / "clips").mkdir(parents=True)
