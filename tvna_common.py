@@ -152,6 +152,47 @@ def run_each(clip_paths: List[Path], work: Callable[[Path], str], next_command: 
         sys.exit(1)
 
 
+def load_clip(store, clip_id: str) -> dict:
+    """The clip from the store by its id; raises ClipError for a bad id or a clip that is not there."""
+    if not CLIP_ID.fullmatch(clip_id):
+        raise ClipError(f"{clip_id!r} is not like PP-001. Give the clip id shown by stage 1.")
+    clip = store.get(clip_id)
+    if clip is None:
+        raise ClipError(f"No clip {clip_id} in the database. Run stage 1 first.")
+    return clip
+
+
+def retry_command_id(failed: List[str], clip_ids: List[str]) -> str:
+    """The command that was run, with only the clip ids that failed. Options such as --force are kept."""
+    given = set(clip_ids)
+    options = [a for a in sys.argv[1:] if a not in given]
+    return "python " + " ".join(shlex.quote(w) for w in [sys.argv[0], *failed, *options])
+
+
+def run_each_id(clip_ids: List[str], work: Callable[[str], str], next_command: str) -> None:
+    """Run work() on each clip id; it returns "made" or "skipped", or raises ClipError.
+    One failing clip doesn't stop the others. Prints a summary, the next command ("{clips}" becomes
+    the ids that worked) and the command to try only the failed ids again; exits 1 if any failed."""
+    ok, failed, counts = [], [], {"made": 0, "skipped": 0}
+    for clip_id in clip_ids:
+        try:
+            counts[work(clip_id)] += 1
+            ok.append(clip_id)
+        except ClipError as e:
+            print(f"{clip_id}: {e}\n  Nothing changed for {clip_id}.")
+            failed.append(clip_id)
+
+    if len(clip_ids) > 1:
+        print(f"Done: {counts['made']} made, {counts['skipped']} skipped, {len(failed)} failed"
+              + (f" ({', '.join(failed)})" if failed else ""))
+    if ok:
+        print(f"Next: {next_command.format(clips=' '.join(ok))}")
+    if failed:
+        print(f"To try only the failed clip{'s' if len(failed) > 1 else ''} again: "
+              f"{retry_command_id(failed, clip_ids)}")
+        sys.exit(1)
+
+
 def load_areas(path=AREAS_FILE) -> List[dict]:
     return load_json(path)
 

@@ -13,7 +13,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Why:** the DB is the source of truth, so the clip id is the one stable handle for a clip; a file path only makes sense while files are the store, and `data/clips/duplicates/` stops being a place.
 
-**Status:** steps 0–1 of `docs/plan-stage-db.md` done: helper, then stage 1 on the dev DB (code, offline tests, and the real check — same link twice gives `Duplicate`). Stages 2–4 still read/write files; step 2 is next.
+**Status:** steps 0–4 of `docs/plan-stage-db.md` done: helper, then stages 1–4 on the dev DB (stage 1 also checked for real: same link twice gives `Duplicate`; stages 2–4 offline tests, then the real gate below). Stage 4 saves `extraction` + `fields` rows (`place_id` null); `data/gemini_answers/` stays files. Stage 5a–6 still read files; step 5 is next. The real gate passed on 2026-12-03: 1 link through stages 1–4, each run twice; the second runs skipped with no API call. The test clip `PP-fb460817…` stays in the dev DB. `clip_store(connect)` lives in `db/store.py`, shared by stages 2–4.
 
 ---
 
@@ -28,7 +28,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Why:** several people running bulk batches need one shared place to check "is this video / place already there", without `git pull` and merge conflicts.
 
-**Status:** `db/store.py` is built and tested offline; no stage uses it yet. Stage 1 is next, then 2, 3, 4, then the review app (B3/B4).
+**Status:** stages 1-2 now use the dev DB (steps 1-2 done); stages 3-4 still read/write files. The dev DB was cleaned on 2026-12-03: the 6 archived clips and 2 places were removed, so only the new batch clip `PP-bfc138f1…` remains (`areas` keeps the 14 districts). `tvna.schema_migrations` is absent and was left as is; the next `db/import_dev.py` run creates it and re-runs 001 (rerunnable).
 
 ---
 

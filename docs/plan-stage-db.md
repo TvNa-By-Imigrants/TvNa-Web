@@ -5,7 +5,7 @@ Decided 2026-12-03 (`docs/decisions.md`): the dev Postgres (`tvna` schema) is th
 
 Saved after approval as `docs/plan-stage-db.md`.
 
-**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 next · steps 3-10 later.
+**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 next · steps 6-10 later.
 
 ## How we work (gate rule)
 - **One step per session. Each step ends with a STOP: I show what changed and what to check, then wait for your OK.** I do not start the next step, and I do not push, until you say so.
@@ -24,13 +24,13 @@ Saved after approval as `docs/plan-stage-db.md`.
 - Duplicate check = `store.find_by_video`; create = `store.save`; drop `--clips-dir`. Keep short-link expansion, `--from-file`, `--check-only`, report text.
 - Done when: tests pass offline; one real link twice on the dev DB (second = Duplicate). Ask before the real DB write.
 
-**Step 2 - Stage 2 Audio** (`stage2_get_audio.py`)
+**Step 2 - Stage 2 Audio** (`stage2_get_audio.py`) — ✅ done 2026-12-03
 - `get`/`save` by id. Audio stays in `data/audio/`; DB keeps `audio_file`. Cover upload unchanged.
 
-**Step 3 - Stage 3 Transcribe** (`stage3_transcribe.py`)
+**Step 3 - Stage 3 Transcribe** (`stage3_transcribe.py`) — ✅ done 2026-12-03
 - `get`/`save`; keep skip-if-done checks.
 
-**Step 4 - Stage 4 Extract** (`stage4_extract_places.py`)
+**Step 4 - Stage 4 Extract** (`stage4_extract_places.py`) — ✅ done 2026-12-03 (offline tests; gate passed 2026-12-03: 1 link, stages 1-4, each run twice)
 - `get`/`save` with `fields` rows, `place_id` stays null (no place FK yet). `data/gemini_answers/` stays files, never edited.
 - Gate after step 4: real bulk-style check, 1 link through stages 1-4, each run twice (ask first).
 

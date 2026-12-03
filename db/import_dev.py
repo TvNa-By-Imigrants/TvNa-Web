@@ -87,6 +87,12 @@ def json_object(value) -> Jsonb:
     return Jsonb(value if isinstance(value, dict) else {})
 
 
+def cover_url_or_none(value):
+    """A cover link, or None when there is none. "" is kept: it means "not saved yet, try again",
+    unlike None, which means TikTok has no cover for this video (see stage 2)."""
+    return value if value == "" else text_or_none(value)
+
+
 def read_places(folder: Path) -> list:
     """(path, place) for every place file. A file is named after its place_id."""
     rows = []
@@ -163,7 +169,7 @@ def clip_row(clip: dict) -> tuple:
         text_or_none(source.get("platform")),
         text_or_none(source.get("creator")),
         text_or_none(source.get("caption")),
-        text_or_none(source.get("cover_url")),
+        cover_url_or_none(source.get("cover_url")),
         date_or_none(source.get("posted_at")),
         date_or_none(source.get("collected_at")),
         text_or_none(stt.get("tool")),

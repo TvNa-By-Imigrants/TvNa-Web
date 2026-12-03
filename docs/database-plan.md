@@ -133,6 +133,7 @@ EOF
 ```
 
 Notes:
+- **Dev DB state 2026-12-03:** the six `tvna` tables exist, but `tvna.schema_migrations` is absent (left as is by choice). The next `python db/import_dev.py` creates it and re-runs 001 (rerunnable). The 6 pre-fresh-start clips and 2 places were removed from the dev DB; only the new batch clip `PP-bfc138f1…` remains. `areas` keeps the 14 districts.
 - `data/clips/duplicates/` is imported only when its `clip_id` is unique. The archived
   copy `PP-36c4e240eaac4d06bc7330074ae16d6a.json` shares its `clip_id` with the kept
   clip, so the importer skips it with a message.

@@ -7,7 +7,10 @@ Read-back rules (the database cannot keep every file detail):
   - "fields" is a list only when stage 4 has run (an extraction value is set), else null. So
     null = stage 4 not run, [] = run and found no places, as in the files.
   - an empty menu_items comes back as null (the template's value); other empty lists stay [].
+  - source.cover_url keeps "" ("not saved yet, try again") apart from null ("TikTok has no cover"):
+    stage 2 relies on the difference.
 """
+import contextlib
 import sys
 from pathlib import Path
 
@@ -138,3 +141,11 @@ class DbStore:
     def save(self, clip: dict) -> None:
         with self.conn.transaction(), self.conn.cursor() as cur:
             write_clip(cur, clip)
+
+
+@contextlib.contextmanager
+def clip_store(connect):
+    """One dev-DB connection (connect() opens it); each save commits on its own (autocommit), like writing a file did."""
+    with connect() as conn:
+        conn.autocommit = True
+        yield DbStore(conn)

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Stage 2: clip file -> data/audio/PP-NNN.wav (16 kHz, mono, 16-bit), ready for stage 3.
-Downloads the TikTok video from the clip's source.url with yt-dlp into a temporary folder,
-turns it into a WAV with ffmpeg, and sets audio_file. The video is deleted; the WAV is kept.
+"""Stage 2: clip in the dev database -> data/audio/PP-NNN.wav (16 kHz, mono, 16-bit), ready for stage 3.
+Reads the clip by its id, downloads the TikTok video from source.url with yt-dlp into a temporary folder,
+turns it into a WAV with ffmpeg, and saves audio_file back to the database. The video is deleted; the WAV is kept.
 Also saves the TikTok caption in source.caption, fills source.posted_at when it is empty, and puts the
 video's cover picture on Cloudinary (tvna/covers/PP-NNN, 720 px JPG) with its link in source.cover_url.
 A clip that already has its WAV but no caption or cover gets those only (no download).
 A cover that can't be saved (no Cloudinary keys in .env, no internet) is printed and tried on the next run.
 
 Usage:
-    python stage2_get_audio.py data/clips/PP-002.json
-    python stage2_get_audio.py data/clips/PP-002.json data/clips/PP-003.json
-    python stage2_get_audio.py data/clips/PP-002.json --force      # make the WAV again
+    python stage2_get_audio.py PP-002
+    python stage2_get_audio.py PP-002 PP-003
+    python stage2_get_audio.py PP-002 --force      # make the WAV again
 """
 import argparse
 import os
@@ -25,11 +25,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Tuple
 
+import psycopg
 import yt_dlp
 from yt_dlp.networking import Request
 
-from tvna_common import (AUDIO_DIR, CLIP_ID, IMAGE_MAX_BYTES, ClipError, cloudinary_keys, cloudinary_upload,
-                         display_path, load_json, make_jpg, run_each, save_json)
+from db.store import DbStore, clip_store
+from tvna_common import (AUDIO_DIR, IMAGE_MAX_BYTES, ClipError, cloudinary_keys, cloudinary_upload,
+                         connect_db, display_path, load_clip, make_jpg, run_each_id)
 
 CLEAN_TIKTOK_URL = re.compile(r"https://www\.tiktok\.com/@[^/?#]+/video/\d+")
 SAMPLE_RATE = 16000
@@ -230,15 +232,9 @@ def print_tiktok_info(clip: dict, posted: Optional[str]) -> None:
         print(f"  posted_at: {posted} (from TikTok)")
 
 
-def get_audio(clip_path: Path, audio_dir: Path, force: bool) -> str:
+def get_audio(store: DbStore, clip_id: str, audio_dir: Path, force: bool) -> str:
     """Make the WAV for one clip. Returns "made" or "skipped"; raises ClipError."""
-    try:
-        clip = load_json(clip_path)
-    except (OSError, ValueError) as e:
-        raise ClipError(f"Can't read the clip file: {e}") from None
-    clip_id = clip.get("clip_id") or ""
-    if not CLIP_ID.fullmatch(clip_id):
-        raise ClipError(f"clip_id {clip_id!r} is not like PP-001. Fix the clip file.")
+    clip = load_clip(store, clip_id)
     source = clip.get("source") or {}
     url = source.get("url")
     if not url:
@@ -278,7 +274,7 @@ def get_audio(clip_path: Path, audio_dir: Path, force: bool) -> str:
         if not (need_caption or posted or cover_changed):
             print(f"{clip_id}: Skipped; nothing changed.")
             return "skipped"
-        save_json(clip_path, clip)
+        store.save(clip)
         return "made"
 
     print(f"{clip_id}: downloading {url} ...")
@@ -306,13 +302,13 @@ def get_audio(clip_path: Path, audio_dir: Path, force: bool) -> str:
         if need_cover and not saved and not has_cover_link(clip["source"]) and not no_cover_before:
             # "" (not null, which means "no cover"), so the next run tries again
             clip["source"] = put_after(clip["source"], "caption", "cover_url", "")
-    save_json(clip_path, clip)
+    store.save(clip)
     return "made"
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", type=Path, help="Clip files, e.g. data/clips/PP-002.json")
+    ap.add_argument("clips", nargs="+", help="Clip ids, e.g. PP-002 PP-003")
     ap.add_argument("--force", action="store_true", help="Make the WAV again even if the clip already has one")
     ap.add_argument("--audio-dir", type=Path, default=AUDIO_DIR)
     args = ap.parse_args()
@@ -320,7 +316,12 @@ def main():
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg is not installed. Install it with: brew install ffmpeg (see README, Setup). Nothing changed.")
 
-    run_each(args.clips, lambda path: get_audio(path, args.audio_dir, args.force), "python stage3_transcribe.py {clips}")
+    try:
+        with clip_store(connect_db) as store:
+            run_each_id(args.clips, lambda clip_id: get_audio(store, clip_id, args.audio_dir, args.force),
+                        "python stage3_transcribe.py {clips}")
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
 
 
 if __name__ == "__main__":

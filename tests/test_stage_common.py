@@ -92,6 +92,23 @@ probe = subprocess.run([sys.executable, "-c", "import sys, tvna_common; print('p
 check("B2 importing tvna_common does not import psycopg", probe.returncode == 0 and probe.stdout.strip() == "False",
       probe.stderr or probe.stdout)
 
+class OneClip:
+    def get(self, clip_id):
+        return {"clip_id": clip_id} if clip_id == "PP-001" else None
+
+
+def load_error(clip_id):
+    try:
+        tc.load_clip(OneClip(), clip_id)
+    except tc.ClipError as e:
+        return str(e)
+
+
+check("L1 load_clip: gives the clip for a known id", tc.load_clip(OneClip(), "PP-001") == {"clip_id": "PP-001"})
+check("L2 load_clip: unknown id says run stage 1", load_error("PP-002") == "No clip PP-002 in the database. Run stage 1 first.")
+check("L3 load_clip: bad id (path, empty) says what an id looks like",
+      all("is not like PP-001" in (load_error(x) or "") for x in ("data/clips/PP-001.json", "")))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)
 sys.exit(0 if all(results) else 1)

@@ -208,14 +208,14 @@ One video can review 3 or 4 places. Then `fields` has one object per place. Each
 
 ## 3. Who fills what (clip file)
 
-Anything not filled yet stays `null`.
+Stages 1–2 save the clip in the dev database (`tvna.clips`); stages 3–6 still use `data/clips/` until their steps. The values are the same either way. Anything not filled yet stays `null`.
 
 | Stage | Who | Fields | Script |
 |---|---|---|---|
 | 1. Collect data | Person gives the links; script | `clip_id`, `source` (url, video_id, platform, creator, collected_at; posted_at if given). Duplicates get no clip | `stage1_new_clip.py` |
-| 2. Video to audio | Script | `audio_file`, `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
-| 3. Audio to transcript | Script + Gemini | `stt`. Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
-| 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (see below) | `stage4_extract_places.py` |
+| 2. Video to audio | Script | `audio_file` (the WAV name in `data/audio/`), `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
+| 3. Audio to transcript | Script + Gemini | `stt` (clip in the dev DB, by clip id). Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
+| 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (clip in the dev DB, by clip id; see below) | `stage4_extract_places.py` |
 | 5a. Remove duplicates | Script | moves duplicate clip files, adds `duplicate_of` | `stage5a_dedupe_clips.py` |
 | 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` |
 | 5c. Match places | Script, then team | `place_id` (never the LLM; `verified` places only), the place files in `data/places/` | `stage5c_match_places.py` |

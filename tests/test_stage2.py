@@ -1,12 +1,13 @@
-"""Offline checks for stage2_get_audio.py with a fake yt-dlp (no internet)."""
+"""Offline checks for stage2_get_audio.py (fake yt-dlp, fake Cloudinary, fake clip store): audio, caption,
+cover, every kind of value, run twice."""
 import base64
 import contextlib
+import copy
 import glob
 import http.server
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -21,14 +22,15 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+import psycopg  # noqa: E402
 import yt_dlp  # noqa: E402
+import db.store as db_store  # noqa: E402
 import stage2_get_audio as s2  # noqa: E402
 import tvna_common as tc  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, AUDIO, MEDIA = WORK / "clips", WORK / "audio", WORK / "media"
-for d in (CLIPS, MEDIA):
-    d.mkdir(parents=True)
+AUDIO, MEDIA = WORK / "audio", WORK / "media"
+MEDIA.mkdir(parents=True)
 
 def ff(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
@@ -129,6 +131,33 @@ os.environ.update(KEYS)
 def cover_link(name):
     return f"https://res.cloudinary.com/testcloud/image/upload/v1/tvna/covers/{name}.jpg"
 
+# Fake database: the calls stage 2 makes, in memory. get() hands back a copy, like a database read.
+MISSING = object()
+
+class FakeStore:
+    def __init__(self):
+        self.clips = {}
+
+    def get(self, clip_id):
+        return copy.deepcopy(self.clips.get(clip_id))
+
+    def save(self, clip):
+        self.clips[clip["clip_id"]] = copy.deepcopy(clip)
+
+STORE = FakeStore()
+
+class FakeConn:
+    autocommit = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+db_store.DbStore = lambda conn: STORE
+s2.connect_db = lambda: FakeConn()
+
 def clip(name, **over):
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text())
     c["clip_id"] = name
@@ -139,9 +168,17 @@ def clip(name, **over):
             c["source"][k] = v
         else:
             c[k] = v
-    p = CLIPS / f"{name}.json"
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return p
+    STORE.save(c)
+    return name
+
+def load(clip_id):
+    return copy.deepcopy(STORE.get(clip_id))
+
+def write(clip_id, c):
+    STORE.save(c)
+
+def snap(clip_id):
+    return copy.deepcopy(STORE.get(clip_id))
 
 ALL_OUTPUT = []
 
@@ -165,9 +202,6 @@ def after_creator(clip):
     keys = list(clip["source"])
     return keys[keys.index("creator") + 1] if "creator" in keys[:-1] else None
 
-def load(p):
-    return json.loads(Path(p).read_text(encoding="utf-8"))
-
 before_tmp = set(glob.glob(os.path.join(tempfile.gettempdir(), "tvna-*")))
 
 # 1. normal run
@@ -182,7 +216,7 @@ check("1 normal: audio_file = PP-002.wav", c["audio_file"] == "PP-002.wav", c["a
 check("1 normal: posted_at in Cambodia time = 2026-10-22", c["source"]["posted_at"] == "2026-10-22", c["source"])
 check("1 normal: other fields unchanged", c["stt"]["transcript"] is None and c["source"]["creator"] == "@tester")
 check("1 normal: prints saved + posted_at + Next", "saved" in out and "posted_at: 2026-10-22 (from TikTok)" in out
-      and "Next: python stage3_transcribe.py" in out, out)
+      and "Next: python stage3_transcribe.py PP-002" in out, out)
 check("1 normal: yt-dlp asks for the video file ('best', not the separate TikTok sound), quiet logger", FakeYDL.seen_opts["format"] == "best"
       and isinstance(FakeYDL.seen_opts["logger"], s2._QuietLogger))
 check("1 normal: no .part file left", not list(AUDIO.glob("*.part")))
@@ -208,13 +242,13 @@ check("4 posted_at set by hand is kept", load(p4)["source"]["posted_at"] == "202
 
 # 5. download fails -> clip unchanged
 p5 = clip("PP-005")
-raw = p5.read_bytes()
+raw = snap(p5)
 FakeYDL.mode = "fail"
 code, out = run(p5)
 FakeYDL.mode = "sound"
 check("5 download fails: message + exit 1 + clip unchanged",
       code == 1 and "Download failed: [TikTok] 7000000000000000001: Video not available" in out
-      and "deleted or private" in out and "Nothing changed in" in out and p5.read_bytes() == raw
+      and "deleted or private" in out and "Nothing changed for PP-005" in out and snap(p5) == raw
       and not (AUDIO / "PP-005.wav").exists(), out)
 print("----- output of a failed download -----\n" + out + "---------------------------------------")
 
@@ -225,20 +259,28 @@ code, out = run(p6)
 FakeYDL.mode = "sound"
 check("6 no sound: clear message", code == 1 and "The video has no sound" in out and load(p6)["audio_file"] is None, out)
 
-# 7-11. bad clip files
+# 7-11. bad clip ids / clip values
 code, out = run(clip("PP-007", url=None))
 check("7 no url: says run stage 1", code == 1 and "Run stage 1 first" in out, out)
 code, out = run(clip("PP-008", url="https://www.youtube.com/watch?v=abc"))
 check("8 not a TikTok link: refused", code == 1 and "not a TikTok video link" in out, out)
-bad = CLIPS / "PP-009.json"
-bad.write_text("{ not json", encoding="utf-8")
-code, out = run(bad)
-check("9 broken JSON: can't read", code == 1 and "Can't read the clip file" in out, out)
-code, out = run(CLIPS / "PP-404.json")
-check("10 missing file: can't read", code == 1 and "Can't read the clip file" in out, out)
-code, out = run(clip("../evil"))
-check("11 bad clip_id: refused, no file outside audio/", code == 1 and "is not like PP-001" in out
+code, out = run("PP-404")
+check("9 unknown clip id: says so, nothing changed", code == 1
+      and "No clip PP-404 in the database. Run stage 1 first." in out and "PP-404" not in STORE.clips, out)
+code, out = run("../evil")
+check("10 bad clip id: refused, no file outside audio/", code == 1 and "is not like PP-001" in out
       and not (WORK / "evil.wav").exists(), out)
+
+# 11. database down: clear message, nothing changed
+pdb = clip("PP-030")
+raw = snap(pdb)
+def broken_db():
+    raise psycopg.OperationalError("no connection")
+s2.connect_db = broken_db
+code, out = run(pdb)
+s2.connect_db = lambda: FakeConn()
+check("11 database down: says Database error, nothing changed", code == 1
+      and "Database error: no connection" in out and "Stopped the run." in out and snap(pdb) == raw, out)
 
 # 12. several clips, one fails
 FakeYDL.mode = "sound"
@@ -246,9 +288,9 @@ pa, pb = clip("PP-012"), clip("PP-013", url=None)
 code, out = run(pa, pb)
 check("12 several: summary, exit 1, Next lists only the OK clip",
       code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
-      and "PP-012.json" in out.split("Next:")[-1].splitlines()[0] and "PP-013" not in out.split("Next:")[-1].splitlines()[0], out)
+      and "PP-012" in out.split("Next:")[-1].splitlines()[0] and "PP-013" not in out.split("Next:")[-1].splitlines()[0], out)
 check("12 retry line: only the failed clip", "To try only the failed clip again: python " in out
-      and "PP-013.json" in out.split("To try only")[-1] and "PP-012" not in out.split("To try only")[-1], out)
+      and "PP-013" in out.split("To try only")[-1] and "PP-012" not in out.split("To try only")[-1], out)
 print("----- output of two clips, one failing -----\n" + out + "--------------------------------------------")
 
 # 13. audio_file set but WAV missing (teammate pulled the clip, WAVs are not in git)
@@ -272,7 +314,7 @@ p16 = clip("PP-016")
 run(p16)
 c = load(p16)
 del c["source"]["caption"]
-p16.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+write(p16, c)
 FakeYDL.downloads = 0
 FakeYDL.caption = "ហាងកាហ្វេ  Luv selfie booth   #selfie"
 code, out = run(p16)
@@ -308,18 +350,17 @@ p16d = clip("PP-018")
 run(p16d)
 c = load(p16d)
 del c["source"]["caption"]  # a clip made before captions existed
-p16d.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+write(p16d, c)
 FakeYDL.mode = "fail"
-raw = p16d.read_bytes()
+raw = snap(p16d)
 code, out = run(p16d)
 FakeYDL.mode = "sound"
 check("16d caption read fails (video gone): message, skipped not failed, clip unchanged, stage 3 still next",
-      code == 0 and p16d.read_bytes() == raw and "couldn't read the caption. Download failed" in out
+      code == 0 and snap(p16d) == raw and "couldn't read the caption. Download failed" in out
       and "Skipped; nothing changed" in out and f"Next: python stage3_transcribe.py {p16d}" in out, out)
 FakeYDL.caption = CAPTION
 
 # R. run it twice: every kind of value -> the 2nd run changes nothing and doesn't ask TikTok
-MISSING = object()
 FakeYDL.mode, FakeYDL.caption = "sound", CAPTION
 n = 0
 for audio_kind in ["WAV there", "null", '""', "missing"]:
@@ -339,7 +380,7 @@ for audio_kind in ["WAV there", "null", '""', "missing"]:
             del c["source"]["caption"]
         else:
             c["source"]["caption"] = cap
-        p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+        write(p, c)
         FakeYDL.seen_opts, downloads = None, FakeYDL.downloads
         run(p)
         asked, downloaded = FakeYDL.seen_opts is not None, FakeYDL.downloads > downloads
@@ -352,16 +393,13 @@ for audio_kind in ["WAV there", "null", '""', "missing"]:
         check(f"R audio_file {audio_kind}, caption {cap_kind}: 1st run "
               + ("downloads" if audio_kind != "WAV there" else
                  "skipped" if cap_kind in ("filled", "null") else "reads the caption only (no download)"), first)
-        raw = p.read_bytes()
+        raw = snap(p)
         FakeYDL.seen_opts = None
         code, out = run(p)
-        check(f"R audio_file {audio_kind}, caption {cap_kind}: 2nd run skipped, TikTok not asked, file unchanged",
-              code == 0 and "Skipped" in out and FakeYDL.seen_opts is None and p.read_bytes() == raw, out)
+        check(f"R audio_file {audio_kind}, caption {cap_kind}: 2nd run skipped, TikTok not asked, clip unchanged",
+              code == 0 and "Skipped" in out and FakeYDL.seen_opts is None and snap(p) == raw, out)
 
 # C. TikTok cover -> Cloudinary -> source.cover_url
-def write(p, c):
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-
 def after(clip, key):
     keys = list(clip["source"])
     return keys[keys.index(key) + 1] if key in keys[:-1] else None
@@ -389,11 +427,11 @@ check("C1 EXIF removed (the GPS note is not in the sent picture)", b"Exif" not i
 check("C1 TikTok's best cover asked first, with its headers", FakeYDL.cover_asks[:1] == [(COVER_LINKS[1], {"Referer": "https://www.tiktok.com/"})],
       FakeYDL.cover_asks)
 
-raw = pc.read_bytes()
+raw = snap(pc)
 FakeYDL.seen_opts, n_up = None, len(FakeCloud.uploads)
 code, out = run(pc)
-check("C2 run again: skipped, TikTok and Cloudinary not asked, file unchanged", code == 0 and "Skipped" in out
-      and FakeYDL.seen_opts is None and len(FakeCloud.uploads) == n_up and pc.read_bytes() == raw, out)
+check("C2 run again: skipped, TikTok and Cloudinary not asked, clip unchanged", code == 0 and "Skipped" in out
+      and FakeYDL.seen_opts is None and len(FakeCloud.uploads) == n_up and snap(pc) == raw, out)
 
 # C3 an old clip (WAV and caption, no cover_url key): cover only, no download
 c = load(pc)
@@ -407,10 +445,10 @@ check("C3 old clip, no cover_url: cover saved with no video download, caption ke
       and FakeYDL.downloads == downloads and len(FakeCloud.uploads) == n_up + 1
       and c["source"]["cover_url"] == cover_link("PP-201") and c["source"]["caption"] == "Caption saved earlier"
       and after(c, "caption") == "cover_url" and "reading the cover from TikTok (no download)" in out, (c["source"], out))
-raw = pc.read_bytes()
+raw = snap(pc)
 FakeYDL.seen_opts = None
 code, out = run(pc)
-check("C3 run again: skipped, no TikTok call", "Skipped" in out and FakeYDL.seen_opts is None and pc.read_bytes() == raw, out)
+check("C3 run again: skipped, no TikTok call", "Skipped" in out and FakeYDL.seen_opts is None and snap(pc) == raw, out)
 
 # C4 caption "" and cover missing: one TikTok call reads both
 c = load(pc)
@@ -440,17 +478,17 @@ FakeYDL.cover = "ok"
 c = load(pc)
 del c["source"]["cover_url"]
 write(pc, c)
-raw = pc.read_bytes()
+raw = snap(pc)
 FakeYDL.cover = "fail"
 code, out = run(pc)
-check("C6 cover download fails (old clip): message, skipped, exit 0, file unchanged", code == 0 and pc.read_bytes() == raw
+check("C6 cover download fails (old clip): message, skipped, exit 0, clip unchanged", code == 0 and snap(pc) == raw
       and "cover: not saved, couldn't download it (TransportError: timed out). The next run tries again." in out
       and "Skipped; nothing changed" in out and "Next: python stage3_transcribe.py" in out, out)
 FakeYDL.cover = "ok"
 code, out = run(pc)
 check("C6 next run (TikTok answers): cover saved", load(pc)["source"]["cover_url"] == cover_link("PP-201"), out)
 
-# C7 cover download fails on a new clip: the WAV is still made, cover_url stays null
+# C7 cover download fails on a new clip: the WAV is still made, cover_url stays "" (try again)
 FakeYDL.cover = "fail"
 p7c = clip("PP-203")
 code, out = run(p7c)
@@ -472,9 +510,9 @@ def cover_fails(name, label, wanted):
     c["source"].update(caption=CAPTION, posted_at="2026-10-22")
     del c["source"]["cover_url"]
     write(p, c)
-    raw = p.read_bytes()
+    raw = snap(p)
     code, out = run(p)
-    check(label, code == 0 and p.read_bytes() == raw and wanted in out and "The next run tries again" in out, out)
+    check(label, code == 0 and snap(p) == raw and wanted in out and "The next run tries again" in out, out)
 
 FakeCloud.mode = "refuse"
 cover_fails("PP-204", "C8 Cloudinary refuses (wrong key): its reason shown, clip unchanged", "Cloudinary answered 401: Invalid Signature")
@@ -498,13 +536,13 @@ c = load(p12)
 check("C12 no keys, new clip: WAV made, cover_url \"\", says the keys are missing", code == 0
       and c["audio_file"] == "PP-208.wav" and c["source"]["cover_url"] == ""
       and "the Cloudinary keys are not in .env" in out, out)
-raw = p12.read_bytes()
+raw = snap(p12)
 for i in (1, 2):
     FakeYDL.seen_opts = None
     code, out = run(p12)
-    check(f"C12 no keys, run {i} again: skipped, keys note, no TikTok call, file unchanged", code == 0
+    check(f"C12 no keys, run {i} again: skipped, keys note, no TikTok call, clip unchanged", code == 0
           and "Skipped" in out and "the Cloudinary keys are not in .env" in out and FakeYDL.seen_opts is None
-          and p12.read_bytes() == raw, out)
+          and snap(p12) == raw, out)
 os.environ.update(KEYS)
 code, out = run(p12)
 check("C12 keys added: the next run saves the cover", load(p12)["source"]["cover_url"] == cover_link("PP-208"), out)
@@ -560,12 +598,12 @@ for audio_kind in ["WAV there", "no WAV"]:
         else:
             first, said = got == cover_link(name) and len(FakeCloud.uploads) == n_up + 1, "saves the cover"
         check(f"R2 {audio_kind}, cover_url {cov_kind}: 1st run {said}", first, (got, n_up, len(FakeCloud.uploads)))
-        raw = p.read_bytes()
+        raw = snap(p)
         FakeYDL.seen_opts, n_up = None, len(FakeCloud.uploads)
         code, out = run(p)
-        check(f"R2 {audio_kind}, cover_url {cov_kind}: 2nd run skipped, no TikTok or Cloudinary call, file unchanged",
+        check(f"R2 {audio_kind}, cover_url {cov_kind}: 2nd run skipped, no TikTok or Cloudinary call, clip unchanged",
               code == 0 and "Skipped" in out and FakeYDL.seen_opts is None and len(FakeCloud.uploads) == n_up
-              and p.read_bytes() == raw, out)
+              and snap(p) == raw, out)
 
 check("the Cloudinary secret is never printed", not any(SECRET in o for o in ALL_OUTPUT))
 check("template: cover_url right after caption, null", after(json.loads((PIPE / "templates/tvna_clip_template.json").read_text()), "caption")

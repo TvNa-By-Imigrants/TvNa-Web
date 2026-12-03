@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage 4: transcript + TikTok caption -> fields, with the Gemini API.
-Reads a clip file made in stages 1-3, uses stt.transcript and source.caption, and writes only "extraction"
-and "fields" back into the same file.
+Reads a clip from the dev database by its id (made in stages 1-3), uses stt.transcript and source.caption,
+and saves only "extraction" and "fields" back.
 The caption's spelling of a place name becomes place_name; every other name (the spoken one too) goes in
 place_name_alt, so no name is lost. A [no speech] clip with a caption is read from the caption only.
 Stage 2 must have read the caption first (a saved null = the video has no caption).
@@ -12,8 +12,8 @@ place_id stays null here; stage5c_match_places.py sets it.
 Needs GEMINI_API_KEY in .env (see README.md).
 
 Usage:
-    python stage4_extract_places.py data/clips/PP-002.json [data/clips/PP-003.json ...]
-    python stage4_extract_places.py data/clips/PP-002.json --force   # redo a clip that already has fields
+    python stage4_extract_places.py PP-002 [PP-003 ...]
+    python stage4_extract_places.py PP-002 --force   # redo a clip that already has fields
 """
 import argparse
 import json
@@ -23,9 +23,11 @@ import unicodedata
 from pathlib import Path
 from typing import List, Literal, Optional
 
+import psycopg
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
+from db.store import DbStore, clip_store
 from tvna_common import (
     CATEGORIES,
     GEMINI_ANSWERS_DIR,
@@ -33,18 +35,18 @@ from tvna_common import (
     ClipError,
     as_list,
     completeness,
-    display_path,
+    connect_db,
     gemini_client,
     generate_with_backup,
     has_khmer,
     has_places,
     load_areas,
-    load_json,
+    load_clip,
     match_districts,
     models_in_order,
     name_key,
     norm,
-    run_each,
+    run_each_id,
     save_json,
     skip_reviewed,
     verification_status,
@@ -377,13 +379,10 @@ def merge_record(first: dict, later: dict) -> None:
                  verification_status=place_status(first, score, first["flags"]))
 
 
-def extract_clip(client, path: Path, models: List[str], force: bool, answers_dir: Path = GEMINI_ANSWERS_DIR) -> str:
+def extract_clip(client, store: DbStore, clip_id: str, models: List[str], force: bool,
+                 answers_dir: Path = GEMINI_ANSWERS_DIR) -> str:
     """Find the places in one clip. Returns "made" or "skipped"; raises ClipError."""
-    try:
-        clip = load_json(path)
-    except (OSError, ValueError) as e:
-        raise ClipError(f"Can't read the clip file: {e}") from None
-    clip_id = clip.get("clip_id") or path.stem
+    clip = load_clip(store, clip_id)
 
     if skip_reviewed(clip, clip_id):
         return "skipped"
@@ -392,11 +391,11 @@ def extract_clip(client, path: Path, models: List[str], force: bool, answers_dir
         return "skipped"
     transcript = (clip.get("stt") or {}).get("transcript")
     if not transcript:
-        raise ClipError(f"No transcript yet. Run stage 3 first: python stage3_transcribe.py {display_path(path)}")
+        raise ClipError(f"No transcript yet. Run stage 3 first: python stage3_transcribe.py {clip_id}")
     source = clip.get("source") or {}
     if source.get("caption", "") == "":
         raise ClipError("The TikTok caption hasn't been read yet. Run stage 2 (it reads the caption only, no download): "
-                        f"python stage2_get_audio.py {display_path(path)}\n"
+                        f"python stage2_get_audio.py {clip_id}\n"
                         "  If the video is gone, write null in source.caption.")
     caption = source["caption"].strip() if isinstance(source["caption"], str) else ""
     if transcript.strip() == NO_SPEECH:
@@ -432,18 +431,11 @@ def extract_clip(client, path: Path, models: List[str], force: bool, answers_dir
         "model": ", ".join(sorted(used_models)) or None,
         "prompt_version": PROMPT_VERSION,
     }
-    # Keep the template's key order: "extraction" right before "fields".
-    updated = {}
-    for key, value in clip.items():
-        if key == "fields":
-            updated["extraction"] = extraction
-        if key != "extraction":
-            updated[key] = value
-    updated["extraction"] = extraction
-    updated["fields"] = records
+    clip["extraction"] = extraction
+    clip["fields"] = records
     answers_dir.mkdir(parents=True, exist_ok=True)
     save_json(answers_dir / f"{clip_id}.json", {"clip_id": clip_id, "extraction": extraction, "fields": records})
-    save_json(path, updated)
+    store.save(clip)
 
     print(f"{clip_id}: {len(records)} place{'' if len(records) == 1 else 's'} found ({extraction['model']})")
     for r in records:
@@ -457,7 +449,7 @@ def extract_clip(client, path: Path, models: List[str], force: bool, answers_dir
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", type=Path, help="Clip files made in stages 1-3, e.g. data/clips/PP-002.json")
+    ap.add_argument("clips", nargs="+", help="Clip ids made in stages 1-3, e.g. PP-002 PP-003")
     ap.add_argument("--model", default=MODELS[0], help=f"Gemini model to try first (default {MODELS[0]})")
     ap.add_argument("--force", action="store_true", help="Redo clips whose fields are already filled")
     ap.add_argument("--answers-dir", type=Path, default=GEMINI_ANSWERS_DIR)
@@ -469,8 +461,12 @@ def main():
     except ValueError:
         sys.exit("GEMINI_API_KEY is missing. Add it to .env (see README, Setup). Nothing changed.")
 
-    run_each(args.clips, lambda path: extract_clip(client, path, models, args.force, args.answers_dir),
-             "python stage5a_dedupe_clips.py data/clips/*.json")
+    try:
+        with clip_store(connect_db) as store:
+            run_each_id(args.clips, lambda clip_id: extract_clip(client, store, clip_id, models, args.force, args.answers_dir),
+                        "python stage5a_dedupe_clips.py data/clips/*.json")
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
 
 
 if __name__ == "__main__":

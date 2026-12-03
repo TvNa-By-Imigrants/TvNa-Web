@@ -85,6 +85,13 @@ dup = copy.deepcopy(clip)
 dup["duplicate_of"] = "PP-zzz"
 check("B2 duplicate_of is kept", round_trip(dup).get("duplicate_of") == "PP-zzz")
 check("B3 no duplicate_of -> key absent, as in the files", "duplicate_of" not in round_trip(clip))
+pending = copy.deepcopy(clip)
+pending["source"]["cover_url"] = ""
+no_cover = copy.deepcopy(clip)
+no_cover["source"]["cover_url"] = None
+check("B4 cover_url \"\" (not saved yet) and null (TikTok has no cover) stay different",
+      round_trip(pending)["source"]["cover_url"] == "" and round_trip(no_cover)["source"]["cover_url"] is None,
+      (round_trip(pending)["source"], round_trip(no_cover)["source"]))
 
 # C. null vs [] for fields (stage 4's skip check relies on it)
 fresh = template("tvna_clip_template.json")

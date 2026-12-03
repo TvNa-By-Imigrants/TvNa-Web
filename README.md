@@ -13,7 +13,7 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
-> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stage 1 now creates clips in the dev DB; stages 2–4 still read `data/clips/`. Don't run a bulk batch until step 4. See `docs/plan-stage-db.md`.
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4 now use the dev DB (clip ids); stages 5a–6 still read `data/clips/` until steps 5–8. Run stages 1–4 only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
 
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
@@ -67,7 +67,7 @@ Stages 2, 3 and 4 cost time and Gemini tokens, so duplicates are stopped **befor
 
 ## How a clip file grows
 
-> Stage 1 now saves these values in the dev database. The JSON shape below is still what stages 2–4 read from `data/clips/` until step 4; the database stores the same shape.
+> Stage 1 now saves these values in the dev database. The JSON shape below is what stages 1–4 now keep in the database; the database stores the same shape. Stages 5a–6 still read it from `data/clips/`.
 
 One real clip, PP-002. Each stage adds these parts (everything else stays `null`):
 
@@ -209,7 +209,7 @@ _Last updated: 2026-12-03_
 | Stage | Script | Status |
 |---|---|---|
 | 1. Collect (one link or a list, duplicates removed) | `stage1_new_clip.py` | ✅ |
-| 2. Audio + caption + cover picture | `stage2_get_audio.py` | ✅ (cover: new, waiting for the Cloudinary keys) |
+| 2. Audio + caption + cover picture | `stage2_get_audio.py` | ✅ (on the dev DB; cover: new, waiting for the Cloudinary keys) |
 | 3. Transcript | `stage3_transcribe.py` | ✅ |
 | 4. Places (transcript + caption, prompt v5) | `stage4_extract_places.py` | ✅ (Phnom Penh check planned) |
 | 5a. Duplicates safety net | `stage5a_dedupe_clips.py` | ✅ |
@@ -279,9 +279,9 @@ git pull                                                   # get the team's late
 
 python stage1_new_clip.py --from-file links.txt --check-only   # 1. see what is new / duplicate / bad (creates nothing)
 python stage1_new_clip.py --from-file links.txt                # 1. create clips in the dev DB for the new videos only
-python stage2_get_audio.py data/clips/PP-005.json data/clips/PP-006.json        # 2. still a file path until step 2 of the DB move
-python stage3_transcribe.py data/clips/PP-005.json data/clips/PP-006.json       # 3.
-python stage4_extract_places.py data/clips/PP-005.json data/clips/PP-006.json   # 4.
+python stage2_get_audio.py PP-005 PP-006                       # 2. clip ids from the dev DB
+python stage3_transcribe.py PP-005 PP-006                     # 3. clip ids from the dev DB
+python stage4_extract_places.py PP-005 PP-006                  # 4. clip ids from the dev DB
 
 python stage5a_dedupe_clips.py data/clips/*.json           # 5a. safety net
 # 5b. team review, by hand (see Stage 5b), then check it:
@@ -296,7 +296,7 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 ```
 
 - Every command prints the next one. Copy it.
-- Until step 4 of the DB move, stage 1 writes the dev DB while stages 2–4 still take `data/clips/…` paths; a full run works again after step 4.
+- Stages 1–4 use the dev DB and take clip ids. Stages 5a–6 still take `data/clips/…` paths until steps 5–8, so stage 4's `Next:` line (5a) does not run yet.
 - Stages 2–4 take one or many clips. One failing doesn't stop the others.
 - `--force` redoes a clip. Stages 3 and 4 never redo a clip the team already reviewed, even with `--force`.
 - Every stage is safe to **run twice**: the second run changes nothing and makes no TikTok or Gemini call (one exception: a short `vt.tiktok.com` link asks TikTok once which video it is). Adding the same photo twice is refused. `--remove` and `--move` in 5d are hand edits by photo number: they print the new list, so check it instead of running them again.
@@ -305,9 +305,9 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 
 ## Test stages 1–6 yourself
 
-> **Stage 1 now writes to the dev database, so this practice flow starts at stage 2.** Stages 2–6 still use files; the whole section will be reworked when they move. To practice, make `$T/clips/PP-001.json` by copying `templates/tvna_clip_template.json` and filling `clip_id` and `source` by hand.
+> **Paused while the DB move is in progress.** Stages 1–4 now use the dev database; stages 5a–6 still use files, and stages 2–4 no longer write a clip file for them to start from. The commands and tables below are the old file flow, kept for after step 8; do not run the stage 5–6 flow until then.
 
-Use a **practice folder outside the repo**, so `data/` and git are never touched. Stages 2–6 have an option for where their files go.
+Use a **practice folder outside the repo**, so `data/` and git are never touched. Stages 3–6 have an option for where their files go.
 
 ```sh
 source .venv/bin/activate
@@ -315,9 +315,9 @@ T=~/tvna-try                                     # the practice folder (set it a
 mkdir -p $T/clips && cp templates/tvna_clip_template.json $T/clips/PP-001.json
 # edit $T/clips/PP-001.json: clip_id "PP-001", source.url, source.video_id, source.creator, source.platform "tiktok"
 
-CLOUDINARY_CLOUD_NAME= python stage2_get_audio.py $T/clips/PP-001.json --audio-dir $T/audio   # no cover upload in practice
-python stage3_transcribe.py $T/clips/PP-001.json --audio-dir $T/audio
-python stage4_extract_places.py $T/clips/PP-001.json --answers-dir $T/answers
+CLOUDINARY_CLOUD_NAME= python stage2_get_audio.py PP-001 --audio-dir $T/audio   # stage 2 now takes a clip id; no cover upload in practice
+python stage3_transcribe.py PP-001 --audio-dir $T/audio
+python stage4_extract_places.py PP-001 --answers-dir $T/answers
 python stage5a_dedupe_clips.py $T/clips/*.json
 # 5b: open $T/clips/PP-001.json and review the place (see Stage 5b); set "verification_status": "verified"
 python stage5b_validate_clips.py $T/clips/*.json
@@ -328,15 +328,15 @@ python stage6_build_final_dataset.py $T/clips/*.json --places-dir $T/places --ou
 
 - Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the practice photo stays there, under `tvna/places/`). Stages 5a, 5b, 5c and 6 cost nothing.
 - `CLOUDINARY_CLOUD_NAME=` in front of stage 2 turns the cover upload off for that one command (it says `cover: not saved`). Without it, the practice clip `PP-001` would upload its cover as `tvna/covers/PP-001` and could replace a real clip's cover.
-- The "Next:" line some stages print says `data/clips/*.json`. In practice, use `$T/clips/*.json` instead.
-- Stage 1 no longer uses the practice folder; it checks the dev DB, where a video you already have is a duplicate.
+- Stages 2–4 take clip ids and print ids in "Next:". Stage 4's "Next:" line (5a) still takes paths and does not run until step 5.
+- Stage 1 no longer uses the practice folder; it checks the dev DB, where a video you already have is a duplicate. Stages 2 and 3 also use the dev DB and take the clip id stage 1 printed.
 
 **After each stage, open the file and look:**
 
 | After | Open | You should see |
 |---|---|---|
 | 1 | the dev database (`tvna.clips`) | `source.url`, `video_id`, `creator` filled; everything else `null` |
-| 2 | the same file, and `$T/audio/PP-001.wav` | `audio_file`, `source.caption`, `source.cover_url: ""` (not saved in practice); the WAV plays the video's sound |
+| 2 | the dev database (`tvna.clips`), and `$T/audio/PP-001.wav` | `audio_file`, `source.caption`, `source.cover_url: ""` (not saved in practice); the WAV plays the video's sound |
 | 3 | the same file | `stt.transcript` matches what is said |
 | 4 | the same file | `fields`: one object per place, with `verification_status`, `missing_fields`, `flags` |
 | 5b | (you edit it) | `cleaned_by` = your name, `"verified"` |
@@ -447,16 +447,18 @@ One link also works: `python stage1_new_clip.py "<link>"` (add `--posted-at 2026
 
 ## Stage 2: get the audio
 
-**In:** `source.url`. **Out:** `data/audio/PP-002.wav` (16 kHz mono), `source.caption`, `source.cover_url`, `source.posted_at`.
+**In:** the clip in the dev DB (`source.url`), by clip id. **Out:** `data/audio/PP-002.wav` (16 kHz mono), `audio_file`, `source.caption`, `source.cover_url`, `source.posted_at` in the database.
 
 ```
+python stage2_get_audio.py PP-002 PP-003
 PP-002: saved data/audio/PP-002.wav (16 kHz, mono, 73.3 s)
   caption: This yet-to-discover restaurant, has such a dope Tteobokki.  …
   posted_at: 2026-11-11 (from TikTok)
   cover: https://res.cloudinary.com/<cloud name>/image/upload/v…/tvna/covers/PP-002.jpg
-Next: python stage3_transcribe.py data/clips/PP-002.json
+Next: python stage3_transcribe.py PP-002 PP-003
 ```
 
+- **DB move:** stage 2 takes clip ids and saves the clip in the dev DB.
 - WAVs are not in git. For a teammate's clip, run stage 2 on it.
 - No caption on the video → `source.caption` is `null`.
 - **Cover picture:** the video's TikTok cover, made a 720 px wide JPG (no hidden photo data such as GPS) and put on Cloudinary as `tvna/covers/PP-NNN`. The website shows it next to the creator's mention.
@@ -475,16 +477,17 @@ Next: python stage3_transcribe.py data/clips/PP-002.json
 
 ## Stage 3: get the transcript
 
-**In:** the WAV. **Out:** `stt.transcript`: Khmer in Khmer script, English in English, no translation. Audio only (the caption is not used here, so the name as spoken is kept).
+**In:** the clip in the dev DB (by clip id) and its WAV. **Out:** `stt.transcript` (saved in the database): Khmer in Khmer script, English in English, no translation. Audio only (the caption is not used here, so the name as spoken is kept).
 
 ```
 PP-002: saved transcript (30 lines, gemini-3.6-flash)
   ហែម ភូក ក៏ ឆ្ងាញ់
   បាទ ថ្ងៃ នេះ ទៅ ទៅ ៗ
   សម្រាប់ អ្នក ដែល ចូលចិត្ត ញ៉ាំ អី នៅ កន្លែង ដែល ជន ជាតិ ដើម គេ បើក ហ្មង ណា
-Next: python stage4_extract_places.py data/clips/PP-002.json
+Next: python stage4_extract_places.py PP-002
 ```
 
+- **DB move:** stages 3 and 4 take clip ids, so this `Next:` line runs.
 - Uses `gemini-3.8-flash`; if Google is busy it retries, then switches to `gemini-3.6-flash`. This can take minutes.
 - `Gemini is busy … Try this clip again later` → run the `To try only the failed clips again` command it prints.
 - Music only → `[no speech]`.
@@ -494,7 +497,7 @@ Next: python stage4_extract_places.py data/clips/PP-002.json
 
 ## Stage 4: find the places
 
-**In:** the transcript **and** the TikTok caption. **Out:** `fields`, one object per place, plus a copy of Gemini's answer in `data/gemini_answers/` (**never edit it**: it shows later what Gemini got wrong).
+**In:** the clip in the dev DB (by clip id): its transcript **and** the TikTok caption. **Out:** `extraction` and `fields` (one object per place) saved in the DB, plus a copy of Gemini's answer in `data/gemini_answers/` (**never edit it**: it shows later what Gemini got wrong).
 
 ```
 PP-002: 1 place found (gemini-3.6-flash)
