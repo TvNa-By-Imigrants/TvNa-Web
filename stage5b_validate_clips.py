@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 5b helper: check the team's review before stage 5c. Reads the clip files and changes nothing.
+"""Stage 5b helper: check the team's review before stage 5c. Reads the clips from the dev database and changes nothing.
 Lists, per place:
 - problems: mistakes to fix, e.g. a misspelled status ("verfied"), a district that is not in data/reference/areas.json,
   "nothing" or "" instead of null, a verified place with no district, Maps link or reviewer name;
@@ -8,7 +8,8 @@ Lists, per place:
 Exits with 1 when there are problems, so nothing broken goes on to 5c by accident.
 
 Usage:
-    python stage5b_validate_clips.py data/clips/*.json
+    python stage5b_validate_clips.py              # every clip in the database
+    python stage5b_validate_clips.py PP-002 PP-003
 """
 import argparse
 import difflib
@@ -18,7 +19,10 @@ from pathlib import Path
 from typing import List
 from urllib.parse import urlsplit
 
-from tvna_common import AREAS_FILE, CATEGORIES, as_list, load_areas, load_json, match_district
+import psycopg
+
+from db.store import clip_store
+from tvna_common import AREAS_FILE, CATEGORIES, ClipError, as_list, connect_db, load_areas, load_clip, match_district
 
 STATUSES = ["rejected", "needs_review", "auto_added", "verified"]
 WAITING = ["needs_review", "auto_added"]
@@ -148,23 +152,31 @@ def still_to_do(place: dict) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", type=Path, help="Clip files, e.g. data/clips/*.json")
+    ap.add_argument("clips", nargs="*", help="Clip ids, e.g. PP-002 PP-003 (none = every clip in the database)")
     ap.add_argument("--areas", type=Path, default=AREAS_FILE)
     args = ap.parse_args()
     areas = load_areas(args.areas)
 
+    try:
+        with clip_store(connect_db) as store:
+            result = check_clips(store, args.clips, areas)
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
+    report(*result)
+
+
+def check_clips(store, clip_ids: List[str], areas: List[dict]):
+    """Check the given clips (every clip when none are given). Returns problems, waiting, ready, rejected, not_yet."""
     problems, waiting, ready = [], [], []
     rejected = not_yet = 0
-    for path in args.clips:
-        name = path.name
+    clips = []
+    for clip_id in clip_ids:
         try:
-            clip = load_json(path)
-        except (OSError, ValueError) as e:
-            problems.append((name, [f"can't read the file: {e}. A comma or quote is probably missing near there"]))
-            continue
-        if not isinstance(clip, dict):
-            problems.append((name, ["not a clip file (no clip_id or fields)"]))
-            continue
+            clips.append(load_clip(store, clip_id))
+        except ClipError as e:
+            problems.append((clip_id, [str(e)]))
+    for clip in (clips if clip_ids else store.all()):
+        name = clip["clip_id"]
         fields = clip.get("fields")
         if fields is None:
             not_yet += 1
@@ -187,7 +199,10 @@ def main():
                 ready.append(label)
             else:
                 waiting.append(f"{label} ({status}): {still_to_do(place)}")
+    return problems, waiting, ready, rejected, not_yet
 
+
+def report(problems, waiting, ready, rejected, not_yet):
     print(f"problems ({len(problems)}):")
     for label, lines in problems:
         print(f"  {label}")

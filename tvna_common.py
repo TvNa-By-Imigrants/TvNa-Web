@@ -27,7 +27,6 @@ REFERENCE_DIR = DATA_DIR / "reference"  # fixed lists, set once
 RESULTS_DIR = DATA_DIR / "results"  # made by stages 5c and 6
 AREAS_FILE = REFERENCE_DIR / "areas.json"
 PLACES_DIR = DATA_DIR / "places"  # one file per place, <place_id>.json, made by stage 5c
-OLD_PLACES_FILE = RESULTS_DIR / "places.json"  # before 2026-11-28 all places were in this one file
 FINAL_DATASET_FILE = RESULTS_DIR / "final_dataset.json"
 CLIPS_DIR = DATA_DIR / "clips"
 AUDIO_DIR = DATA_DIR / "audio"
@@ -43,7 +42,7 @@ CATEGORIES = [
 COMPLETENESS_FIELDS = ["place_name", "area", "speaker_opinion"]
 
 TIKTOK_VIDEO_ID = re.compile(r"tiktok\.com/.*/video/(\d+)")
-CLIP_ID = re.compile(r"PP-(\d+)")
+CLIP_ID = re.compile(r"PP-[0-9a-z]+")  # PP- + uuid hex; still matches the old PP-NNN ids
 NO_SPEECH = "[no speech]"  # stage 3's transcript for a video where nobody speaks
 
 USER_AGENT = "tvna-pipeline/0.1"
@@ -98,6 +97,25 @@ def display_path(path) -> str:
         return str(path)
 
 
+def database_url(explicit: Optional[str] = None) -> str:
+    """The dev database URL: the one given, else DATABASE_URL from .env. Exits with a clear message if neither."""
+    from dotenv import load_dotenv
+
+    load_dotenv(ENV_FILE)
+    url = explicit or os.environ.get("DATABASE_URL")
+    if not url:
+        sys.exit("DATABASE_URL is not set. Put it in .env (see .env.example) or pass --database-url.")
+    return url
+
+
+def connect_db(url: Optional[str] = None):
+    """A psycopg connection to the dev database (DATABASE_URL from .env unless a URL is given).
+    psycopg is imported here, so the stages that never touch the database don't load it."""
+    import psycopg
+
+    return psycopg.connect(database_url(url), connect_timeout=15)
+
+
 class ClipError(Exception):
     """This clip can't be done. The message says why; the clip file is not changed."""
 
@@ -130,6 +148,47 @@ def run_each(clip_paths: List[Path], work: Callable[[Path], str], next_command: 
         print(f"Next: {next_command.format(clips=' '.join(ok))}")
     if failed:
         print(f"To try only the failed clip{'s' if len(failed) > 1 else ''} again: {retry_command(failed, clip_paths)}")
+        sys.exit(1)
+
+
+def load_clip(store, clip_id: str) -> dict:
+    """The clip from the store by its id; raises ClipError for a bad id or a clip that is not there."""
+    if not CLIP_ID.fullmatch(clip_id):
+        raise ClipError(f"{clip_id!r} is not like PP-001. Give the clip id shown by stage 1.")
+    clip = store.get(clip_id)
+    if clip is None:
+        raise ClipError(f"No clip {clip_id} in the database. Run stage 1 first.")
+    return clip
+
+
+def retry_command_id(failed: List[str], clip_ids: List[str]) -> str:
+    """The command that was run, with only the clip ids that failed. Options such as --force are kept."""
+    given = set(clip_ids)
+    options = [a for a in sys.argv[1:] if a not in given]
+    return "python " + " ".join(shlex.quote(w) for w in [sys.argv[0], *failed, *options])
+
+
+def run_each_id(clip_ids: List[str], work: Callable[[str], str], next_command: str) -> None:
+    """Run work() on each clip id; it returns "made" or "skipped", or raises ClipError.
+    One failing clip doesn't stop the others. Prints a summary, the next command ("{clips}" becomes
+    the ids that worked) and the command to try only the failed ids again; exits 1 if any failed."""
+    ok, failed, counts = [], [], {"made": 0, "skipped": 0}
+    for clip_id in clip_ids:
+        try:
+            counts[work(clip_id)] += 1
+            ok.append(clip_id)
+        except ClipError as e:
+            print(f"{clip_id}: {e}\n  Nothing changed for {clip_id}.")
+            failed.append(clip_id)
+
+    if len(clip_ids) > 1:
+        print(f"Done: {counts['made']} made, {counts['skipped']} skipped, {len(failed)} failed"
+              + (f" ({', '.join(failed)})" if failed else ""))
+    if ok:
+        print(f"Next: {next_command.format(clips=' '.join(ok))}")
+    if failed:
+        print(f"To try only the failed clip{'s' if len(failed) > 1 else ''} again: "
+              f"{retry_command_id(failed, clip_ids)}")
         sys.exit(1)
 
 
@@ -272,6 +331,16 @@ def name_score(a: Optional[str], b: Optional[str]) -> int:
 
 PLACE_ID_PREFIX = "tvna_p_"
 PLACE_ID = re.compile(r"tvna_p_[0-9a-z]+")
+
+
+def new_clip_id() -> str:
+    """A fresh clip id: PP- + a uuid4 hex. Generated locally, so creating a clip needs no DB."""
+    return f"PP-{uuid.uuid4().hex}"
+
+
+def new_place_id() -> str:
+    """A fresh place id: tvna_p_ + a uuid4 hex. Generated locally, so creating a place needs no DB."""
+    return f"{PLACE_ID_PREFIX}{uuid.uuid4().hex}"
 
 
 def place_file(folder, place_id: str) -> Path:

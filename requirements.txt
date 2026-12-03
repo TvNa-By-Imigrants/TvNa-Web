@@ -1,5 +1,6 @@
 # Python 3.12. Also needs ffmpeg, which is not a pip package: brew install ffmpeg
 google-genai==3.0.0
+psycopg[binary]==3.3.9
 pydantic==2.14.3
 python-dotenv==1.2.4
 yt-dlp==2026.10.26

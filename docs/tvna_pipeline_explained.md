@@ -39,8 +39,7 @@ flowchart LR
     S1 --> S2[2 Audio + caption]
     S2 --> S3[3 Transcript]
     S3 --> S4[4 Find places]
-    S4 --> S5a[5a Duplicate check]
-    S5a --> S5b[5b Team review]
+    S4 --> S5b[5b Team review]
     S5b --> S5c[5c Match places]
     S5c --> S5d[5d Photos]
     S5d --> S6[6 Final dataset]
@@ -52,10 +51,9 @@ flowchart LR
 | 2. Audio + caption | script | the video link | the audio (WAV), the caption and the cover picture | the video can be downloaded and has sound |
 | 3. Transcript | Gemini | the audio | the transcript | the audio file exists |
 | 4. Find places | Gemini + code | transcript + caption | one place record per place, with a status | there is a transcript and the caption was read |
-| 5a. Duplicate check | script | all clip files | copies of a video moved aside | (always runs; a safety net) |
 | 5b. Team review | **a person**, checked by a script | places not checked yet | missing fields filled; status `verified` or `rejected` | a person approves the place, and the check finds no mistakes |
 | 5c. Match places | script | `verified` places | a `place_id` for each; one place file per real place | the status is `verified` |
-| 5d. Photos | **a person**, checked by a script | new places (no photo yet) | 1 to 5 photos in the place file | each photo passes the checks (at most 20 MB, at least 600 px, at most 5, not twice) |
+| 5d. Photos | **a person**, checked by a script | new places (no photo yet) | 1 to 5 photos in the place file | each photo passes the checks (at most 20 MB, at most 5, not twice) |
 | 6. Final dataset | script | clip files + place files | `final_dataset.json` for the website | `verified`, has a `place_id` **and** at least 1 photo |
 
 ---
@@ -77,7 +75,7 @@ All code is **Python 3.12**. Package versions are fixed in `requirements.txt` an
 | 5b | Python only (`stage5b_validate_clips.py`) | checks the person's edits for mistakes; changes nothing |
 | 5c | Python `difflib` | scores how alike two names are |
 | 5d | **ffmpeg** / ffprobe, Python `hashlib` | checks a photo's size, makes it a 1200 px JPG without hidden data (no GPS), and fingerprints it so the same picture is never added twice |
-| 5a, 6 | Python only | compare and join JSON files |
+| 6 | Python only | joins the clips and places into one JSON file |
 
 **Shared by all stages:** git and GitHub (storage and sharing), **python-dotenv** 1.2.4 (reads the Gemini and Cloudinary keys from a private `.env` file, never from the code), and automatic tests with a fake TikTok, a fake Gemini and a fake Cloudinary.
 
@@ -167,11 +165,6 @@ Every stage is described the same way: what it does, input, output, when it cont
 - **If not:** an error says which stage to run first. A video with no speech and no caption has nothing to read, so it is skipped.
 - **Protection:** a clip the team already reviewed is **never** redone, even when forced, so the team's work is never overwritten.
 
-### Stage 5a: Duplicate check
-
-- **What it does:** compares the video number of every clip file. If two files are the same video, it keeps the real one and moves the copy to `data/clips/duplicates/`. Nothing is deleted.
-- **Why it still exists:** stage 1 only sees the clips on one computer. If two teammates add the same video at the same time, or someone copies a file by hand, 5a catches it before stage 6. It costs nothing and takes a second.
-
 ### Stage 5b: Team review (a person)
 
 - **What it does:** a person opens each place that is not `verified` yet. Three fields tell them what to do:
@@ -234,44 +227,15 @@ Real example: Beans Barley (`tvna_p_0001`) has the aliases "Beans Barley", "Bean
 - A place keeps **one** district (`area` is text in every file). When another branch's video names a different district, 5c reports it and keeps the first one.
 - **Limit:** a place keeps only **one** Maps link (the first one), and the website file shows only **one** district (the first one). Another branch's link stays only in its own clip file, so the website shows one link and one district. Planned for Capstone 2 (section 9).
 
-#### 5a and 5c: same video, or same place?
+#### Same video, or same place?
 
-Both stages compare clips, but they ask different questions:
-
-- **5a:** "Are these two files the **same video**?"
-- **5c:** "Are these two videos about the **same place**?"
-
-| | **5a: duplicate check** | **5c: match places** |
-|---|---|---|
-| Compares | the TikTok video number (`source.video_id` / the link) | the Google Maps link, then the names (`place_name`, `place_name_alt`, `aliases`) |
-| Looks at | a whole clip file | each place inside a clip |
-| Match must be | exact (same number) | exact link or name, or names 95%+ alike; 75–94% → a person decides |
-| Status needed | none (it ignores the status) | only `verified` places |
-| Result | moves the copy to `data/clips/duplicates/` and adds `"duplicate_of"` | writes a `place_id` in the clip, and updates the place file (new place, or new aliases and districts) |
-| Person needed? | no | yes, for "unclear" matches |
-| Real example | `PP-006.json` was a hand-made copy of PP-005 (same video) → moved | PP-005 (@motokhiev.bydm) and PP-007 (@pengpos): two videos, same café (Beans Barley, same Maps link) → one `place_id` |
-
-**How they work together:**
-
-```
-1 Collect ── first duplicate check (before any Gemini cost)
-2, 3, 4
-5a ── moves copies out of data/clips/
-5b ── the team reviews only real clips
-5c ── reads data/clips/*.json → copies are no longer there
-6  ── one record per place_id
-```
-
-- 5a runs first. The commands for 5b, 5c and 6 read `data/clips/*.json`, which does **not** include the `duplicates/` folder, so 5c and 6 never see a copy.
-- 5c then joins different videos of the same place under one `place_id`.
-
-**Why the website needs both:** 5a makes sure one video counts **once** (otherwise its opinion could appear twice). 5c makes sure one place is **one** record (otherwise "Beans Barley" and "Beans and Barley" would be two places). Together, `popularity` is right: Beans Barley = 2 different creators, not one creator counted twice, and not split over two records.
+Stage 1 asks "are these the **same video**?" (exact video number; a duplicate gets no clip, so no Gemini cost). 5c asks "are these two videos about the **same place**?" (the Maps link, then the names; only `verified` places). Together, `popularity` is right: Beans Barley = 2 different creators, not one creator counted twice, and not split over two records.
 
 ### Stage 5d: Photos (a person)
 
 - **What it does:** a person adds 1 to 5 photos to each place that has none yet: new places from 5c, and places made before 5d existed (Beans Barley). Photo 1 is the main one. A guide says which: the front with the sign, inside, a dish, then optional ones.
 - **Input:** a photo file or an image link (e.g. from Google Maps), with its **source** (Google Maps, the shop's own page, own photo, or other) and its **credit** (who took or posted it).
-- **Checks:** at most 20 MB, at least 600 px on each side, at most 5 per place, not the same picture twice. Then it becomes a 1200 px JPG **without hidden data** (no GPS, no camera info) and goes to Cloudinary. A script (`stage5d_check_photos.py`) lists the places that still need photos and any mistakes.
+- **Checks:** at most 20 MB, at most 5  per place, not the same picture twice. Then it becomes a 1200 px JPG **without hidden data** (no GPS, no camera info) and goes to Cloudinary. A script (`stage5d_check_photos.py`) lists the places that still need photos and any mistakes.
 - **Output:** `photos: [{url, source, credit, sha256}]` in the place file (`sha256` is the picture's fingerprint).
 - **If a check fails:** nothing is saved, and the message says what to do (e.g. "This is a web page link: right-click the photo → Copy image address").
 - **Why it matters:** the website needs a picture for every place. **Risk (a team choice):** Google Maps photos belong to whoever posted them, and Google's terms don't allow re-hosting them. Every photo keeps its source and credit, so these can be found and replaced later.
@@ -308,7 +272,6 @@ data/
 ├── reference/            ← fixed lists, set once
 │   └── areas.json        ← the 14 districts
 ├── clips/                ← every collected video, whatever its status
-│   └── duplicates/       ← copies of a video (moved by 5a, never deleted)
 ├── audio/                ← audio files from stage 2 (on each computer, not in git)
 ├── gemini_answers/       ← Gemini's first answer for each clip (never edited)
 ├── places/               ← one file per real place (verified places only), made by 5c; photos added by 5d
@@ -316,13 +279,12 @@ data/
     └── final_dataset.json ← the website file (verified places with a place_id and a photo), made by 6
 ```
 
-**The status is written inside the clip file, not shown by folders.** One video can show several places, and each place can have a different status (one `verified`, another `rejected`). So the clip file stays in `data/clips/`. Only whole-file duplicates move to another folder.
+**The status is written inside the clip file, not shown by folders.** One video can show several places, and each place can have a different status (one `verified`, another `rejected`). So the clip file stays in `data/clips/`. A duplicate video never gets a clip (stage 1 refuses it).
 
 | Condition | What happens | Where the file is |
 |---|---|---|
 | Bad link (not TikTok, or a short link that can't be opened) | listed as "bad link" by stage 1 | nowhere: no file is made |
 | Duplicate caught by stage 1 | listed as "same video as PP-00N" | nowhere: no file, no AI cost |
-| Duplicate caught later (e.g. a copied file) | 5a moves the copy and writes `"duplicate_of": "PP-00N"` in it | `data/clips/duplicates/` |
 | A stage fails (download failed, Gemini busy) | the clip is not changed; run the stage again later | `data/clips/`, at the last stage that worked |
 | No speech and no caption | stage 4 has nothing to read | `data/clips/`, no places |
 | `rejected` | kept; 5c and 6 skip it | `data/clips/` (status inside) |
@@ -355,7 +317,7 @@ data/
 
 **Built and tested:** stages 1–6, including 5d (photos). Stages 5b and 5d are done by hand, each with a guide in the README and a script that checks the work for mistakes.
 
-**Real data:** 5 videos (PP-002 to PP-005, and PP-007) have gone through stage 4. PP-006 was a hand-made copy of PP-005; 5a moved it to `duplicates/`. The team review has started: PP-005 and PP-007 are verified (one place, Beans Barley, which now waits for its photos); PP-002, PP-003 and PP-004 are waiting. The Cloudinary account keys still need to be added before covers and photos can be saved.
+**Real data:** 5 videos (PP-002 to PP-005, and PP-007) have gone through stage 4. PP-006 was a hand-made copy of PP-005 (the old 5a moved it aside; 5a was removed on 2026-12-03). The team review has started: PP-005 and PP-007 are verified (one place, Beans Barley, which now waits for its photos); PP-002, PP-003 and PP-004 are waiting. The Cloudinary account keys still need to be added before covers and photos can be saved.
 
 **Decision (2026-11-18):** a place the team cannot find on Google Maps is **held back**: it stays `needs_review` with a note. It is not published (the website filters by district, so a place with no district would be hard to find) and not rejected (it may be real, just hard to find).
 

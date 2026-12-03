@@ -17,6 +17,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 
 OUTSIDE = []
 real_connect = socket.socket.connect
@@ -31,12 +32,16 @@ SECRET = "fake-secret-7f3a9c"
 os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-key-123",
                   CLOUDINARY_API_SECRET=SECRET)
 
+import psycopg  # noqa: E402
 import review_app as app  # noqa: E402
+import stage5c_match_places as s5c  # noqa: E402
+from fake_stores import BrokenStore, FakeClipStore, FakePlaceStore, StoredClip, connect  # noqa: E402
 import tvna_review as tr  # noqa: E402
 from tvna_common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC, PLACES = WORK / "clips", WORK / "review", WORK / "places"
+CLIPS, STATIC, PLACES = FakeClipStore(), WORK / "review", FakePlaceStore()
+connect(CLIPS, PLACES, s5c)
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 NAME = "Dara Testname"
@@ -53,24 +58,33 @@ def place(**over):
     p.update(over)
     return p
 
-def clip_file(name, places, folder=CLIPS, caption="A long caption " * 20):
+def clip_file(name, places, caption="A long caption " * 20, duplicate_of=None):
+    """A clip in the fake store."""
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     c["clip_id"] = name
     c["source"]["caption"] = caption
     c["fields"] = places
-    path = folder / f"{name}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    if duplicate_of:
+        c["duplicate_of"] = duplicate_of
+    CLIPS.save(c)
+    return StoredClip(CLIPS, name)
 
 P2 = clip_file("PP-002", [place(), place(place_name="Old Shop", verification_status="rejected"),
                           place(place_name="Bad Area", area="BKK1")])
 clip_file("PP-003", None)
-(CLIPS / "PP-004.json").write_text('{"clip_id": "PP-004",}', encoding="utf-8")
 clip_file("PP-005", ["not a place"], caption=None)
-clip_file("PP-010", [place(place_name="Ten")])
-clip_file("PP-006", [place()], folder=CLIPS / "duplicates")
-clip_file("PP-abc", [place()])
+P10 = clip_file("PP-010", [place(place_name="Ten")])
+# PP-011: verified places with place_ids, to check photo_count and published (tvna_p_0004 is in the dataset below).
+clip_file("PP-011", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004"),
+                     place(place_name="No Photo", verification_status="verified", place_id="tvna_p_0002"),
+                     place(place_name="No File", verification_status="verified", place_id="tvna_p_0404"),
+                     place(place_name="Unmatched")])
+# PP-012: a verified, unmatched place (place 1 named, place 2 nameless) to exercise the "new place" route.
+clip_file("PP-012", [place(place_name="Fresh Spot", verification_status="verified", area="Chamkar Mon",
+                           google_maps_url="https://maps.app.goo.gl/fresh"),
+                     place(place_name=None, verification_status="verified")])
+clip_file("PP-006", [place()], duplicate_of="PP-002")
+clip_file("PP-ABC", [place()])
 clip_file("notes", [place()])
 STATIC.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>TvNa review</title>", encoding="utf-8")
@@ -79,11 +93,10 @@ STATIC.mkdir()
 (WORK / "secret.json").write_text('{"secret": true}', encoding="utf-8")
 (STATIC / "link.json").symlink_to(WORK / "secret.json")
 
-def place_entry(place_id, name, aliases=(), maps=None, photos=None, folder=PLACES):
-    folder.mkdir(parents=True, exist_ok=True)
+def place_entry(place_id, name, aliases=(), maps=None, photos=None, store=PLACES):
     entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": "Chamkar Mon",
              "google_maps_url": maps, "photos": photos}
-    (folder / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    store.save(entry)
 
 PHOTO = {"url": "https://res.cloudinary.com/x/a.jpg", "source": "Google Maps", "credit": "A"}
 place_entry("tvna_p_0001", "Hanjang Coffee & Eatery", ["Hanjang Coffee & Eatery", "Hanjan"],
@@ -93,9 +106,13 @@ place_entry("tvna_p_0003", "Brown Coffee", maps="https://maps.app.goo.gl/xyz")
 place_entry("tvna_p_0004", "Ha", photos=[PHOTO])
 place_entry("tvna_p_0005", "ហាងកាហ្វេ", photos="not a list")
 
+DATASET = WORK / "dataset.json"  # the "published" places: tvna_p_0004 is live, so its clip place drops off the list
+DATASET.write_text(json.dumps([{"place_id": "tvna_p_0004"}, {"place_id": "tvna_p_0099"}]), encoding="utf-8")
+
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
+                          dataset_file=DATASET)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -118,8 +135,8 @@ def call(path, body=None, headers=None, raw=None, method=None):
     except ValueError:
         return status, content, got
 
-def version(path):
-    return tr.file_version(Path(path).read_bytes())
+def version(stored):
+    return tr.clip_version(CLIPS.get(stored.clip_id))
 
 def save(clip_id, number, changes, ver, **kw):
     return call(f"/api/clips/{clip_id}/places/{number}", {"version": ver, "changes": changes}, **kw)
@@ -127,23 +144,26 @@ def save(clip_id, number, changes, ver, **kw):
 # 1. list
 status, ans, head = call("/api/clips")
 clips = {c["clip_id"]: c for c in ans["clips"]} if status == 200 else {}
-check("1 list: only PP-NNN files straight in the folder, in number order (not duplicates/, PP-abc, notes)",
-      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010"], ans)
+check("1 list: only PP-NNN clips, in number order (not a duplicate_of clip, PP-ABC, notes)",
+      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-005", "PP-010", "PP-011", "PP-012"], ans)
 c2 = clips.get("PP-002", {})
 check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
-check("1 list: each place with number, name, status, group and problem count",
-      [(p["number"], p["place_name"], p["verification_status"], p["group"]) for p in c2["places"]]
-      == [(1, "Hanjan Coffee", "needs_review", "to_review"), (2, "Old Shop", "rejected", "rejected"),
-          (3, "Bad Area", "needs_review", "problems")] and c2["places"][2]["problems"] == 1
+check("1 list: each place with number, name, status, place_id, group and problem count",
+      [(p["number"], p["place_name"], p["verification_status"], p["place_id"], p["group"]) for p in c2["places"]]
+      == [(1, "Hanjan Coffee", "needs_review", None, "to_review"), (2, "Old Shop", "rejected", None, "rejected"),
+          (3, "Bad Area", "needs_review", None, "problems")] and c2["places"][2]["problems"] == 1
       and c2["places"][0]["problems"] == 0, c2)
 check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is None, clips["PP-003"])
-check("1 list: broken file -> a short error for that clip (file name, line, column), the rest still listed",
-      clips["PP-004"]["error"] == "PP-004.json is broken near line 1, column 22: a comma or quote is probably missing. "
-      "Fix it, or git pull.", clips["PP-004"])
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
-                                     "group": "problems", "problems": 1}] and clips["PP-005"]["caption"] is None,
+                                     "place_id": None, "photo_count": None, "published": False,
+                                     "group": "problems", "problems": 1}]
+      and clips["PP-005"]["caption"] is None,
       clips["PP-005"])
+c11 = clips.get("PP-011", {})
+check("1 list: photo_count and published per place (real id only; no place in the DB or no id -> null/false)",
+      [(p["place_id"], p["photo_count"], p["published"]) for p in c11.get("places", [])]
+      == [("tvna_p_0004", 1, True), ("tvna_p_0002", 0, False), ("tvna_p_0404", None, False), (None, None, False)], c11)
 check("1 answers are JSON, not cached, with safe headers",
       head["Content-Type"] == "application/json; charset=utf-8" and head["Cache-Control"] == "no-store"
       and head["X-Content-Type-Options"] == "nosniff" and "default-src 'self'" in head["Content-Security-Policy"], head)
@@ -155,15 +175,171 @@ check("2 one clip: the whole file and its version", status == 200 and ans["clip"
 check("2 one clip: each place's group, problems and next step", [p["number"] for p in ans["places"]] == [1, 2, 3]
       and ans["places"][0]["group"] == "to_review" and "fill area" in ans["places"][0]["next_step"]
       and ans["places"][1]["next_step"] is None and "BKK1" in ans["places"][2]["problems"][0], ans["places"])
-for clip_id in ["PP-abc", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
+for clip_id in ["PP-ABC", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 bad id {clip_id!r}: 404", status == 404 and "not a clip id" in ans["error"], (status, ans))
-for clip_id, why in [("PP-099", "no file"), ("PP-006", "only in duplicates/")]:
+for clip_id, why in [("PP-099", "not in the database"), ("PP-006", "a duplicate_of clip")]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 {clip_id} ({why}): 404", status == 404 and f"There is no clip {clip_id}" in ans["error"], (status, ans))
-for clip_id, wanted in [("PP-004", "Can't read"), ("PP-003", "has no places yet")]:
+for clip_id, wanted in [("PP-003", "has no places yet")]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 {clip_id} can't be reviewed: 422 with the reason", status == 422 and wanted in ans["error"], (status, ans))
+
+# 5. routes and methods
+for path, method, code in [("/api/nope", "GET", 404), ("/api/clips/PP-002/places/x", "POST", 404),
+                           ("/api/clips/PP-002/places/12345", "POST", 404), ("/api/clips/PP-002/places/1", "GET", 405),
+                           ("/api/clips", "POST", 405), ("/api/texts", "POST", 405), ("/index.html", "POST", 405)]:
+    status, ans, _ = call(path, {} if method == "POST" else None, method=method)
+    check(f"5 {method} {path}: {code}", status == code and isinstance(ans, dict) and ans.get("error"), (status, ans))
+status, ans, _ = call("/api/texts")
+check("5 texts: the same as review/texts_en.json", status == 200
+      and ans == json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8")))
+status, ans, _ = call("/api/choices")
+check("5 choices: districts, categories, the statuses a person may set, the reviewers", status == 200
+      and ans["areas"] == AREAS and ans["categories"] == CATEGORIES
+      and ans["statuses"] == ["verified", "needs_review", "rejected"] and ans["reviewers"] == ["Titi", "Rak", "Reach"],
+      ans)
+
+# 6. only this computer
+raw = P2.read_bytes()
+for headers, why in [({"Host": "evil.example"}, "another Host"), ({"Host": f"evil.example:{PORT}"}, "rebound name"),
+                     ({"Host": f"127.0.0.1:{PORT + 1}"}, "another port"), ({"Origin": "http://evil.example"}, "Origin"),
+                     ({"Origin": "null"}, "Origin null"), ({"Origin": f"https://127.0.0.1:{PORT}"}, "https Origin"),
+                     ({"Origin": f"http://127.0.0.1:{PORT}.evil.example"}, "lookalike Origin")]:
+    for path in ["/api/clips", "/index.html"]:
+        status, ans, _ = call(path, headers=headers)
+        check(f"6 GET {path} with {why}: 403", status == 403 and "only answers on this computer" in ans["error"],
+              (status, ans))
+    status, ans, _ = save("PP-002", 1, {"place_name": "Evil"}, version(P2), headers=headers)
+    check(f"6 POST with {why}: 403, nothing saved", status == 403 and P2.read_bytes() == raw, (status, ans))
+for headers in [{"Host": f"localhost:{PORT}"}, {"Origin": f"http://127.0.0.1:{PORT}"},
+                {"Host": f"LOCALHOST:{PORT}", "Origin": f"http://localhost:{PORT}"}]:
+    status, _, _ = call("/api/clips", headers=headers)
+    check(f"6 this page ({headers}): 200", status == 200, status)
+status, ans, _ = save("PP-002", 2, {"notes": "from the page"}, version(P2), headers={"Origin": f"http://127.0.0.1:{PORT}"})
+check("6 POST from this page's Origin: saved", status == 200 and ans["saved"], (status, ans))
+
+# 7. static files
+status, content, head = call("/")
+check("7 / -> review/index.html as HTML", status == 200 and b"TvNa review" in content
+      and head["Content-Type"] == "text/html; charset=utf-8", (status, content))
+status, content, head = call("/style.css")
+check("7 /style.css as CSS", status == 200 and content == b"body{}" and head["Content-Type"].startswith("text/css"))
+for path in ["/../secret.json", "/%2e%2e/secret.json", "/..%2fsecret.json", "/%2e%2e%2f%2e%2e/review_app.py",
+             "/tool.py", "/missing.js", "/%00index.html", "/..\\secret.json", "/" + str(WORK / "secret.json"),
+             "//etc/passwd", "/link.json"]:
+    status, ans, _ = call(path)
+    check(f"7 {path}: 404", status == 404 and isinstance(ans, dict) and "secret" not in json.dumps(ans), (status, ans))
+
+# 8. a crash in one request
+real_check = app.check_place
+def broken(place, areas):
+    raise RuntimeError(f"boom {NAME}")
+app.check_place = broken
+status, ans, _ = call("/api/clips/PP-010")
+app.check_place = real_check
+check("8 an unexpected error: 500, a plain message, no details", status == 500
+      and "Something went wrong" in ans["error"] and NAME not in json.dumps(ans), (status, ans))
+status, _, _ = call("/api/clips")
+check("8 the server still answers after it", status == 200)
+
+# 9. command line
+import argparse  # noqa: E402
+try:
+    app.run(argparse.Namespace(port=PORT, areas=PIPE / "data/reference/areas.json", dataset=DATASET), CLIPS, PLACES)
+    busy = None
+except SystemExit as e:
+    busy = str(e.code)
+check("9 port busy: says so and how to pick another", busy and f"Port {PORT} is busy" in busy
+      and f"--port {PORT + 1}" in busy, busy)
+for gone in ("--clips-dir", "--places-dir"):
+    answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), gone, str(WORK / "none")],
+                            capture_output=True, text=True, timeout=30)
+    check(f"9 {gone} is gone: refused before the database is touched", answer.returncode == 2
+          and "unrecognized arguments" in answer.stderr, answer)
+
+# 11. "same place?" search and the transcript sentences
+from urllib.parse import urlencode  # noqa: E402
+def search(*names, maps=None):
+    query = [("q", n) for n in names] + ([("maps", maps)] if maps is not None else [])
+    status, ans, _ = call("/api/places?" + urlencode(query))
+    return status, ans, [(f["place_id"], f["why"]) for f in ans.get("places", [])] if status == 200 else None
+status, ans, found = search("Hanjan Coffee")
+first = ans["places"][0] if found else {}
+check("11 search by a name: the alike place with its names, district, link, photo count, why and score",
+      found == [("tvna_p_0001", "name")] and first["place_name"] == "Hanjang Coffee & Eatery"
+      and first["aliases"] == ["Hanjang Coffee & Eatery", "Hanjan"] and first["area"] == "Chamkar Mon"
+      and first["google_maps_url"] == "https://maps.app.goo.gl/abc" and first["photos"] == 2
+      and isinstance(first["score"], int), ans)
+status, ans, found = search("Hanjan Coffee", maps=" https://maps.app.goo.gl/xyz ")
+check("11 the same Maps link comes first (score 100), then names", found == [("tvna_p_0003", "link"),
+      ("tvna_p_0001", "name")] and ans["places"][0]["score"] == 100 and ans["places"][0]["photos"] == 0, ans)
+status, ans, found = search("Unrelated", maps="https://maps.app.goo.gl/abc")
+check("11 a link match alone is enough", found == [("tvna_p_0001", "link")], ans)
+status, ans, found = search("coffee")
+check("11 one name inside another counts (3+ letters), best score first",
+      sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0003", "name")]
+      and ans["places"][0]["score"] >= ans["places"][1]["score"], ans)
+status, ans, found = search("Hanjan Coffee", "Tea Kingdom")
+check("11 several names: each one is searched", sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0002", "name")],
+      ans)
+status, ans, found = search("Kingdom Tea")
+check(f"11 a score of exactly {app.SEARCH_SCORE} is shown", found == [("tvna_p_0002", "name")]
+      and ans["places"][0]["score"] == app.SEARCH_SCORE, ans)
+status, ans, found = search("Tee Kingx")
+check(f"11 a score under {app.SEARCH_SCORE} is not", found == [], ans)
+status, ans, found = search("Ha Long Bay Seafood")
+check("11 a 2-letter name is not 'inside' a longer one", found == [], ans)
+status, ans, found = search("ហាងកាហ្វេ")
+check("11 a Khmer name; photos not a list -> null", found == [("tvna_p_0005", "name")]
+      and ans["places"][0]["photos"] is None, ans)
+for names, why in [((), "no name, no link"), (("",), "empty"), (("   ", "📍"), "spaces and only an emoji")]:
+    status, ans, found = search(*names, maps="")
+    check(f"11 {why}: 200, no places", status == 200 and found == [], (status, ans))
+many = FakePlaceStore()
+for n in range(12):
+    place_entry(f"tvna_p_{n + 1:04d}", f"Coffee Shop {n}", store=many)
+server.places = many
+status, ans, found = search("Coffee Shop")
+check(f"11 at most {app.SEARCH_LIMIT} places", status == 200 and len(found) == app.SEARCH_LIMIT, ans)
+server.places = FakePlaceStore()
+status, ans, found = search("Coffee Shop")
+check("11 no places in the database yet: 200, no places", status == 200 and found == [], (status, ans))
+server.places = BrokenStore(psycopg.OperationalError("secret-host refused"))
+status, ans, found = search("Coffee Shop")
+check("11 the database does not answer: 503, a plain message, no details", status == 503
+      and "database did not answer" in ans["error"] and "secret-host" not in json.dumps(ans), (status, ans))
+status, ans, _ = call("/api/clips")
+check("11 the same on the clip list: 503", status == 503, (status, ans))
+status, ans, _ = call("/api/places/tvna_p_0001/photos")
+check("11 the same on a photo page: 503", status == 503, (status, ans))
+server.places = PLACES
+status, ans, _ = call("/api/places", {}, method="POST")
+check("11 POST /api/places: 405", status == 405, (status, ans))
+
+clip10 = json.loads(P10.read_text())
+for stt, wanted, why in [({"transcript": "Hello there. Next stop is Tea Kingdom!\nបាទ ថ្ងៃ នេះ។"},
+                          [{"id": 0, "text": "Hello there."}, {"id": 1, "text": "Next stop is Tea Kingdom!"},
+                           {"id": 2, "text": "បាទ ថ្ងៃ នេះ។"}], "numbered as stage 4 gave them to Gemini"),
+                         ({"transcript": None}, [], "no transcript"), ({"transcript": "  "}, [], "empty transcript"),
+                         ("broken", [], "stt not {...}"), (None, [], "stt null")]:
+    clip10["stt"] = stt
+    P10.write_text(json.dumps(clip10), encoding="utf-8")
+    status, ans, _ = call("/api/clips/PP-010")
+    check(f"11 one clip's sentences: {why}", status == 200 and ans["segments"] == wanted, (status, ans))
+
+# 12. the page's texts
+import re  # noqa: E402
+TEXTS = json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8"))
+used = set()
+for page in (PIPE / "review").glob("*.html"):
+    used |= set(re.findall(r'data-text="([^"]+)"', page.read_text(encoding="utf-8")))
+for script in (PIPE / "review").glob("*.js"):
+    used |= set(re.findall(r'\bt\("([^"]+)"', script.read_text(encoding="utf-8")))
+check("12 every text the pages use is in review/texts_en.json", used and not used - set(TEXTS), sorted(used - set(TEXTS)))
+check("12 the pages load no script or style from another site, and have none inline",
+      not any(re.search(r"<script>|<style|style=|src=\"https?:|href=\"https?:[^\"]*\.css", p.read_text(encoding="utf-8"))
+              for p in (PIPE / "review").glob("*.html")))
 
 # 3. save
 ver = version(P2)
@@ -208,176 +384,102 @@ for ctype in ["text/plain", "application/x-www-form-urlencoded", "multipart/form
     status, ans, _ = save("PP-002", 1, {"place_name": "Form"}, version(P2), headers={"Content-Type": ctype})
     check(f"3 POST as {ctype.split(';')[0]}: 403, nothing saved", status == 403 and "as JSON" in ans["error"]
           and P2.read_bytes() == raw, (status, ans))
-for clip_id, code in [("PP-abc", 404), ("PP-099", 404), ("PP-006", 404)]:
+for clip_id, code in [("PP-ABC", 404), ("PP-099", 404), ("PP-006", 404)]:
     status, ans, _ = save(clip_id, 1, {"place_name": "x"}, "x")
     check(f"3 save to {clip_id}: {code}", status == code, (status, ans))
-check("3 nothing written in duplicates/", json.loads((CLIPS / "duplicates/PP-006.json").read_text())["fields"][0]
-      ["place_name"] == "Hanjan Coffee")
+check("3 nothing written to the duplicate clip", CLIPS.get("PP-006")["fields"][0]["place_name"] == "Hanjan Coffee")
+
+# 3c. new place (5c): a verified, unmatched place gets a real place file + id written into the clip
+P12 = StoredClip(CLIPS, "PP-012")
+def new_place(clip_id, number, body, **kw):
+    return call(f"/api/clips/{clip_id}/places/{number}/new-place", body, **kw)
+status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+newid = ans.get("place_id") if status == 200 else None
+check("3c new place: 200, a real tvna_p id, written into the clip, with a new place file",
+      status == 200 and ans["saved"] and app.PLACE_ID.fullmatch(newid or "")
+      and json.loads(P12.read_text())["fields"][0]["place_id"] == newid
+      and PLACES.get(newid) is not None and ans["version"] == version(P12), (status, ans))
+if newid:
+    pf = PLACES.get(newid)
+    check("3c the new place file: name, the clip's district and Maps link, the clip's name as an alias, no photos",
+          pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
+          and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
+          and "Fresh Spot" in pf["aliases"], pf)
+    check("3c the new id is a fresh id, not one of the existing places",
+          newid not in {"tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004", "tvna_p_0005"}, newid)
+raw12 = P12.read_bytes()
+status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+check("3c new place again on the now-matched place: 400 (already has an id), nothing written",
+      status == 400 and "already has a place id" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+status, ans, _ = new_place("PP-012", 2, {"version": version(P12)})
+check("3c new place on a nameless place: 400, nothing written",
+      status == 400 and "no name" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+status, ans, _ = new_place("PP-002", 1, {"version": version(P2)})
+check("3c new place on a place not verified: 400", status == 400 and "verified" in ans["error"], (status, ans))
+status, ans, _ = new_place("PP-012", 1, {})
+check("3c new place with no version: 400", status == 400 and "Send {" in ans["error"], (status, ans))
+status, ans, _ = new_place("PP-012", 1, {"version": "stale"})
+check("3c new place with an old version: 409", status == 409 and "changed since you opened it" in ans["error"], (status, ans))
+clip_file("PP-013", [place(place_name="Atomic Spot", verification_status="verified", area="Chamkar Mon")])
+places_before, clips_before = PLACES.snapshot(), CLIPS.snapshot()
+real_clip_save, CLIPS.save = CLIPS.save, lambda clip: (_ for _ in ()).throw(psycopg.OperationalError("write failed"))
+s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+status, ans, _ = new_place("PP-013", 1, {"version": version(StoredClip(CLIPS, "PP-013"))})
+CLIPS.save = real_clip_save
+s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+check("3c new place: the place and the clip are written together (the clip fails -> no place, no clip change)",
+      status == 503 and PLACES.snapshot() == places_before and CLIPS.snapshot() == clips_before, (status, ans))
+status, ans, _ = new_place("PP-099", 1, {"version": "x"})
+check("3c new place on no such clip: 404", status == 404, (status, ans))
+status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
+check("3c GET new-place: 405", status == 405, (status, ans))
+
+# 3d. publish (stage 6): stage 6 is called with no clip paths and no --places-dir (the real run would open the dev DB)
+CALLS = []
+def fake_run(argv, **kw):
+    CALLS.append(argv)
+    if FAKE["timeout"]:
+        raise subprocess.TimeoutExpired(argv, 1)
+    return subprocess.CompletedProcess(argv, FAKE["code"], stdout="Built 1 places from 1 clips\n", stderr=FAKE["err"])
+FAKE = {"code": 0, "err": "", "timeout": False}
+real_run, app.subprocess.run = app.subprocess.run, fake_run
+status, ans, _ = call("/api/publish", {})
+argv = CALLS[0] if CALLS else []
+check("3d publish: 200, ok, the build's output", status == 200 and ans == {"ok": True, "output": "Built 1 places from 1 clips",
+      "error": None}, (status, ans))
+check("3d publish calls stage 6 with only --areas and --output (no clip paths, no --places-dir)",
+      [a for a in argv[2:] if a.startswith("--")] == ["--areas", "--output"] and len(argv) == 6
+      and argv[2:][1].endswith("areas.json") and Path(argv[5]) == DATASET.resolve() and "--places-dir" not in argv, argv)
+FAKE.update(code=1, err="No places in the database.")
+status, ans, _ = call("/api/publish", {})
+check("3d publish that fails: 200, ok false, the error text", status == 200 and ans["ok"] is False
+      and ans["error"] == "No places in the database.", (status, ans))
+FAKE["timeout"] = True
+status, ans, _ = call("/api/publish", {})
+check("3d publish too slow: 504", status == 504, (status, ans))
+app.subprocess.run = real_run
+status, ans, _ = call("/api/publish", {"x": 1}, method="GET")
+check("3d GET /api/publish: 405", status == 405, (status, ans))
+status, ans, _ = call("/api/publish", raw=b"[1]")
+check("3d publish with a body that is not {...}: 400", status == 400, (status, ans))
 
 # 4. two people saving the same place at the same moment
-real_save = tr.save_json
-def slow_save(path, data):
+real_save = CLIPS.save
+def slow_save(clip):
     time.sleep(0.3)
-    real_save(path, data)
-tr.save_json = slow_save
-P10, ver10, answers = CLIPS / "PP-010.json", version(CLIPS / "PP-010.json"), []
+    real_save(clip)
+CLIPS.save = slow_save
+ver10, answers = version(P10), []
 threads = [threading.Thread(target=lambda n=n: answers.append(save("PP-010", 1, {"place_name": n}, ver10)))
            for n in ("From A", "From B")]
 for th in threads:
     th.start()
 for th in threads:
     th.join()
-tr.save_json = real_save
+CLIPS.save = real_save
 check("4 two saves at once with the same version: one 200, the other 409",
       sorted(a[0] for a in answers) == [200, 409]
       and json.loads(P10.read_text())["fields"][0]["place_name"] in ("From A", "From B"), answers)
-
-# 5. routes and methods
-for path, method, code in [("/api/nope", "GET", 404), ("/api/clips/PP-002/places/x", "POST", 404),
-                           ("/api/clips/PP-002/places/12345", "POST", 404), ("/api/clips/PP-002/places/1", "GET", 405),
-                           ("/api/clips", "POST", 405), ("/api/texts", "POST", 405), ("/index.html", "POST", 405)]:
-    status, ans, _ = call(path, {} if method == "POST" else None, method=method)
-    check(f"5 {method} {path}: {code}", status == code and isinstance(ans, dict) and ans.get("error"), (status, ans))
-status, ans, _ = call("/api/texts")
-check("5 texts: the same as review/texts_en.json", status == 200
-      and ans == json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8")))
-status, ans, _ = call("/api/choices")
-check("5 choices: districts, categories, the statuses a person may set, the reviewers", status == 200
-      and ans["areas"] == AREAS and ans["categories"] == CATEGORIES
-      and ans["statuses"] == ["verified", "needs_review", "rejected"] and ans["reviewers"] == ["Titi", "Rak", "Reach"],
-      ans)
-
-# 6. only this computer
-for headers, why in [({"Host": "evil.example"}, "another Host"), ({"Host": f"evil.example:{PORT}"}, "rebound name"),
-                     ({"Host": f"127.0.0.1:{PORT + 1}"}, "another port"), ({"Origin": "http://evil.example"}, "Origin"),
-                     ({"Origin": "null"}, "Origin null"), ({"Origin": f"https://127.0.0.1:{PORT}"}, "https Origin"),
-                     ({"Origin": f"http://127.0.0.1:{PORT}.evil.example"}, "lookalike Origin")]:
-    for path in ["/api/clips", "/index.html"]:
-        status, ans, _ = call(path, headers=headers)
-        check(f"6 GET {path} with {why}: 403", status == 403 and "only answers on this computer" in ans["error"],
-              (status, ans))
-    status, ans, _ = save("PP-002", 1, {"place_name": "Evil"}, version(P2), headers=headers)
-    check(f"6 POST with {why}: 403, nothing saved", status == 403 and P2.read_bytes() == raw, (status, ans))
-for headers in [{"Host": f"localhost:{PORT}"}, {"Origin": f"http://127.0.0.1:{PORT}"},
-                {"Host": f"LOCALHOST:{PORT}", "Origin": f"http://localhost:{PORT}"}]:
-    status, _, _ = call("/api/clips", headers=headers)
-    check(f"6 this page ({headers}): 200", status == 200, status)
-status, ans, _ = save("PP-002", 2, {"notes": "from the page"}, version(P2), headers={"Origin": f"http://127.0.0.1:{PORT}"})
-check("6 POST from this page's Origin: saved", status == 200 and ans["saved"], (status, ans))
-
-# 7. static files
-status, content, head = call("/")
-check("7 / -> review/index.html as HTML", status == 200 and b"TvNa review" in content
-      and head["Content-Type"] == "text/html; charset=utf-8", (status, content))
-status, content, head = call("/style.css")
-check("7 /style.css as CSS", status == 200 and content == b"body{}" and head["Content-Type"].startswith("text/css"))
-for path in ["/../secret.json", "/%2e%2e/secret.json", "/..%2fsecret.json", "/%2e%2e%2f%2e%2e/review_app.py",
-             "/tool.py", "/missing.js", "/%00index.html", "/..\\secret.json", "/" + str(WORK / "secret.json"),
-             "//etc/passwd", "/link.json"]:
-    status, ans, _ = call(path)
-    check(f"7 {path}: 404", status == 404 and isinstance(ans, dict) and "secret" not in json.dumps(ans), (status, ans))
-
-# 8. a crash in one request
-real_check = app.check_place
-def broken(place, areas):
-    raise RuntimeError(f"boom {NAME}")
-app.check_place = broken
-status, ans, _ = call("/api/clips/PP-010")
-app.check_place = real_check
-check("8 an unexpected error: 500, a plain message, no details", status == 500
-      and "Something went wrong" in ans["error"] and NAME not in json.dumps(ans), (status, ans))
-status, _, _ = call("/api/clips")
-check("8 the server still answers after it", status == 200)
-
-# 9. command line
-answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", str(PORT), "--clips-dir", str(CLIPS)],
-                        capture_output=True, text=True, timeout=30)
-check("9 port busy: says so and how to pick another", answer.returncode != 0 and f"Port {PORT} is busy" in answer.stderr
-      and f"--port {PORT + 1}" in answer.stderr, answer)
-answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", "0", "--clips-dir", str(WORK / "none")],
-                        capture_output=True, text=True, timeout=30)
-check("9 no clips folder: says so", answer.returncode != 0 and "There is no clips folder" in answer.stderr, answer)
-
-# 11. "same place?" search and the transcript sentences
-from urllib.parse import urlencode  # noqa: E402
-def search(*names, maps=None):
-    query = [("q", n) for n in names] + ([("maps", maps)] if maps is not None else [])
-    status, ans, _ = call("/api/places?" + urlencode(query))
-    return status, ans, [(f["place_id"], f["why"]) for f in ans.get("places", [])] if status == 200 else None
-status, ans, found = search("Hanjan Coffee")
-first = ans["places"][0] if found else {}
-check("11 search by a name: the alike place with its names, district, link, photo count, why and score",
-      found == [("tvna_p_0001", "name")] and first["place_name"] == "Hanjang Coffee & Eatery"
-      and first["aliases"] == ["Hanjang Coffee & Eatery", "Hanjan"] and first["area"] == "Chamkar Mon"
-      and first["google_maps_url"] == "https://maps.app.goo.gl/abc" and first["photos"] == 2
-      and isinstance(first["score"], int), ans)
-status, ans, found = search("Hanjan Coffee", maps=" https://maps.app.goo.gl/xyz ")
-check("11 the same Maps link comes first (score 100), then names", found == [("tvna_p_0003", "link"),
-      ("tvna_p_0001", "name")] and ans["places"][0]["score"] == 100 and ans["places"][0]["photos"] == 0, ans)
-status, ans, found = search("Unrelated", maps="https://maps.app.goo.gl/abc")
-check("11 a link match alone is enough", found == [("tvna_p_0001", "link")], ans)
-status, ans, found = search("coffee")
-check("11 one name inside another counts (3+ letters), best score first",
-      sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0003", "name")]
-      and ans["places"][0]["score"] >= ans["places"][1]["score"], ans)
-status, ans, found = search("Hanjan Coffee", "Tea Kingdom")
-check("11 several names: each one is searched", sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0002", "name")],
-      ans)
-status, ans, found = search("Kingdom Tea")
-check(f"11 a score of exactly {app.SEARCH_SCORE} is shown", found == [("tvna_p_0002", "name")]
-      and ans["places"][0]["score"] == app.SEARCH_SCORE, ans)
-status, ans, found = search("Tee Kingx")
-check(f"11 a score under {app.SEARCH_SCORE} is not", found == [], ans)
-status, ans, found = search("Ha Long Bay Seafood")
-check("11 a 2-letter name is not 'inside' a longer one", found == [], ans)
-status, ans, found = search("ហាងកាហ្វេ")
-check("11 a Khmer name; photos not a list -> null", found == [("tvna_p_0005", "name")]
-      and ans["places"][0]["photos"] is None, ans)
-for names, why in [((), "no name, no link"), (("",), "empty"), (("   ", "📍"), "spaces and only an emoji")]:
-    status, ans, found = search(*names, maps="")
-    check(f"11 {why}: 200, no places", status == 200 and found == [], (status, ans))
-many = WORK / "many"
-for n in range(12):
-    place_entry(f"tvna_p_{n + 1:04d}", f"Coffee Shop {n}", folder=many)
-server.places_dir = many
-status, ans, found = search("Coffee Shop")
-check(f"11 at most {app.SEARCH_LIMIT} places", status == 200 and len(found) == app.SEARCH_LIMIT, ans)
-server.places_dir = WORK / "no-places-yet"
-status, ans, found = search("Coffee Shop")
-check("11 no places folder yet: 200, no places", status == 200 and found == [], (status, ans))
-broken = WORK / "broken"
-broken.mkdir()
-(broken / "tvna_p_0009.json").write_text("{", encoding="utf-8")
-server.places_dir = broken
-status, ans, found = search("Coffee Shop")
-check("11 a broken place file: 422 naming it", status == 422 and "tvna_p_0009.json" in ans["error"], (status, ans))
-server.places_dir = PLACES
-status, ans, _ = call("/api/places", {}, method="POST")
-check("11 POST /api/places: 405", status == 405, (status, ans))
-
-clip10 = json.loads(P10.read_text())
-for stt, wanted, why in [({"transcript": "Hello there. Next stop is Tea Kingdom!\nបាទ ថ្ងៃ នេះ។"},
-                          [{"id": 0, "text": "Hello there."}, {"id": 1, "text": "Next stop is Tea Kingdom!"},
-                           {"id": 2, "text": "បាទ ថ្ងៃ នេះ។"}], "numbered as stage 4 gave them to Gemini"),
-                         ({"transcript": None}, [], "no transcript"), ({"transcript": "  "}, [], "empty transcript"),
-                         ("broken", [], "stt not {...}"), (None, [], "stt null")]:
-    clip10["stt"] = stt
-    P10.write_text(json.dumps(clip10), encoding="utf-8")
-    status, ans, _ = call("/api/clips/PP-010")
-    check(f"11 one clip's sentences: {why}", status == 200 and ans["segments"] == wanted, (status, ans))
-
-# 12. the page's texts
-import re  # noqa: E402
-TEXTS = json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8"))
-used = set()
-for page in (PIPE / "review").glob("*.html"):
-    used |= set(re.findall(r'data-text="([^"]+)"', page.read_text(encoding="utf-8")))
-for script in (PIPE / "review").glob("*.js"):
-    used |= set(re.findall(r'\bt\("([^"]+)"', script.read_text(encoding="utf-8")))
-check("12 every text the pages use is in review/texts_en.json", used and not used - set(TEXTS), sorted(used - set(TEXTS)))
-check("12 the pages load no script or style from another site, and have none inline",
-      not any(re.search(r"<script>|<style|style=|src=\"https?:|href=\"https?:[^\"]*\.css", p.read_text(encoding="utf-8"))
-              for p in (PIPE / "review").glob("*.html")))
 
 server.shutdown()
 server.server_close()

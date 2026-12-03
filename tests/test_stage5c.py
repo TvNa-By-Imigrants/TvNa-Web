@@ -1,5 +1,6 @@
-"""Offline checks for the name/Maps helpers, stage 1's short links and stage5c_match_places.py (fake network)."""
+"""Offline checks for the name/Maps helpers, stage 1's short links and stage5c_match_places.py (fake network, fake stores)."""
 import contextlib
+import copy
 import email.message
 import hashlib
 import io
@@ -10,15 +11,16 @@ import tempfile
 import urllib.error
 from pathlib import Path
 
+import psycopg
+
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import tvna_common as tc  # noqa: E402
 import stage1_new_clip as s1  # noqa: E402
+import db.store as db_store  # noqa: E402
 import stage5c_match_places as s5c  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS = WORK / "clips"
-CLIPS.mkdir(parents=True)
 
 # Fake network: ROUTES maps a URL to where it redirects. Anything else = no connection.
 ROUTES = {}
@@ -96,25 +98,86 @@ except ValueError as e:
     check("stage 1 redirect loop: stops with the old message", str(e) == "too many redirects, no video link found", str(e))
 
 # ---------- stage 5c ----------
-PLACES = WORK / "places"
-OLD = WORK / "old_places.json"  # the old one-file places.json; only there when a test makes it
+# Fake stores: the clips and places live in two dicts; the transaction is a snapshot that is put back on an error.
+CLIPS_DB, PLACES_DB, LOG = {}, {}, []
+FAIL = {"clip": None, "read": False}
+
+class FakeCursor:
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+
+class FakeConn:
+    autocommit = False
+    opened = 0
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    @contextlib.contextmanager
+    def transaction(self):
+        FakeConn.opened += 1
+        before = copy.deepcopy((CLIPS_DB, PLACES_DB))
+        try:
+            yield
+        except BaseException:
+            CLIPS_DB.clear(); CLIPS_DB.update(before[0])
+            PLACES_DB.clear(); PLACES_DB.update(before[1])
+            raise
+    def cursor(self):
+        return FakeCursor()
+
+CONN = FakeConn()
+
+class FakeClipStore:
+    conn = CONN
+    def get(self, clip_id):
+        return copy.deepcopy(CLIPS_DB.get(clip_id))
+    def all(self):
+        if FAIL["read"]:
+            raise psycopg.OperationalError("database down")
+        return [copy.deepcopy(c) for _, c in sorted(CLIPS_DB.items())]
+
+class FakePlaceStore:
+    conn = CONN
+    def all(self):
+        return [copy.deepcopy(p) for _, p in sorted(PLACES_DB.items())]
+
+def fake_write_place(cur, place):
+    LOG.append(("place", place["place_id"]))
+    PLACES_DB[place["place_id"]] = copy.deepcopy(place)
+
+def fake_write_clip(cur, clip):
+    LOG.append(("clip", clip["clip_id"]))
+    if FAIL["clip"] == clip["clip_id"]:
+        raise psycopg.OperationalError("write failed")
+    CLIPS_DB[clip["clip_id"]] = copy.deepcopy(clip)
+
+@contextlib.contextmanager
+def fake_clip_store(connect):
+    yield FakeClipStore()
+
+s5c.write_place, s5c.write_clip, s5c.clip_store = fake_write_place, fake_write_clip, fake_clip_store
+s5c.PlaceStore = lambda conn: FakePlaceStore()
+s5c.connect_db = lambda: CONN
 
 def maps(name):
     """A made-up full Google Maps link with its own place code, one per name."""
     code = hashlib.sha256(name.encode()).hexdigest()
     return f"https://www.google.com/maps/place/x/data=!4m6!3m5!1s0x{code[:12]}:0x{code[12:20]}!8m2"
 
-def clip(name, *places, folder=CLIPS):
+def clip(name, *places):
+    """Put a clip in the fake store; returns its id."""
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text())
     c["clip_id"] = name
     c["fields"] = [dict(place_id=None, place_name=None, place_name_alt=[], area=None, google_maps_url=None,
                         verification_status="verified") | p for p in places]
-    p = Path(folder) / f"{name}.json"
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return p
+    CLIPS_DB[name] = c
+    return name
 
-def run(*clips, places=PLACES, old=OLD):
-    sys.argv = ["stage5c_match_places.py", *map(str, clips), "--places-dir", str(places), "--old-places", str(old)]
+def run(*clips):
+    sys.argv = ["stage5c_match_places.py", *clips]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         try:
@@ -124,34 +187,39 @@ def run(*clips, places=PLACES, old=OLD):
     return out.getvalue()
 
 def pid(p, i=0):
-    return load(p)["fields"][i]["place_id"]
+    return CLIPS_DB[p]["fields"][i]["place_id"]
 
-def entry(place_id, folder=PLACES):
-    return load(Path(folder) / f"{place_id}.json")
+def entry(place_id):
+    return copy.deepcopy(PLACES_DB[place_id])
 
-def put(e, folder=PLACES):
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / f"{e['place_id']}.json").write_text(json.dumps(e, ensure_ascii=False, indent=2), encoding="utf-8")
+def put(e):
+    PLACES_DB[e["place_id"]] = copy.deepcopy(e)
 
-def snap(folder=PLACES):
-    """Every file in the places folder and its bytes (a leftover .part file shows up too)."""
-    return {q.name: q.read_bytes() for q in sorted(Path(folder).glob("*"))} if Path(folder).exists() else {}
+def snap():
+    """Every place in the fake store."""
+    return copy.deepcopy(PLACES_DB)
+
+def saved(p):
+    """The clip as saved in the fake store."""
+    return copy.deepcopy(CLIPS_DB[p])
+
+def set_clip(p, i, **changes):
+    CLIPS_DB[p]["fields"][i].update(changes)
 
 def set_entry_area(place_id, value):
-    e = entry(place_id)
-    e["area"] = value
-    put(e)
+    PLACES_DB[place_id]["area"] = value
 
 a = clip("PP-002", dict(place_name="Hanjang Coffee & Eatery", area="Chamkar Mon", google_maps_url=maps("Hanjang")))
 b = clip("PP-003", dict(place_name="ALWAYS selfie booth", google_maps_url=maps("ALWAYS")))
 out = run(a, b)
 HJ, AL = pid(a), pid(b)
-check("1 no places yet: 2 new places, numbered tvna_p_0001 and tvna_p_0002, one file each, Next stage 6",
-      HJ == "tvna_p_0001" and AL == "tvna_p_0002"
-      and sorted(snap()) == sorted([f"{HJ}.json", f"{AL}.json"])
-      and "new (2):" in out and "python stage6_build_final_dataset.py data/clips/*.json" in out, out)
+check("1 no places yet: 2 new places (fresh ids), saved, Next stage 6 (no git)",
+      bool(tc.PLACE_ID.fullmatch(HJ)) and bool(tc.PLACE_ID.fullmatch(AL)) and HJ != AL
+      and sorted(snap()) == sorted([HJ, AL])
+      and "new (2):" in out and "Next: python stage6_build_final_dataset.py" in out and "data/clips" not in out.split("Next:")[1]
+      and "git" not in out.split("Next:")[1], out)
 template = json.loads((PIPE / "templates/tvna_places_template.json").read_text())
-check("1 a new place file has the template's keys, in order, and photos []",
+check("1 a new place has the template's keys, in order, and photos []",
       list(entry(HJ)) == list(template) and entry(HJ)["photos"] == [], entry(HJ))
 
 c = clip("PP-010", dict(place_name="Han-Jan Coffee & Eatery", area="Daun Penh"))
@@ -172,9 +240,7 @@ check("4 'Luv' vs 'ALWAYS' (77%): unclear, place_id null, team told what to do",
       and f'maybe {AL} "ALWAYS selfie booth" (77%)' in out and "(left null)" in out
       and 'or "new" if not' in out, out)
 
-dd = load(d)
-dd["fields"][0]["place_id"] = AL
-d.write_text(json.dumps(dd, ensure_ascii=False, indent=2), encoding="utf-8")
+set_clip(d, 0, place_id=AL)
 out = run(d)
 check("5 team wrote the place_id: name saved as alias", "has a place_id; new aliases: Luv selfie booth" in out
       and "Luv selfie booth" in entry(AL)["aliases"], out)
@@ -190,11 +256,10 @@ BR = pid(brown)
 f = clip("PP-015", dict(place_name="Brew Coffee", google_maps_url=maps("Brew")))
 out = run(f)
 check("6 'Brew Coffee' vs 'Brown Coffee' (85%): unclear, not joined", pid(f) is None and "(85%)" in out, out)
-ff = load(f)
-ff["fields"][0]["place_id"] = "new"
-f.write_text(json.dumps(ff, ensure_ascii=False, indent=2), encoding="utf-8")
+set_clip(f, 0, place_id="new")
 out = run(f)
-check('6 team wrote "new": new place made', pid(f) == "tvna_p_0004" and "the team said: a different place" in out
+check('6 team wrote "new": new place made',
+      bool(tc.PLACE_ID.fullmatch(pid(f) or "")) and pid(f) != BR and "the team said: a different place" in out
       and entry(pid(f))["place_name"] == "Brew Coffee", out)
 
 g = clip("PP-016", dict(place_name="Han Jan"))
@@ -221,7 +286,7 @@ put({"place_id": "tvna_p_0800", "place_name": "No Link Yet Cafe", "aliases": [],
      "google_maps_url": None, "photos": []})
 h = clip("PP-022", dict(place_name="No Link Yet Cafe", google_maps_url=LONG2.replace(FID, "0x1:0x2")))
 out = run(h)
-check("10 Maps link added to a place that had none (e.g. moved from the old places.json)",
+check("10 Maps link added to a place that had none ",
       pid(h) == "tvna_p_0800" and "Maps link added" in out and bool(entry("tvna_p_0800")["google_maps_url"]), out)
 h2 = clip("PP-023", dict(place_name="Hanjang Coffee & Eatery", google_maps_url=LONG2.replace(FID, "0x3:0x4")))
 out = run(h2)
@@ -238,7 +303,7 @@ two = [clip("PP-025", dict(place_name="Sunrise Coffee House A", google_maps_url=
        clip("PP-026", dict(place_name="Sunrise Coffee House B", google_maps_url=maps("SunB")))]
 out = run(*two)
 check("12 '...House A' vs '...House B' (94%): B is unclear, not joined", pid(two[1]) is None and "(94%)" in out, out)
-bb = load(two[1]); bb["fields"][0]["place_id"] = "new"; two[1].write_text(json.dumps(bb, ensure_ascii=False), encoding="utf-8")
+set_clip(two[1], 0, place_id="new")
 run(two[1])
 s = clip("PP-027", dict(place_name="Sunrise Coffee House"))
 out = run(s)
@@ -249,10 +314,10 @@ rej = clip("PP-028", dict(place_name="Tea Kingdom", verification_status="rejecte
            dict(place_name="X", place_id="tvna_p_9999"))
 out = run(rej)
 check("13 rejected / no name skipped, unknown id reported", "skipped (2)" in out
-      and "tvna_p_9999 has no place file" in out and pid(rej) is None, out)
+      and "tvna_p_9999 has no place in the database" in out and pid(rej) is None, out)
 
 before = snap()
-out = run(*CLIPS.glob("*.json"))
+out = run(*sorted(CLIPS_DB))
 check("14 run everything again: no place file changed, no new places", snap() == before and "new (0)" in out, out)
 
 # R. run it twice: every kind of value -> the 2nd run changes nothing
@@ -266,15 +331,13 @@ for i, (kind, over, drop) in enumerate([
     has_link = "google_maps_url" not in over and drop != "google_maps_url"
     p = clip(f"PP-2{i:02d}", dict(place_name=NAMES[i], **({"google_maps_url": maps(NAMES[i])} if has_link else {}), **over))
     if drop:
-        c = load(p)
-        del c["fields"][0][drop]
-        p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+        del CLIPS_DB[p]["fields"][0][drop]
     out1 = run(p)
-    raw, places_raw = p.read_bytes(), snap()
+    raw, places_raw = saved(p), snap()
     out = run(p)
     first = (pid(p) or "").startswith("tvna_p_")
     check(f"R {kind}: 1st run gives a new place_id; 2nd run changes nothing (clip and place files)",
-          first and p.read_bytes() == raw and snap() == places_raw
+          first and saved(p) == raw and snap() == places_raw
           and "new (0)" in out and "matched (0)" in out, (out1, out))
 
 # R. Maps links: the 2nd run reads none (every place already has a place_id)
@@ -288,21 +351,21 @@ ROUTES["https://maps.app.goo.gl/twice"] = LONG.replace(FID, "0x31095100aaaa:0x11
 mp = clip("PP-299", dict(place_name="Twice Cafe", google_maps_url="https://maps.app.goo.gl/twice"))
 NET.clear()
 run(mp)
-first, raw, places_raw = len(NET), mp.read_bytes(), snap()
+first, raw, places_raw = len(NET), saved(mp), snap()
 NET.clear()
 out = run(mp)
 check("R short Maps link: 1st run reads it; 2nd run reads no link and changes nothing",
-      first >= 1 and not NET and mp.read_bytes() == raw and snap() == places_raw and bool(pid(mp)), (first, NET, out))
+      first >= 1 and not NET and saved(mp) == raw and snap() == places_raw and bool(pid(mp)), (first, NET, out))
 NET.clear()
-run(*sorted(CLIPS.glob("*.json")))
-raw_all = {q: q.read_bytes() for q in CLIPS.glob("*.json")}
+run(*sorted(CLIPS_DB))
+raw_all = {q: saved(q) for q in CLIPS_DB}
 places_raw = snap()
 NET.clear()
-out = run(*sorted(CLIPS.glob("*.json")))
+out = run(*sorted(CLIPS_DB))
 check("R all clips: 2nd run changes no file (unclear places stay unclear)",
-      all(q.read_bytes() == b for q, b in raw_all.items()) and snap() == places_raw
+      all(saved(q) == v for q, v in raw_all.items()) and snap() == places_raw
       and "new (0)" in out and "new aliases" not in out
-      and f'PP-010.json  "Han-Jan Coffee & Eatery" -> {HJ} (has a place_id; another district "Daun Penh"' in out, out)
+      and f'PP-010  "Han-Jan Coffee & Eatery" -> {HJ} (has a place_id; another district "Daun Penh"' in out, out)
 check("R 2nd run: a different district is reported again (nothing changed, so stage 6's warning is explained)",
       'another district "Daun Penh", the place file keeps "Chamkar Mon"' in out, out)
 
@@ -343,14 +406,14 @@ check("S4 Maps link times out: no crash, reported, place checked by name",
 ROUTES["https://maps.app.goo.gl/ctrlc"] = KeyboardInterrupt()
 first = clip("PP-304", dict(place_name="Brand New Noodle Bar", google_maps_url=maps("Brand New")))
 stop = clip("PP-305", dict(place_name="Stopped Cafe", google_maps_url="https://maps.app.goo.gl/ctrlc"))
-raw_first, places_raw = first.read_bytes(), snap()
+raw_first, places_raw = saved(first), snap()
 try:
     run(first, stop)
     stopped = False
 except KeyboardInterrupt:
     stopped = True
 check("S5 Ctrl-C in the middle of a run: nothing written (no clip with a place_id that has no place file)",
-      stopped and first.read_bytes() == raw_first and snap() == places_raw)
+      stopped and saved(first) == raw_first and snap() == places_raw)
 
 # V. only places the team approved (verified) get a place_id
 ROUTES["https://maps.app.goo.gl/waiting"] = LONG.replace(FID, "0x31095100bbbb:0x2222")
@@ -361,17 +424,15 @@ for i, (kind, status) in enumerate(STATUSES):
     p = clip(f"PP-40{i}", dict(place_name=f"Waiting Cafe {i}", google_maps_url="https://maps.app.goo.gl/waiting",
                                verification_status=None if status is MISSING else status))
     if status is MISSING:
-        c = load(p)
-        del c["fields"][0]["verification_status"]
-        p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+        del CLIPS_DB[p]["fields"][0]["verification_status"]
     waiting.append(p)
-raw_all, places_raw = {q: q.read_bytes() for q in waiting}, snap()
+raw_all, places_raw = {q: saved(q) for q in waiting}, snap()
 for attempt in ("1st", "2nd"):
     NET.clear()
     out = run(*waiting)
     check(f"V1 {attempt} run, status needs_review / auto_added / null / \"\" / missing / a typo: waiting, "
           "nothing written, no Maps link read",
-          "waiting for review (6):" in out and all(q.read_bytes() == b for q, b in raw_all.items())
+          "waiting for review (6):" in out and all(saved(q) == v for q, v in raw_all.items())
           and snap() == places_raw and not NET and "new (0)" in out and "matched (0)" in out, (NET, out))
 check("V2 each waiting place listed with its status, and the team told what to do",
       all(s in out for s in ['"Waiting Cafe 0" (verification_status "needs_review")',
@@ -400,17 +461,15 @@ swap = clip("PP-412", dict(place_name="Moonlight Noodle House", place_name_alt=[
                            google_maps_url=maps("Moonlight"), verification_status="needs_review"))
 out = run(swap)
 check("V4 before the review: no place made", pid(swap) is None and "new (0)" in out, out)
-sw = load(swap)
-sw["fields"][0]["verification_status"] = "verified"
-swap.write_text(json.dumps(sw, ensure_ascii=False, indent=2), encoding="utf-8")
+set_clip(swap, 0, verification_status="verified")
 out = run(swap)
 e = entry(pid(swap)) if pid(swap) else {}
 check("V5 after the team sets verified: new place, named after the clip's place_name, other name kept as alias",
       "new (1):" in out and e.get("place_name") == "Moonlight Noodle House"
       and e.get("aliases") == ["Moonlight Noodle House", "Moon Night Noodle House"], (out, e))
-raw, places_raw = swap.read_bytes(), snap()
+raw, places_raw = saved(swap), snap()
 out = run(swap)
-check("V6 2nd run after verified: nothing changes", swap.read_bytes() == raw and snap() == places_raw
+check("V6 2nd run after verified: nothing changes", saved(swap) == raw and snap() == places_raw
       and "skipped (1)" in out, out)
 
 # W. a clip calls a known place something else: 5c says once which name the website keeps
@@ -494,95 +553,15 @@ for old_area, want in [(["BKK1", "near market"], "BKK1"), ([], None), ([None, " 
     run(t9)
     check(f"T9 R {old_area}: 2nd run changes nothing", snap() == before)
 
-# M. counting ids and one file per place
-NUM = WORK / "num"
-put({"place_id": "tvna_p_0001", "place_name": "Old One"}, NUM)
-put({"place_id": "tvna_p_89a8cdcf55", "place_name": "Maps Id Place"}, NUM)
-put({"place_id": "tvna_p_0007", "place_name": "Seventh"}, NUM)
-(NUM / "clips").mkdir()
-n1 = clip("PP-500", dict(place_name="Brand New Counted Cafe"), folder=NUM / "clips")
-run(n1, places=NUM)
-check("M2 a new place gets the next free number (after the highest; other ids are skipped)", pid(n1) == "tvna_p_0008", pid(n1))
-
-MIG = WORK / "mig"
-(MIG / "clips").mkdir(parents=True)
-old = MIG / "places.json"
-OLD_ENTRY = {"place_id": "tvna_p_0001", "place_name": "Beans Barley", "aliases": ["Beans Barley", "Beans Bali"],
-             "area": "Prampi Makara", "google_maps_url": "https://maps.app.goo.gl/83k2"}
-OTHER = {"place_id": "tvna_p_0002", "place_name": "Untouched Bakery", "aliases": [], "area": None, "google_maps_url": None}
-old.write_text(json.dumps([OLD_ENTRY, OTHER], ensure_ascii=False, indent=2), encoding="utf-8")
-bc = clip("PP-700", dict(place_name="Beans and Barley", place_id="tvna_p_0001", area="Prampi Makara"), folder=MIG / "clips")
-out = run(bc, places=MIG / "places", old=old)
-moved = entry("tvna_p_0001", MIG / "places") if (MIG / "places/tvna_p_0001.json").exists() else {}
-check("M3 first run: the old places.json is moved into one file per place, old file deleted, says so",
-      not old.exists() and moved.get("place_name") == "Beans Barley" and moved.get("photos") == []
-      and moved.get("aliases") == ["Beans Barley", "Beans Bali", "Beans and Barley"]
-      and "moved 2 places from" in out and "is deleted: everything in it is in" in out and pid(bc) == "tvna_p_0001"
-      and "Next: git add -A data/places data/clips data/results" in out, out)
-check("M3 a place no clip touched is moved too (nothing lost when the old file is deleted)",
-      (MIG / "places/tvna_p_0002.json").exists() and entry("tvna_p_0002", MIG / "places") == dict(OTHER, photos=[]))
-before = snap(MIG / "places")
-out = run(bc, places=MIG / "places", old=old)
-check("M3 2nd run: nothing moved or changed", snap(MIG / "places") == before and "moved" not in out, out)
-old.write_text(json.dumps([OLD_ENTRY, OTHER]), encoding="utf-8")
-out = run(bc, places=MIG / "places", old=old)
-check("M4 the old places.json comes back (git pull) with nothing new: deleted again, place files unchanged",
-      not old.exists() and snap(MIG / "places") == before and "is deleted" in out, out)
-LATE = {"place_id": "tvna_p_0005", "place_name": "Added On Old Code", "aliases": [], "area": None, "google_maps_url": None}
-old.write_text(json.dumps([OLD_ENTRY, LATE]), encoding="utf-8")
-late = clip("PP-702", dict(place_name="Added On Old Code", place_id="tvna_p_0005"), folder=MIG / "clips")
-out = run(bc, late, places=MIG / "places", old=old)
-check("M4b a teammate added a place to the old file (old code): it is moved in, nothing lost, then the old file goes",
-      not old.exists() and entry("tvna_p_0005", MIG / "places")["place_name"] == "Added On Old Code"
-      and "moved 1 place from" in out and "unknown_id (0)" in out, out)
-old.write_text(json.dumps([{"place_id": "tvna_p_0005"}]), encoding="utf-8")
-try:
-    out = run(bc, places=MIG / "places", old=old)
-    crashed = ""
-except Exception as ex:  # noqa: BLE001
-    out, crashed = "", repr(ex)
-check("M4b an old entry with only a place_id: no crash, nothing lost, old file deleted", not crashed and not old.exists(),
-      crashed or out)
-before = snap(MIG / "places")
-old.write_text(json.dumps([dict(OLD_ENTRY, aliases=["Beans Barley", "Only In The Old File"])]), encoding="utf-8")
-out = run(bc, places=MIG / "places", old=old)
-check("M4c the old file has a place that differs from its place file: old file kept, the team told what to do",
-      old.exists() and snap(MIG / "places") == before and "tvna_p_0001 there differ" in out and "git rm" in out
-      and "Next: git add data/places data/clips &&" in out, out)
-before = snap(MIG / "places")
-old.write_text(json.dumps([dict(OLD_ENTRY, google_maps_url="https://maps.app.goo.gl/other")]), encoding="utf-8")
-out = run(bc, places=MIG / "places", old=old)
-check("M4d the old file has another Maps link for a place: old file kept, said", old.exists()
-      and snap(MIG / "places") == before and "tvna_p_0001 there differ" in out, out)
-old.unlink(missing_ok=True)
-
-for label, bad in [("an id that is a path", [dict(OLD_ENTRY, place_id="../evil")]),
-                   ("two places with one id", [OLD_ENTRY, OLD_ENTRY]), ("not a list", {"a": 1})]:
-    BAD = WORK / f"bad-{len(label)}"
-    (BAD / "clips").mkdir(parents=True)
-    (BAD / "places.json").write_text(json.dumps(bad), encoding="utf-8")
-    bclip = clip("PP-701", dict(place_name="Beans Barley", place_id="tvna_p_0001"), folder=BAD / "clips")
-    raw = bclip.read_bytes()
-    out = run(bclip, places=BAD / "places", old=BAD / "places.json")
-    check(f"M5 old places.json with {label}: refused, nothing written, nothing deleted",
-          "Can't read" in out and "Nothing changed" in out and not (BAD / "places").exists()
-          and (BAD / "places.json").exists() and bclip.read_bytes() == raw and not (WORK / "evil.json").exists(), out)
-
-(MIG / "places/tvna_p_0003.json").write_text("{ broken", encoding="utf-8")
-raw = bc.read_bytes()
-out = run(bc, places=MIG / "places", old=old)
-check("M6 a broken place file: names it, nothing changed", "Can't read" in out and "tvna_p_0003.json" in out
-      and "Nothing changed" in out and bc.read_bytes() == raw, out)
-(MIG / "places/tvna_p_0003.json").write_text(json.dumps({"place_id": "tvna_p_0004"}), encoding="utf-8")
-out = run(bc, places=MIG / "places", old=old)
-check("M6 a place file whose place_id is not its file name: refused", "must be the file name (tvna_p_0003)" in out, out)
-
-(MIG / "places/tvna_p_0003.json").unlink()
-(MIG / "places/beans_barley.json").write_text(json.dumps(OLD_ENTRY), encoding="utf-8")
-out = run(bc, places=MIG / "places", old=old)
-check("M6 a place file with another name (e.g. beans_barley.json): refused, says how to name it",
-      "beans_barley.json: a place file is named after its place_id" in out and "Nothing changed" in out, out)
-(MIG / "places/beans_barley.json").unlink()
+# M. fresh ids
+put({"place_id": "tvna_p_0001", "place_name": "Old One", "aliases": [], "area": None, "google_maps_url": None, "photos": []})
+put({"place_id": "tvna_p_89a8cdcf55", "place_name": "Maps Id Place", "aliases": [], "area": None, "google_maps_url": None, "photos": []})
+put({"place_id": "tvna_p_0007", "place_name": "Seventh", "aliases": [], "area": None, "google_maps_url": None, "photos": []})
+n1 = clip("PP-500", dict(place_name="Brand New Counted Cafe"))
+run(n1)
+check("M2 a new place gets a fresh id, not an existing one",
+      bool(tc.PLACE_ID.fullmatch(pid(n1) or "")) and pid(n1) not in {"tvna_p_0001", "tvna_p_89a8cdcf55", "tvna_p_0007"},
+      pid(n1))
 
 ml = clip("PP-307", dict(place_name="List Link Lounge", google_maps_url=["https://maps.app.goo.gl/x"]))
 try:
@@ -601,7 +580,57 @@ except TypeError:
 check("M7 a save that fails part way leaves no .part file and no half file", raised
       and not target.exists() and not list((WORK / "save").glob("*.part")))
 check("M7 no half-written (.part) file left anywhere", not list(WORK.rglob("*.part")), list(WORK.rglob("*.part")))
-check("M8 the Next line tells the team to push right after matching", "git push" in run(bc, places=NUM))
+
+# D. the store: write order, one transaction, errors, ids (a clean store)
+CLIPS_DB.clear()
+PLACES_DB.clear()
+LOG.clear()
+FakeConn.opened = 0
+o1 = clip("PP-600", dict(place_name="Zinc Bakery", google_maps_url=maps("Order1")))
+o2 = clip("PP-601", dict(place_name="Quartz Noodles", google_maps_url=maps("Order2")))
+out = run(o1, o2)
+kinds = [k for k, _ in LOG]
+check("D1 every place is written before any clip, in one transaction",
+      kinds == ["place", "place", "clip", "clip"] and FakeConn.opened == 1, (LOG, FakeConn.opened))
+
+o3 = clip("PP-602", dict(place_name="Velvet Gym", google_maps_url=maps("Order3")))
+before_places, before_clip = snap(), saved(o3)
+FAIL["clip"] = o3
+out = run(o3)
+FAIL["clip"] = None
+check("D2 a clip that fails to save: nothing saved (no place without its clip), 'Database error ... Stopped the run.'",
+      snap() == before_places and saved(o3) == before_clip and "Database error: write failed" in out
+      and "Stopped the run." in out and "Next:" not in out, out)
+out = run(o3)
+check("D2 run again after the fault: it works", pid(o3) is not None and "new (1):" in out, out)
+
+LOG.clear()
+FakeConn.opened = 0
+p1 = clip("PP-603", dict(place_name="Mango Studio", google_maps_url=maps("Preview")))
+before_places, before_clip = snap(), saved(p1)
+result = s5c.match_clips([copy.deepcopy(CLIPS_DB[p1])], FakePlaceStore(), tc.load_areas(tc.AREAS_FILE), apply=False)
+check("D3 apply=False: report is full, nothing written, no transaction opened",
+      len(result["report"]["new"]) == 1 and result["applied"] is False and not LOG and FakeConn.opened == 0
+      and snap() == before_places and saved(p1) == before_clip and pid(p1) is None, result["report"])
+
+check("D4 no ids = every clip in the store", f"PP-603  \"Mango Studio\"" in run() and pid(p1) is not None)
+before_places, before_clips = snap(), copy.deepcopy(CLIPS_DB)
+out = run()
+check("D4 R no ids, run again: nothing changes", snap() == before_places and CLIPS_DB == before_clips
+      and "new (0)" in out and "matched (0)" in out, out)
+
+before_places, before_clips = snap(), copy.deepcopy(CLIPS_DB)
+for label, ids, want in [("not an id", ["data/clips/PP-001.json"], "is not like PP-001"),
+                         ("an id that is not there", ["PP-ffff"], "No clip PP-ffff in the database")]:
+    out = run(o1, *ids)
+    check(f"D5 {label}: run stops, nothing changed", want in out and "Nothing changed" in out
+          and snap() == before_places and CLIPS_DB == before_clips and "new (" not in out, out)
+
+FAIL["read"] = True
+out = run()
+FAIL["read"] = False
+check("D6 database down when reading: 'Database error ... Stopped the run.'",
+      "Database error: database down" in out and "Stopped the run." in out, out)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

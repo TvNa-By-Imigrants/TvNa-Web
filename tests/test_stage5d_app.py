@@ -21,6 +21,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 
 OUTSIDE = []
 real_connect = socket.socket.connect
@@ -33,13 +34,13 @@ socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
 import tvna_review as tr  # noqa: E402
+from fake_stores import FakeClipStore, FakePlaceStore  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC, PLACES, MEDIA = WORK / "clips", WORK / "review", WORK / "places", WORK / "media"
-CLIPS.mkdir()
+STATIC, MEDIA = WORK / "review", WORK / "media"
+CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
 STATIC.mkdir()
-PLACES.mkdir()
 MEDIA.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>TvNa review</title>", encoding="utf-8")
 AREAS = load_areas(PIPE / "data/reference/areas.json")
@@ -113,13 +114,13 @@ tc.CLOUDINARY_API = f"http://127.0.0.1:{CLOUD_PORT}/v1_1"
 def place_entry(place_id, name, aliases=(), maps=None, area="Chamkar Mon", photos=None):
     entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": area,
              "google_maps_url": maps, "photos": photos if photos is not None else []}
-    (PLACES / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    PLACES.save(entry)
 
 place_entry("tvna_p_0001", "Hanjan Coffee", ["Hanjan"], maps="https://maps.app.goo.gl/xyz")
 
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -188,10 +189,6 @@ for bad in ["badbase64!!!", "data:image/jpeg;base64,/9j/4AA*QSkZJRg==", "data:im
     check(f"5 POST bad base64 {bad[-12:]!r}: 400, says the image data is broken",
           s == 400 and res.get("error") == tr.text("api.bad_image_data"), res)
 
-small_b64 = "data:image/jpeg;base64," + base64.b64encode(PIC_SMALL.read_bytes()).decode("ascii")
-s, res = call("/api/places/tvna_p_0001/photos", {"data": small_b64, "credit": "Someone"})
-check("5 POST too small image (<600px): 400", s == 400 and "blurry" in res["error"].lower())
-
 # 6. POST move photo
 s, res = call("/api/places/tvna_p_0001/photos/2/move", {"to": 1})
 check("6 POST move photo 2 to 1: 200", s == 200 and res["photos"][0]["source"] == "Own photo")
@@ -208,6 +205,25 @@ check("7 POST remove photo 2: 200, count is 1", s == 200 and res["count"] == 1)
 
 s, res = call("/api/places/tvna_p_0001/photos/9/remove", {})
 check("7 POST remove non-existent photo: 400", s == 400)
+
+# 7b. the photos live in the place store, and someone else's save meanwhile is a 409
+check("7b the photo is saved on the place in the store", len(PLACES.get("tvna_p_0001")["photos"]) == 1
+      and "res.cloudinary.com" in PLACES.get("tvna_p_0001")["photos"][0]["url"], PLACES.get("tvna_p_0001"))
+s, res = call("/api/places/tvna_p_9999/photos/1/remove", {})
+check("7b remove on a place that is not in the store: 404", s == 404 and "in the database" in res["error"], (s, res))
+real_get = PLACES.get
+seen = []
+def changing_get(place_id):
+    place = real_get(place_id)
+    seen.append(place_id)
+    if len(seen) == 3:   # the check, the read, then the re-read just before the save: someone else changed the photos
+        place["photos"] = []
+    return place
+PLACES.get = changing_get
+s, res = call("/api/places/tvna_p_0001/photos/1/remove", {})
+PLACES.get = real_get
+check("7b photos changed meanwhile: 409 and nothing saved", s == 409 and "changed" in res["error"]
+      and len(PLACES.get("tvna_p_0001")["photos"]) == 1, (s, res))
 
 # 8. Check data untouched and clean shutdown
 server.shutdown()

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stage 3: WAV -> transcript, with Gemini. Writes only "stt" in the clip file.
+"""Stage 3: WAV -> transcript, with Gemini. Reads the clip by its id from the dev database and saves "stt" back.
 Khmer is written in Khmer script and English in English letters, without translation.
 
 Usage:
-    python stage3_transcribe.py data/clips/PP-002.json
-    python stage3_transcribe.py data/clips/PP-002.json data/clips/PP-003.json
-    python stage3_transcribe.py data/clips/PP-002.json --force      # transcribe again
+    python stage3_transcribe.py PP-002
+    python stage3_transcribe.py PP-002 PP-003
+    python stage3_transcribe.py PP-002 --force      # transcribe again
 """
 import argparse
 import sys
@@ -13,20 +13,22 @@ import unicodedata
 import wave
 from pathlib import Path
 
+import psycopg
 from google.genai import types
 
+from db.store import DbStore, clip_store
 from tvna_common import (
     AUDIO_DIR,
     NO_SPEECH,
     ClipError,
+    connect_db,
     display_path,
     gemini_client,
     generate_with_backup,
     has_places,
-    load_json,
+    load_clip,
     models_in_order,
-    run_each,
-    save_json,
+    run_each_id,
     skip_reviewed,
 )
 
@@ -50,16 +52,16 @@ Rules:
 - If nobody speaks, reply only: [no speech]"""
 
 
-def find_wav(clip: dict, audio_dir: Path, clip_path: Path) -> Path:
+def find_wav(clip: dict, audio_dir: Path, clip_id: str) -> Path:
     name = clip.get("audio_file")
     if not name:
-        raise ClipError(f"No audio for this clip. Run stage 2 first: python stage2_get_audio.py {display_path(clip_path)}")
+        raise ClipError(f"No audio for this clip. Run stage 2 first: python stage2_get_audio.py {clip_id}")
     if Path(name).name != name or not name.endswith(".wav"):
         raise ClipError(f"audio_file {name!r} should be a file name like PP-002.wav. Fix the clip file.")
     wav = audio_dir / name
     if not wav.is_file():
         raise ClipError(f"No audio: {display_path(wav)} is missing. "
-                        f"Run stage 2 first: python stage2_get_audio.py {display_path(clip_path)}")
+                        f"Run stage 2 first: python stage2_get_audio.py {clip_id}")
     return wav
 
 
@@ -98,13 +100,9 @@ def transcribe(client, wav: Path, models: list) -> tuple:
     return unicodedata.normalize("NFC", text), model
 
 
-def transcribe_clip(client, clip_path: Path, audio_dir: Path, models: list, force: bool) -> str:
-    """Write the transcript for one clip. Returns "made" or "skipped"; raises ClipError."""
-    try:
-        clip = load_json(clip_path)
-    except (OSError, ValueError) as e:
-        raise ClipError(f"Can't read the clip file: {e}") from None
-    clip_id = clip.get("clip_id") or clip_path.stem
+def transcribe_clip(client, store: DbStore, clip_id: str, audio_dir: Path, models: list, force: bool) -> str:
+    """Save the transcript for one clip. Returns "made" or "skipped"; raises ClipError."""
+    clip = load_clip(store, clip_id)
 
     if skip_reviewed(clip, clip_id):
         return "skipped"
@@ -112,7 +110,7 @@ def transcribe_clip(client, clip_path: Path, audio_dir: Path, models: list, forc
         print(f"{clip_id}: already has a transcript. Skipped. Use --force to transcribe again.")
         return "skipped"
 
-    wav = find_wav(clip, audio_dir, clip_path)
+    wav = find_wav(clip, audio_dir, clip_id)
     print(f"{clip_id}: transcribing {display_path(wav)} ({seconds(wav):.1f} s) with {models[0]} ...", flush=True)
     text, model = transcribe(client, wav, models)
 
@@ -121,7 +119,7 @@ def transcribe_clip(client, clip_path: Path, audio_dir: Path, models: list, forc
     had_places = has_places(clip)
     clip["extraction"] = None
     clip["fields"] = None
-    save_json(clip_path, clip)
+    store.save(clip)
     if had_places:
         print(f"{clip_id}: old places cleared (they came from the old transcript). Stage 4 will find them again.")
 
@@ -139,7 +137,7 @@ def transcribe_clip(client, clip_path: Path, audio_dir: Path, models: list, forc
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", type=Path, help="Clip files, e.g. data/clips/PP-002.json")
+    ap.add_argument("clips", nargs="+", help="Clip ids, e.g. PP-002 PP-003")
     ap.add_argument("--force", action="store_true", help="Transcribe again even if the clip has a transcript")
     ap.add_argument("--model", default=MODELS[0], help=f"Gemini model to try first (default {MODELS[0]})")
     ap.add_argument("--audio-dir", type=Path, default=AUDIO_DIR)
@@ -151,8 +149,12 @@ def main():
     except ValueError:
         sys.exit("GEMINI_API_KEY is missing. Add it to .env (see README, Setup). Nothing changed.")
 
-    run_each(args.clips, lambda path: transcribe_clip(client, path, args.audio_dir, models, args.force),
-             "python stage4_extract_places.py {clips}")
+    try:
+        with clip_store(connect_db) as store:
+            run_each_id(args.clips, lambda clip_id: transcribe_clip(client, store, clip_id, args.audio_dir, models, args.force),
+                        "python stage4_extract_places.py {clips}")
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
 
 
 if __name__ == "__main__":

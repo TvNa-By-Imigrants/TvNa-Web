@@ -1,5 +1,6 @@
 """Offline checks for stage4_extract_places.py with a fake Gemini client (no API calls)."""
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -11,12 +12,11 @@ from types import SimpleNamespace
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 from google.genai import errors  # noqa: E402
+import db.store as db_store  # noqa: E402
 import tvna_common  # noqa: E402
 import stage4_extract_places as s4  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS = WORK / "clips"
-CLIPS.mkdir(parents=True)
 ANSWERS = WORK / "answers"
 
 TRANSCRIPT = ("Today we visit Tea Kingdom in Chamkar Mon.\n"
@@ -66,14 +66,46 @@ def reset(plan=None, default=None):
     FAKE.models.default = default if default is not None else answer(place())
     SLEEPS.clear()
 
+class FakeStore:
+    def __init__(self):
+        self.clips, self.saves, self.fail = {}, 0, False
+
+    def get(self, clip_id):
+        return copy.deepcopy(self.clips.get(clip_id))
+
+    def save(self, clip):
+        if self.fail:
+            raise RuntimeError("database down")
+        self.saves += 1
+        self.clips[clip["clip_id"]] = copy.deepcopy(clip)
+
+STORE = FakeStore()
+
+class FakeConn:
+    autocommit = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+db_store.DbStore = lambda conn: STORE
+s4.connect_db = lambda: FakeConn()
+
+def snap(name):
+    return copy.deepcopy(STORE.clips.get(name))
+
+def put(c):
+    STORE.save(c)
+
 def clip(name, transcript=TRANSCRIPT, **over):
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text())
     c.update(clip_id=name, audio_file=f"{name}.wav")
     c["stt"].update(tool="gemini", model="gemini-3.6-flash", settings="x", transcript=transcript)
     c.update(over)
-    p = CLIPS / f"{name}.json"
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return p
+    put(c)
+    return name
 
 def run(*args):
     sys.argv = ["stage4_extract_places.py", *map(str, args), "--answers-dir", str(ANSWERS)]
@@ -91,7 +123,10 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"\n     {detail}"))
 
 def load(p):
-    return json.loads(Path(p).read_text(encoding="utf-8"))
+    """A clip from the store (by id), or an answers file (a Path)."""
+    if isinstance(p, Path):
+        return json.loads(p.read_text(encoding="utf-8"))
+    return copy.deepcopy(STORE.clips[p])
 
 def show(title, out):
     print(f"----- {title} -----\n{out}" + "-" * (len(title) + 12))
@@ -115,11 +150,11 @@ check("1 normal: place saved with checks (area, completeness, status)",
       len(c["fields"]) == 1 and f["place_name"] == "Tea Kingdom" and f["area"] == "Chamkar Mon"
       and f["completeness"] == 1.0 and f["verification_status"] == "auto_added" and f["place_id"] is None
       and f["flags"] == [], f)
-check("1 normal: key order kept (extraction right before fields), stt untouched",
-      list(c.keys())[-3:] == ["extraction", "fields", "notes"] and c["stt"]["transcript"] == TRANSCRIPT, list(c.keys()))
-check("1 normal: prints places + Next stage 5a on all clips",
+check("1 normal: stt untouched, saved once, place_id stays null",
+      c["stt"]["transcript"] == TRANSCRIPT and STORE.saves == 2 and c["fields"][0]["place_id"] is None, c["stt"])
+check("1 normal: prints places + Next stage 5b",
       "PP-002: 1 place found (gemini-3.6-flash)" in out and "  - Tea Kingdom (cafe): auto_added" in out
-      and "Next: python stage5a_dedupe_clips.py data/clips/*.json" in out, out)
+      and "Next: python stage5b_validate_clips.py PP-002" in out, out)
 show("normal run", out)
 
 # 2. again -> skipped; --force -> redone
@@ -142,10 +177,10 @@ show("first model busy, backup used", out)
 
 # 4. all busy -> unchanged
 p4 = clip("PP-004")
-raw = p4.read_bytes()
+raw = snap(p4)
 reset(plan={"gemini-3.6-flash": [BUSY()] * 3, "gemini-3.8-flash": [BUSY()] * 3})
 code, out = run(p4)
-check("4 all busy: clip unchanged, 'run again later'", code == 1 and p4.read_bytes() == raw
+check("4 all busy: clip unchanged, 'run again later'", code == 1 and snap(p4) == raw
       and "Gemini is busy (tried gemini-3.6-flash, gemini-3.8-flash). Try this clip again later." in out, out)
 
 # 5. parts: a normal TikTok (33 sentences, like PP-002) is one part; 80 sentences are 2 parts
@@ -157,11 +192,11 @@ check("5a 33 sentences: one part, one call (Gemini sees the whole video)",
 
 long_text = "\n".join(f"Sentence number {i} about Tea Kingdom." for i in range(80))
 p5 = clip("PP-005", transcript=long_text)
-raw = p5.read_bytes()
+raw = snap(p5)
 reset(plan={"gemini-3.6-flash": [answer(place(segment_ids=[0])), BUSY(), BUSY(), BUSY()],
             "gemini-3.8-flash": [BUSY()] * 3})
 code, out = run(p5)
-check("5b 2nd part busy: nothing half-saved", code == 1 and p5.read_bytes() == raw and len(FAKE.models.calls) == 7, out)
+check("5b 2nd part busy: nothing half-saved", code == 1 and snap(p5) == raw and len(FAKE.models.calls) == 7, out)
 
 part1 = place(area=None, area_description=None, price_range=None, menu_items=["milk tea"], segment_ids=[0, 1],
               confidence=s4.FieldConfidence(place_name="high", category="high"),
@@ -205,11 +240,11 @@ p7 = clip("PP-008")
 code, out = run(p7)
 check("7a answer only as JSON text: still read", code == 0 and load(p7)["fields"][0]["place_name"] == "Tea Kingdom", out)
 p8 = clip("PP-009")
-raw = p8.read_bytes()
+raw = snap(p8)
 reset(default=SimpleNamespace(parsed=None, text="sorry, no JSON"))
 code, out = run(p8)
 check("7b broken answer: clear message, clip unchanged",
-      code == 1 and "did not answer in the expected format" in out and p8.read_bytes() == raw, out)
+      code == 1 and "did not answer in the expected format" in out and snap(p8) == raw, out)
 
 # 8. --model, bad key, missing file
 reset(plan={"gemini-3.8-flash": [BUSY()] * 3})
@@ -220,17 +255,20 @@ reset(plan={"gemini-3.6-flash": [api_error(400, "INVALID_ARGUMENT", "API key not
 code, out = run(clip("PP-011"))
 check("8b bad API key: fails at once", code == 1 and len(FAKE.models.calls) == 1
       and "Gemini failed: 400 INVALID_ARGUMENT: API key not valid." in out, out)
-code, out = run(CLIPS / "PP-404.json")
-check("8c missing clip file: can't read", code == 1 and "Can't read the clip file" in out, out)
+code, out = run("PP-404")
+check("8c no such clip: says run stage 1", code == 1 and "No clip PP-404 in the database. Run stage 1 first." in out, out)
+reset()
+code, out = run("PP-12/../x")
+check("8d bad id: says what an id looks like", code == 1 and "is not like PP-001" in out and not FAKE.models.calls, out)
 
 # 9. several clips: summary + Next
 reset()
 code, out = run(clip("PP-012"), clip("PP-013", transcript=None))
-check("9 several: summary, exit 1, Next stage 5a", code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
-      and "Next: python stage5a_dedupe_clips.py data/clips/*.json" in out, out)
+check("9 several: summary, exit 1, Next stage 5b", code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
+      and "Next: python stage5b_validate_clips.py PP-012" in out, out)
 retry = out.split("To try only the failed clip again: ")[-1].strip()
 check("9 retry line: only the failed clip, same options", retry == f"python stage4_extract_places.py "
-      f"{CLIPS / 'PP-013.json'} --answers-dir {ANSWERS}", retry)
+      f"PP-013 --answers-dir {ANSWERS}", retry)
 reset(plan={"gemini-3.6-flash": [answer(place())] + [BUSY()] * 3, "gemini-3.8-flash": [BUSY()] * 3})
 done, busy = clip("PP-014"), clip("PP-015")
 code, out = run(done, busy, "--force")
@@ -246,15 +284,15 @@ def reviewed_clip(name, **place_over):
     run(p)
     c = load(p)
     c["fields"][0].update(place_over)
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    put(c)
     return p
 
 p11 = reviewed_clip("PP-030", place_name="Luv selfie booth", cleaned_by="Dara", verification_status="verified")
-raw = p11.read_bytes()
+raw = snap(p11)
 reset()
 code, out = run(p11, "--force")
 check("11a reviewed (cleaned_by + verified) + --force: skipped, no API call, file unchanged",
-      code == 0 and not FAKE.models.calls and p11.read_bytes() == raw
+      code == 0 and not FAKE.models.calls and snap(p11) == raw
       and "PP-030: 1 place was reviewed by the team. Skipped, so their fixes are kept." in out, out)
 code, out = run(p11)
 check("11b reviewed, no --force: same message (doesn't suggest --force)",
@@ -282,7 +320,7 @@ run(two)
 c = load(two)
 c["fields"][0]["cleaned_by"] = "Dara"
 c["fields"][1]["cleaned_by"] = "Sok"
-two.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+put(c)
 reset()
 code, out = run(two, "--force")
 check("11e two reviewed places: plural message", "PP-034: 2 places were reviewed by the team." in out, out)
@@ -297,7 +335,7 @@ check("12a answer saved: same places and extraction as the clip", a.get("clip_id
       and a.get("fields") == load(p12)["fields"] and a.get("extraction") == load(p12)["extraction"], a)
 c = load(p12)
 c["fields"][0].update(place_name="Tea Kingdom Fixed", cleaned_by="Dara", verification_status="verified")
-p12.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+put(c)
 raw = ans.read_bytes()
 reset()
 run(p12, "--force")
@@ -317,6 +355,21 @@ reset()
 run(p12e)
 check("12d busy failure / [no speech]: no answer file", not (ANSWERS / "PP-042.json").exists()
       and not (ANSWERS / "PP-043.json").exists())
+
+# 13. the database fails at save: Gemini's answer file is written, the clip stays as it was, a rerun works
+p13 = clip("PP-050")
+before = snap(p13)
+reset()
+STORE.fail = True
+try:
+    run(p13)
+except RuntimeError:
+    pass
+STORE.fail = False
+check("13a save fails: clip in the store unchanged (fields still null)", snap(p13) == before and before["fields"] is None)
+reset()
+code, out = run(p13)
+check("13b run again after the failure: made, places saved", code == 0 and len(load(p13)["fields"]) == 1, out)
 
 # 10. no API key
 def no_key(**kw):
@@ -342,17 +395,17 @@ for i, (kind, fields, transcript, first_calls) in enumerate([
         del c["fields"]
     elif fields != "RUN":
         c["fields"] = fields
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    put(c)
     reset()
     run(p)
     calls = len(FAKE.models.calls)
     ans = ANSWERS / f"{name}.json"
-    raw, ans_raw = p.read_bytes(), (ans.read_bytes() if ans.exists() else None)
+    raw, ans_raw = snap(p), (ans.read_bytes() if ans.exists() else None)
     reset()
     code, out = run(p)
     check(f"R {kind}: 1st run {first_calls} Gemini call(s); 2nd run skipped, no call, clip and answer unchanged",
           calls == first_calls and code == 0 and "Skipped" in out and not FAKE.models.calls
-          and p.read_bytes() == raw and (ans.read_bytes() if ans.exists() else None) == ans_raw, out)
+          and snap(p) == raw and (ans.read_bytes() if ans.exists() else None) == ans_raw, out)
 
 # C. the TikTok caption (prompt v5)
 CAPTION = "Comfortable and unique, best quality.Welcome to Luv selfie booth 😉📸 #luvselfiebooth #IFL @sponsor"
@@ -367,7 +420,7 @@ def with_caption(name, caption, transcript=HEARD):
         del c["source"]["caption"]
     else:
         c["source"]["caption"] = caption
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    put(c)
     return p
 
 def luv(**over):
@@ -405,7 +458,7 @@ for i, (kind, cap) in enumerate([("null", None), ("spaces", "   ")]):
           sent)
 for i, (kind, cap) in enumerate([('""', ""), ("missing", MISSING)]):
     q = with_caption(f"PP-51{i + 5}", cap)
-    raw = q.read_bytes()
+    raw = snap(q)
     reset()
     code, out = run(q)
     first_calls = len(FAKE.models.calls)
@@ -414,7 +467,7 @@ for i, (kind, cap) in enumerate([('""', ""), ("missing", MISSING)]):
     check(f"C3 caption {kind} (not read yet): refused twice, run stage 2 first, no Gemini call, clip unchanged",
           code == code2 == 1 and "The TikTok caption hasn't been read yet. Run stage 2" in out
           and "write null in source.caption" in out and first_calls == 0 and not FAKE.models.calls
-          and q.read_bytes() == raw, out)
+          and snap(q) == raw, out)
 
 q = with_caption("PP-520", "Tea Kingdom 🍵", transcript=TRANSCRIPT)
 reset()
@@ -448,10 +501,10 @@ check("C6 [no speech] + caption: place saved, name_from_caption, no sentence ids
       f.get("place_name") == "Luv selfie booth" and f.get("segment_ids") == []
       and "name_from_caption" in f.get("flags", []) and "no_valid_segment_ids" not in f.get("flags", [])
       and (ANSWERS / "PP-530.json").exists(), f)
-raw = pn.read_bytes()
+raw = snap(pn)
 reset()
 code, out = run(pn)
-check("C6 R 2nd run: skipped, no call, file unchanged", "Skipped" in out and not FAKE.models.calls and pn.read_bytes() == raw,
+check("C6 R 2nd run: skipped, no call, file unchanged", "Skipped" in out and not FAKE.models.calls and snap(pn) == raw,
       out)
 q = with_caption("PP-540", None, transcript="[no speech]")
 reset()
@@ -525,13 +578,13 @@ check("D4 complete place named only in the caption: needs_review, never auto_add
 for i, bad_field in enumerate([{"place_name_alt": ["Tea King", None, 5]}, {"place_name": ["Luv"]},
                                  {"menu_items": "photo strip"}]):
     q, ok = with_caption(f"PP-60{5 + i}", None, transcript=TRANSCRIPT), with_caption(f"PP-61{5 + i}", None, transcript=TRANSCRIPT)
-    raw = q.read_bytes()
+    raw = snap(q)
     bad = place(segment_ids=[0]).model_dump() | bad_field
     reset(plan={"gemini-3.6-flash": [SimpleNamespace(parsed=None, text=json.dumps({"places": [bad]}))]})
     code, out = run(q, ok)
     check(f"D5 JSON-text answer with a wrong type ({next(iter(bad_field))}): that clip fails cleanly, the next one "
           "still runs", code == 1 and "did not answer in the expected format. Try this clip again." in out
-          and q.read_bytes() == raw and load(ok)["fields"] and f"To try only the failed clip again: python stage4_extract_places.py {q}" in out,
+          and snap(q) == raw and load(ok)["fields"] and f"To try only the failed clip again: python stage4_extract_places.py {q}" in out,
           out)
 check("D6 prompt prefers the English name, caption's spelling; caption has no segment ids",
       "English name if one is said or written" in s4.SYSTEM and "between <caption> and </caption>" in s4.SYSTEM

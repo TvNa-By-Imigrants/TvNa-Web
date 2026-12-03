@@ -13,7 +13,10 @@ function closePhotoModal() {
   const modal = $("photo-modal");
   if (!modal) return;
   modal.hidden = true;
+  const placeId = photoModalState.placeId;
   photoModalState = { placeId: null, data: null, fileDataUrl: null, busy: false };
+  // Let the page it opened from refresh (the place may now have enough photos to move on).
+  if (typeof onPhotosChanged === "function") onPhotosChanged(placeId);
 }
 
 async function removePhoto(placeId, number) {

@@ -5,7 +5,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
 - The scripts are in the repo root (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
-- Where the files are: clip files in `data/clips/`, `areas.json` in `data/reference/`, one file per place in `data/places/` (until 2026-11-28 all places were in `data/results/places.json`), `final_dataset.json` in `data/results/`.
+- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d and 6 read and save them there too (stage 6 still writes `final_dataset.json`). `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
 Missing information is always `null` (never `""`, "N/A" or "Unknown").
@@ -91,7 +91,7 @@ Another clip, `PP-007.json` from creator `@foodkh`, also talks about Tea Kingdom
 
 ### File 2: place file (`places/tvna_p_0005.json`), one per real place
 
-One file per **real place** (until 2026-11-28 all places were in one `places.json`): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
+One row per **real place** in the dev DB (stages 5c, 5d and 6 use it; the old `data/places/` files are archived): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
 
 ```json
 {
@@ -208,16 +208,15 @@ One video can review 3 or 4 places. Then `fields` has one object per place. Each
 
 ## 3. Who fills what (clip file)
 
-Anything not filled yet stays `null`.
+Stages 1–2 save the clip in the dev database (`tvna.clips`); stages 3–6 still use `data/clips/` until their steps. The values are the same either way. Anything not filled yet stays `null`.
 
 | Stage | Who | Fields | Script |
 |---|---|---|---|
-| 1. Collect data | Person gives the links; script | `clip_id`, `source` (url, video_id, platform, creator, collected_at; posted_at if given). Duplicates get no clip file | `stage1_new_clip.py` |
-| 2. Video to audio | Script | `audio_file`, `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
-| 3. Audio to transcript | Script + Gemini | `stt`. Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
-| 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (see below) | `stage4_extract_places.py` |
-| 5a. Remove duplicates | Script | moves duplicate clip files, adds `duplicate_of` | `stage5a_dedupe_clips.py` |
-| 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` |
+| 1. Collect data | Person gives the links; script | `clip_id`, `source` (url, video_id, platform, creator, collected_at; posted_at if given). Duplicates get no clip | `stage1_new_clip.py` |
+| 2. Video to audio | Script | `audio_file` (the WAV name in `data/audio/`), `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
+| 3. Audio to transcript | Script + Gemini | `stt` (clip in the dev DB, by clip id). Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
+| 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (clip in the dev DB, by clip id; see below) | `stage4_extract_places.py` |
+| 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` (reads the dev DB) |
 | 5c. Match places | Script, then team | `place_id` (never the LLM; `verified` places only), the place files in `data/places/` | `stage5c_match_places.py` |
 | 5d. Photos | Team; script | `photos` in the place file of each **new** place (1–5, with `source` and `credit`) | `stage5d_add_photo.py`; check with `stage5d_check_photos.py` |
 | 6. Final dataset | Script | `final_dataset.json` (places with at least 1 photo) | `stage6_build_final_dataset.py` |
@@ -313,7 +312,7 @@ A person changes the status to `verified` (or `rejected`) after checking. Only `
 5. Pick the district from areas.json, using the Maps address. Write it in `area` as text, e.g. `"Chamkar Mon"` (not a list). One district per place for now; for a branch, the district of the branch in the video.
 6. Can't find it? Leave both `null`, write what you tried in `cleaner_note`, and keep the status `needs_review` (held back, not on the website). Skip step 7's status.
 7. Write your name in `cleaned_by` and set the status: `verified` (it goes on to 5c and the website) or `rejected`.
-8. Check your work: `python stage5b_validate_clips.py data/clips/*.json`. It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
+8. Check your work: `python stage5b_validate_clips.py` (or with clip ids, e.g. `PP-002`). It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
 
 Example: "near Russian Market" → found on Google Maps → address in Chamkar Mon → `"area": "Chamkar Mon"`.
 
@@ -339,21 +338,19 @@ Creators often call one place by different names. Gemini doesn't know the names 
 
 ---
 
-## 7. Removing duplicates (stage 1, then 5a)
+## 7. Removing duplicates (stage 1)
 
 The same video must not be counted twice in `popularity`, and must not cost Gemini tokens twice.
 
 - **Same video** = the same TikTok video number (`/video/<number>`), saved in `source.video_id` and in `source.url`.
-- **Stage 1 (main check, before any tokens are spent):** every new link is turned into its video number (short `vt.tiktok.com` links are expanded first) and compared with every clip in `clips/` and `clips/duplicates/`, and with the links above it in a `--from-file` list. A duplicate gets **no** clip file. `--check-only` shows the report without creating anything.
-- Stage 1 can only see clips on your computer, so run `git pull` first.
-- **Stage 5a (safety net):** catches what got past stage 1, e.g. a clip file copied by hand. It keeps the clip whose file name is its `clip_id` (`PP-004.json`, not `PP-004 copy.json`); among several, the first by file name. The others move to `clips/duplicates/` with `"duplicate_of": "<kept clip_id>"`.
-- Two clips with the same `clip_id` but different videos are listed as a problem: give one a new PP number (`clip_id` and file name).
-- Nothing is deleted. To undo, move the file back.
-- Only the link is checked, not the transcript. 5a doesn't open short links (stage 1 already expanded them).
+- **Stage 1 (main check, before any tokens are spent):** every new link is turned into its video number (short `vt.tiktok.com` links are expanded first) and compared with every clip's `source.video_id` in the dev database, and with the links above it in a `--from-file` list. A duplicate gets **no** clip. `--check-only` shows the report without creating anything.
+- The dev database is shared, so stage 1 needs no `git pull` to see the team's clips.
+- Only the link is checked, not the transcript.
+- There is no later duplicate check: stage 5a was removed on 2026-12-03 (stage 1 on the shared DB is enough).
 
 ## 8. Matching places (stage 5c)
 
-5a asks "same **video**?" (exact video number, moves copies away); 5c asks "same **place**?" (Maps link, then names; `verified` only). How the two work together: "5a and 5c" in [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
+Stage 1 asks "same **video**?" (exact video number; a duplicate gets no clip); 5c asks "same **place**?" (Maps link, then names; `verified` only).
 
 How a `verified` place gets its `place_id` (`stage5c_match_places.py`).
 
@@ -370,13 +367,13 @@ Also unclear: a Maps link or a name shared by two or more places, and the same n
 | Result | What happens | Report group |
 |---|---|---|
 | One place matches | Reuse its `place_id`. New names are added to `aliases`. An empty `area` is filled; a different district is reported (`another district "…", the place file keeps "…"`) | matched |
-| No place matches | New place file `data/places/<place_id>.json` with the next number (`tvna_p_0002`, ...). One person runs 5c at a time | new |
+| No place matches | New place in the DB with a fresh id (`tvna_p_` + a long code). One person runs 5c at a time | new |
 | Unclear (several places, or only close) | `place_id` stays null. The team writes the suggested id in the clip (same place) or `"new"` (a different place), then runs 5c again | unclear |
 
 - Only `verified` places are matched. `rejected` places are skipped. Every other place is listed as `waiting for review` with its status, and nothing changes for it (not even a `place_id` the team wrote).
 - A place that already has a `place_id` is not matched again. 5c only adds what is new (another name, a district or Maps link the place didn't have) and reports a different district on every run; otherwise it is counted as skipped.
 - Skipped: `rejected` places, places with no name, and places with a `place_id` that add nothing new.
-- A `place_id` that has no place file is reported as `unknown_id`.
+- A `place_id` that has no place in the database is reported as `unknown_id`.
 - The team checks the report. For matched and new places, confirm it is the right place by name, aliases and `google_maps_url`.
 - One alias belongs to one place only.
 - Branches of one shop = one place, with one district in `area` (the first one 5c saw). One district per branch is for Capstone 2.

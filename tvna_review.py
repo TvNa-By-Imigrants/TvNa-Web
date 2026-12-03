@@ -1,13 +1,12 @@
 """What the team does by hand, with the same rules for the commands and the review page:
-- 5b: save a person's review of one place in a clip file (only review fields; checked like stage5b_validate_clips.py);
-- 5d: add, remove and order a place's photos (1 to 5).
+- 5b: save a person's review of one place in a clip (only review fields; checked like stage5b_validate_clips.py);
+- 5d: the photo rules (1 to 5 photos; the actions are in tvna_photos.py).
 Every message the team sees is in review/texts_en.json."""
 import functools
 import hashlib
 import http.client
 import json
 import shutil
-import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -19,25 +18,16 @@ from tvna_common import (
     BASE_DIR,
     CATEGORIES,
     IMAGE_MAX_BYTES,
-    PLACE_ID,
-    PLACES_DIR,
     USER_AGENT,
-    cloudinary_keys,
-    cloudinary_upload,
-    display_path,
     load_json,
-    make_jpg,
     match_district,
     norm,
-    place_file,
-    save_json,
     text_or_none,
 )
 
 TEXTS_FILE = BASE_DIR / "review" / "texts_en.json"
 MAX_PHOTOS = 5
 PHOTO_WIDTH = 1200
-MIN_SIDE = 600
 SOURCES = ["Google Maps", "Shop's own page", "Own photo"]
 OTHER = "Other:"
 PHOTO_FOLDER = "tvna/places"
@@ -85,36 +75,15 @@ def check_source(source) -> str:
     return source
 
 
-def read_place(place_id: str, folder: Path) -> Tuple[Path, bytes, dict]:
-    """(file, its bytes as read, the place). The bytes let a save refuse when someone changed the file meanwhile."""
-    path = place_file(folder, place_id) if isinstance(place_id, str) and PLACE_ID.fullmatch(place_id) else None
-    try:
-        raw = path.read_bytes()
-        place = json.loads(raw)
-    except (AttributeError, OSError, ValueError):
-        raise PhotoError(text("photo.no_place", place_id=show(place_id),
-                              file=display_path(path) if path else "?")) from None
-    if not isinstance(place, dict) or place.get("place_id") != place_id:
-        raise PhotoError(text("photo.no_place", place_id=show(place_id), file=display_path(path)))
-    return path, raw, place
-
-
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
 
 
-def file_lock(path: Path) -> threading.Lock:
-    """One lock per file, so two saves at the same moment (the review page serves several people) can't both pass
+def clip_lock(clip_id: str) -> threading.Lock:
+    """One lock per clip, so two saves at the same moment (the review page serves several people) can't both pass
     the "changed meanwhile" check and overwrite each other."""
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(Path(path).resolve(), threading.Lock())
-
-
-def save_place(path: Path, raw: bytes, place: dict) -> None:
-    with file_lock(path):
-        if path.read_bytes() != raw:
-            raise PhotoError(text("photo.changed", file=display_path(path)))
-        save_json(path, place)
+        return _LOCKS.setdefault(clip_id, threading.Lock())
 
 
 def size_mb(n: int) -> str:
@@ -151,77 +120,11 @@ def get_image(image: str, dst: Path) -> None:
     shutil.copyfile(src, dst)
 
 
-def add_photo(place_id: str, image: str, source: str, credit: str, folder: Path = PLACES_DIR) -> dict:
-    """Check the photo, make it a 1200 px JPG (no EXIF), put it on Cloudinary and add {url, source, credit, sha256}
-    to the place file. Returns the new entry. Raises PhotoError; then nothing is saved."""
-    path, raw, place = read_place(place_id, folder)
-    photos = photos_of(place)
-    if len(photos) >= MAX_PHOTOS:
-        raise PhotoError(text("photo.full", max=MAX_PHOTOS))
-    source = check_source(source)
-    credit = text_or_none(credit)
-    if not credit:
-        raise PhotoError(text("photo.no_credit"))
-    keys = cloudinary_keys()
-    if not keys:
-        raise PhotoError(text("photo.no_keys"))
-    with tempfile.TemporaryDirectory(prefix="tvna-") as tmp:
-        original, jpg = Path(tmp) / "original", Path(tmp) / "photo.jpg"
-        get_image(image, original)
-        digest = hashlib.sha256(original.read_bytes()).hexdigest()
-        for number, photo in enumerate(photos, 1):
-            if isinstance(photo, dict) and photo.get("sha256") == digest:
-                raise PhotoError(text("photo.duplicate", number=number))
-        try:
-            width, height = make_jpg(original, jpg, PHOTO_WIDTH)
-        except ValueError as e:
-            raise PhotoError(text("photo.unreadable", reason=str(e).removeprefix("can't read this picture (").removesuffix(")"))) from None
-        if min(width, height) < MIN_SIDE:
-            raise PhotoError(text("photo.too_small", width=width, height=height, min=MIN_SIDE))
-        try:
-            url = cloudinary_upload(jpg, f"{PHOTO_FOLDER}/{place_id}-{digest[:10]}", keys)
-        except ValueError as e:
-            raise PhotoError(text("photo.upload_failed", reason=str(e))) from None
-    entry = {"url": url, "source": source, "credit": credit, "sha256": digest}
-    place["photos"] = photos + [entry]
-    save_place(path, raw, place)
-    return entry
-
-
 def photo_at(photos: list, number) -> int:
     """The list index of photo number (1 = the first)."""
     if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= len(photos):
         raise PhotoError(text("photo.bad_number", number=number, count=len(photos)))
     return number - 1
-
-
-def peek_photo(place_id: str, number: int, folder: Path = PLACES_DIR) -> dict:
-    """The photo before removing it, to ask the person first."""
-    _, _, place = read_place(place_id, folder)
-    photos = photos_of(place)
-    photo = photos[photo_at(photos, number)]
-    return photo if isinstance(photo, dict) else {"url": photo}
-
-
-def remove_photo(place_id: str, number: int, folder: Path = PLACES_DIR) -> dict:
-    """Take photo number off the place (e.g. a wrong photo just added). The picture stays on Cloudinary."""
-    path, raw, place = read_place(place_id, folder)
-    photos = photos_of(place)
-    removed = photos.pop(photo_at(photos, number))
-    place["photos"] = photos
-    save_place(path, raw, place)
-    return removed if isinstance(removed, dict) else {"url": removed}
-
-
-def move_photo(place_id: str, number: int, to: int, folder: Path = PLACES_DIR) -> List[dict]:
-    """Move photo number to position `to` (photo 1 is the main one on the website)."""
-    path, raw, place = read_place(place_id, folder)
-    photos = photos_of(place)
-    photo = photos.pop(photo_at(photos, number))
-    photos.insert(photo_at(photos + [None], to), photo)
-    place["photos"] = photos
-    save_place(path, raw, place)
-    return photos
 
 
 def photo_problems(place: dict) -> Tuple[Optional[int], List[str]]:
@@ -263,27 +166,16 @@ REVIEWERS = ["Titi", "Rak", "Reach"]  # the "Your name" list on the review page 
 
 
 class ReviewError(Exception):
-    """The review can't be saved. The message says why; the clip file is not changed."""
+    """The review can't be saved. The message says why; the clip is not changed."""
 
 
 class StaleVersion(ReviewError):
-    """The clip file changed since the person opened it."""
+    """The clip changed since the person opened it."""
 
 
-def file_version(raw: bytes) -> str:
-    """A short fingerprint of a file as it was read; a save with an older one is refused."""
-    return hashlib.sha256(raw).hexdigest()[:16]
-
-
-def read_clip(path: Path) -> Tuple[bytes, dict]:
-    try:
-        raw = Path(path).read_bytes()
-        clip = json.loads(raw)
-    except (OSError, ValueError) as e:
-        raise ReviewError(text("review.cant_read", file=display_path(Path(path)), reason=e)) from None
-    if not isinstance(clip, dict) or not isinstance(clip.get("fields"), list):
-        raise ReviewError(text("review.no_fields", file=display_path(Path(path))))
-    return raw, clip
+def clip_version(clip: dict) -> str:
+    """A short fingerprint of a clip as read (its dict as sorted JSON); a save with an older one is refused."""
+    return hashlib.sha256(json.dumps(clip, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def as_text_or_none(value) -> Optional[str]:
@@ -324,37 +216,33 @@ def clean_review_value(key: str, value, areas: List[dict]):
     raise ReviewError(text("review.not_editable", field=show(key)))
 
 
-def save_review(path: Path, number: int, changes: dict, version: str, areas: List[dict]) -> dict:
-    """Save a person's changes to place `number` (1 = the first) of a clip file. Refused when the file changed
-    since `version`, when a value is not allowed, or when a verified place would have problems. A value sent back
-    unchanged is kept as it is; a field not in `changes` is not touched, and one missing from the file counts as null. Saving the same values again writes nothing.
-    Returns {"version", "place", "problems", "saved"}."""
+def save_review(store, clip: dict, number: int, changes: dict, areas: List[dict]) -> dict:
+    """Save a person's changes to place `number` (1 = the first) of `clip` in the store. The caller holds clip_lock
+    and has checked the version. Refused when a value is not allowed or a verified place would have problems. A value
+    sent back unchanged is kept as it is; a field not in `changes` is not touched, and one missing counts as null.
+    Saving the same values again writes nothing. Returns {"version", "place", "problems", "saved"}."""
     if not isinstance(changes, dict):
         raise ReviewError(text("review.bad_changes"))
-    with file_lock(path):
-        raw, clip = read_clip(path)
-        if version != file_version(raw):
-            raise StaleVersion(text("review.changed", file=display_path(Path(path))))
-        places = clip["fields"]
-        if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= len(places) \
-                or not isinstance(places[number - 1], dict):
-            raise ReviewError(text("review.no_place", number=show(number), count=len(places)))
-        place = places[number - 1]
-        new = dict(place)
-        for key, value in changes.items():
-            if key not in REVIEW_TEXT and key not in REVIEW_LISTS and key not in ("area", "category", "verification_status"):
-                raise ReviewError(text("review.not_editable", field=show(key)))
-            if value == place.get(key):
-                continue  # sent back unchanged: kept as it is, even a value the checks would refuse
-            cleaned = clean_review_value(key, value, areas)
-            if cleaned != place.get(key):
-                new[key] = cleaned
-        problems = check_place(new, areas)
-        if new.get("verification_status") == "verified" and problems:
-            key = "review.not_ready" if place.get("verification_status") != "verified" else "review.verified_problems"
-            raise ReviewError(text(key, problems="; ".join(problems)))
-        if new == place:
-            return {"version": version, "place": place, "problems": problems, "saved": False}
-        places[number - 1] = new
-        save_json(path, clip)
-        return {"version": file_version(Path(path).read_bytes()), "place": new, "problems": problems, "saved": True}
+    places = clip["fields"]
+    if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= len(places) \
+            or not isinstance(places[number - 1], dict):
+        raise ReviewError(text("review.no_place", number=show(number), count=len(places)))
+    place = places[number - 1]
+    new = dict(place)
+    for key, value in changes.items():
+        if key not in REVIEW_TEXT and key not in REVIEW_LISTS and key not in ("area", "category", "verification_status"):
+            raise ReviewError(text("review.not_editable", field=show(key)))
+        if value == place.get(key):
+            continue  # sent back unchanged: kept as it is, even a value the checks would refuse
+        cleaned = clean_review_value(key, value, areas)
+        if cleaned != place.get(key):
+            new[key] = cleaned
+    problems = check_place(new, areas)
+    if new.get("verification_status") == "verified" and problems:
+        key = "review.not_ready" if place.get("verification_status") != "verified" else "review.verified_problems"
+        raise ReviewError(text(key, problems="; ".join(problems)))
+    if new == place:
+        return {"version": clip_version(clip), "place": place, "problems": problems, "saved": False}
+    places[number - 1] = new
+    store.save(clip)
+    return {"version": clip_version(clip), "place": new, "problems": problems, "saved": True}

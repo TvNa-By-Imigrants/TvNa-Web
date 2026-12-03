@@ -1,47 +1,33 @@
 [
   {
-    "place_id": "tvna_p_0001",
-    "place_name": "Beans Barley",
+    "place_id": "tvna_p_68e60fcccb7b42babcf23163af652dc7",
+    "place_name": "Luv selfie booth",
     "category": [
-      "cafe"
+      "entertainment"
     ],
     "price_range": [],
-    "area": "Prampi Makara",
+    "area": null,
     "area_description": [
-      "located on street 216 near National Olympic Stadium",
-      "ម្ដុំអូឡាំពិក"
+      "#IFL"
     ],
-    "google_maps_url": "https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8",
+    "google_maps_url": null,
     "photos": [
       {
-        "url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1795868398/tvna/places/tvna_p_0001-c3ded69b16.jpg",
-        "source": "Google Maps",
-        "credit": "VS"
+        "url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1796310318/tvna/places/tvna_p_68e60fcccb7b42babcf23163af652dc7-69f8f71515.jpg",
+        "source": "Other: TikTok video",
+        "credit": "@smilephotos7"
       }
     ],
     "opening_hours": [],
-    "menu_items": [
-      "Yuzu Espresso",
-      "apple crumble",
-      "coconut ice cream",
-      "Affogato",
-      "Espresso Tonic"
-    ],
-    "popularity": 2,
+    "menu_items": [],
+    "popularity": 1,
     "mentions": [
       {
-        "clip_id": "PP-005",
-        "creator": "@motokhiev.bydm",
-        "video_url": "https://www.tiktok.com/@motokhiev.bydm/video/7708727105760070932",
-        "cover_url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1795868221/tvna/covers/PP-005.jpg",
-        "speaker_opinion": "The cafe serves delicious coffee, soda, and pastries like apple crumble topped with unique coconut ice cream. It has an aesthetic space that is great for photos, working, or hanging out."
-      },
-      {
-        "clip_id": "PP-007",
-        "creator": "@pengpos",
-        "video_url": "https://www.tiktok.com/@pengpos/video/7694625553294413076",
-        "cover_url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1795868225/tvna/covers/PP-007.jpg",
-        "speaker_opinion": "ហាងមានបរិយាកាស cozy នឹង good vibe គួរឲ្យចង់អង្គុយ ដោយមានកន្លែងអង្គុយទាំង indoor និង outdoor។ ពេលថ្ងៃលក់ជាកាហ្វេ ហើយពេលយប់ជាកន្លែងញ៉ាំអីត្រជាក់ៗ។"
+        "clip_id": "PP-fb460817b67c45399928d240e8bf59b7",
+        "creator": "@smilephotos7",
+        "video_url": "https://www.tiktok.com/@smilephotos7/video/7651894070515731733",
+        "cover_url": "https://res.cloudinary.com/e9dpclpk/image/upload/v1796288724/tvna/covers/PP-fb460817b67c45399928d240e8bf59b7.jpg",
+        "speaker_opinion": "ហាងមានការ update ច្រើន មាន salon អង្គុយរង់ចាំ អាចរើស frame និងពណ៌ background តាមចិត្ត មានកញ្ចក់ធំភ្លើងស្អាត ម៉ាស៊ីនគាបសក់ គ្រឿង make up និង head accessories ជាច្រើនជម្រើស ព្រមទាំងបន្ទប់ថតរូបមានទីធ្លាធំទូលាយ។"
       }
     ]
   }

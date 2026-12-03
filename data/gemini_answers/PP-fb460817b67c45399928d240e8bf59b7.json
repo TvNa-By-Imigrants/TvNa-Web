@@ -1,0 +1,67 @@
+{
+  "clip_id": "PP-fb460817b67c45399928d240e8bf59b7",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Luv selfie booth",
+      "place_name_alt": [
+        "LUB selfie booth"
+      ],
+      "category": "entertainment",
+      "sub_category": "Self photo booth studio",
+      "price_range": null,
+      "area": null,
+      "area_description": "#IFL",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងមានការ update ច្រើន មាន salon អង្គុយរង់ចាំ អាចរើស frame និងពណ៌ background តាមចិត្ត មានកញ្ចក់ធំភ្លើងស្អាត ម៉ាស៊ីនគាបសក់ គ្រឿង make up និង head accessories ជាច្រើនជម្រើស ព្រមទាំងបន្ទប់ថតរូបមានទីធ្លាធំទូលាយ។",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district mentioned",
+        "opening_hours": "not mentioned",
+        "menu_items": "not mentioned"
+      },
+      "evidence_text": "Welcome to Luv selfie booth 😉📸",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

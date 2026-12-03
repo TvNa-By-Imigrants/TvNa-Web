@@ -1,5 +1,6 @@
 """Offline checks for stage3_transcribe.py with a fake Gemini client (no API calls)."""
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -12,13 +13,14 @@ from types import SimpleNamespace
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+import psycopg  # noqa: E402
 from google.genai import errors, types  # noqa: E402
+import db.store as db_store  # noqa: E402
 import stage3_transcribe as s3  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, AUDIO = WORK / "clips", WORK / "audio"
-CLIPS.mkdir(parents=True)
-AUDIO.mkdir()
+AUDIO = WORK / "audio"
+AUDIO.mkdir(parents=True)
 (WORK / "secret.env").write_text("GEMINI_API_KEY=not-a-real-key\n")
 
 def make_wav(name, secs=2):
@@ -70,14 +72,41 @@ SLEEPS = []
 import tvna_common  # noqa: E402
 tvna_common.time.sleep = SLEEPS.append
 
+class FakeStore:
+    def __init__(self):
+        self.clips, self.saves = {}, 0
+
+    def get(self, clip_id):
+        return copy.deepcopy(self.clips.get(clip_id))
+
+    def save(self, clip):
+        self.saves += 1
+        self.clips[clip["clip_id"]] = copy.deepcopy(clip)
+
+STORE = FakeStore()
+
+class FakeConn:
+    autocommit = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+db_store.DbStore = lambda conn: STORE
+s3.connect_db = lambda: FakeConn()
+
 def clip(name, **over):
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text())
     c.update(clip_id=name, audio_file=f"{name}.wav")
     c["source"].update(url="https://www.tiktok.com/@tester/video/1", platform="tiktok", creator="@tester")
     c.update(over)
-    p = CLIPS / f"{name}.json"
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return p
+    STORE.save(c)
+    return name
+
+def snap(name):
+    return copy.deepcopy(STORE.clips.get(name))
 
 def run(*args):
     sys.argv = ["stage3_transcribe.py", *map(str, args), "--audio-dir", str(AUDIO)]
@@ -100,8 +129,8 @@ def check(name, cond, detail=""):
     results.append(cond)
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"\n     {detail}"))
 
-def load(p):
-    return json.loads(Path(p).read_text(encoding="utf-8"))
+def load(name):
+    return copy.deepcopy(STORE.clips[name])
 
 def show(title, out):
     print(f"----- {title} -----\n{out}" + "-" * (len(title) + 12))
@@ -171,11 +200,11 @@ show("first model busy, backup used", out)
 # 6. every model busy -> clip unchanged, 'run again later'
 make_wav("PP-006.wav")
 p6 = clip("PP-006")
-raw = p6.read_bytes()
+raw = snap(p6)
 reset(plan={"gemini-3.8-flash": [BUSY()] * 3, "gemini-3.6-flash": [BUSY()] * 3})
 code, out = run(p6)
 check("6 all busy: 6 tries, waits 10/30/10/30, clip unchanged, says run again later",
-      code == 1 and len(FAKE.models.calls) == 6 and SLEEPS == [10, 30, 10, 30] and p6.read_bytes() == raw
+      code == 1 and len(FAKE.models.calls) == 6 and SLEEPS == [10, 30, 10, 30] and snap(p6) == raw
       and "Gemini is busy (tried gemini-3.8-flash, gemini-3.6-flash). Try this clip again later." in out
       and "To try only the failed clip again: python stage3_transcribe.py" in out, out)
 show("every model busy", out)
@@ -198,41 +227,41 @@ for err in [httpx2.DecodingError("cut-off gzip answer"), genai_errors.UnknownApi
           code == 0 and f"is not answering ({type(err).__name__})" in out and len(FAKE.models.calls) == 2, out)
 import ssl  # noqa: E402
 p7c = clip("PP-006c", audio_file="PP-006.wav")
-raw = p7c.read_bytes()
+raw = snap(p7c)
 reset(plan={"gemini-3.8-flash": [ssl.SSLCertVerificationError(1, "certificate verify failed")]})
 code, out = run(p7c)
 check("7c certificate error: fails at once (no 80 s of retries), not 'busy', clip unchanged",
-      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and p7c.read_bytes() == raw
+      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and snap(p7c) == raw
       and "the connection isn't trusted" in out and "busy" not in out, out)
 
 # 7d. the same certificate error as the Gemini library really raises it: wrapped in httpx2.ConnectError
 wrapped = httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
 wrapped.__cause__ = ssl.SSLCertVerificationError(1, "certificate verify failed")
 p7d = clip("PP-006d", audio_file="PP-006.wav")
-raw = p7d.read_bytes()
+raw = snap(p7d)
 reset(plan={"gemini-3.8-flash": [wrapped]})
 code, out = run(p7d)
 check("7d certificate error inside httpx2.ConnectError: fails at once, says the connection isn't trusted",
-      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and p7d.read_bytes() == raw
+      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and snap(p7d) == raw
       and "the connection isn't trusted" in out and "busy" not in out, out)
 
 # 7b. a bug in our code (not a network problem) -> shown at once, not "busy", no waits, no backup
 p7b = clip("PP-006b", audio_file="PP-006.wav")
-raw = p7b.read_bytes()
+raw = snap(p7b)
 reset(plan={"gemini-3.8-flash": [TypeError("Unsupported content type: <class 'int'>")]})
 code, out = run(p7b)
 check("7b a code error (TypeError): fails at once with the real cause, no retry, no backup, clip unchanged",
-      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and p7b.read_bytes() == raw
+      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and snap(p7b) == raw
       and "Gemini call failed: TypeError: Unsupported content type" in out and "busy" not in out, out)
 
 # 8. non-busy error (bad key) -> stop at once, no backup
 make_wav("PP-008.wav")
 p8 = clip("PP-008")
-raw = p8.read_bytes()
+raw = snap(p8)
 reset(plan={"gemini-3.8-flash": [api_error(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.")]})
 code, out = run(p8)
 check("8 bad API key (400): fails at once, no retry, no backup, clip unchanged",
-      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and p8.read_bytes() == raw
+      code == 1 and len(FAKE.models.calls) == 1 and not SLEEPS and snap(p8) == raw
       and "Gemini failed: 400 INVALID_ARGUMENT: API key not valid." in out, out)
 
 # 9. model not found (404) -> straight to the backup, no waiting
@@ -244,12 +273,12 @@ check("9 model not found (404): straight to backup, no waits",
 # 10. empty reply -> unchanged
 make_wav("PP-010.wav")
 p10 = clip("PP-010")
-raw = p10.read_bytes()
+raw = snap(p10)
 for empty in (None, "   \n "):
     reset(default=empty)
     code, out = run(p10)
     check(f"10 empty reply ({empty!r}): error, clip unchanged",
-          code == 1 and "Gemini returned no transcript" in out and p10.read_bytes() == raw, out)
+          code == 1 and "Gemini returned no transcript" in out and snap(p10) == raw, out)
 
 # 10b. music only -> saved as [no speech], skipped next time
 for i, reply in enumerate(("[no speech]", "[No speech].")):
@@ -301,15 +330,24 @@ reset()
 code, out = run(clip("PP-017"), clip("PP-018", audio_file=None))
 check("13 several: summary, exit 1, Next lists only the OK clip",
       code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-018)" in out
-      and "PP-017.json" in out.split("Next:")[-1].splitlines()[0] and "PP-018" not in out.split("Next:")[-1].splitlines()[0], out)
+      and "PP-017" in out.split("Next:")[-1].splitlines()[0] and "PP-018" not in out.split("Next:")[-1].splitlines()[0], out)
 check("13 retry line: only the failed clip", "To try only the failed clip again: python " in out
-      and "PP-018.json" in out.split("To try only")[-1] and "PP-017" not in out.split("To try only")[-1], out)
+      and "PP-018" in out.split("To try only")[-1] and "PP-017" not in out.split("To try only")[-1], out)
 
 # 14. broken / missing clip file
-bad = CLIPS / "PP-019.json"
-bad.write_text("{ not json")
-code, out = run(bad, CLIPS / "PP-404.json")
-check("14 broken and missing clip files", code == 1 and out.count("Can't read the clip file") == 2, out)
+code, out = run("PP-404", "../evil")
+check("14 unknown and bad clip ids: clear messages, nothing saved", code == 1
+      and "No clip PP-404 in the database. Run stage 1 first." in out
+      and "'../evil' is not like PP-001" in out and "PP-404" not in STORE.clips, out)
+
+# 14b. database down
+def broken_db():
+    raise psycopg.OperationalError("no connection")
+s3.connect_db = broken_db
+code, out = run("PP-002")
+s3.connect_db = lambda: FakeConn()
+check("14b database down: says Database error, stops the run", code == 1
+      and "Database error: no connection" in out and "Stopped the run." in out, out)
 
 # 16. --force guard
 def with_places(name, **place_over):
@@ -321,11 +359,11 @@ def with_places(name, **place_over):
                 extraction={"method": "llm", "model": "gemini-3.6-flash", "prompt_version": "v4"}, fields=[place])
 
 p16 = with_places("PP-021", cleaned_by="Dara", verification_status="verified")
-raw = p16.read_bytes()
+raw = snap(p16)
 reset()
 code, out = run(p16, "--force")
 check("16a reviewed place + --force: skipped, no API call, file unchanged",
-      code == 0 and not FAKE.models.calls and p16.read_bytes() == raw
+      code == 0 and not FAKE.models.calls and snap(p16) == raw
       and "PP-021: 1 place was reviewed by the team. Skipped, so their fixes are kept." in out, out)
 
 p16b = with_places("PP-022")
@@ -345,7 +383,7 @@ check("16c no places yet + --force: no 'cleared' message", code == 0 and "cleare
 p16e = with_places("PP-023")
 c = load(p16e)
 c["fields"] = ""
-p16e.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+STORE.save(c)
 reset()
 code, out = run(p16e, "--force")
 c = load(p16e)
@@ -389,17 +427,17 @@ for i, (kind, stt, cleaned_by) in enumerate([
         c["stt"] = stt
     if cleaned_by is not MISSING:
         c["fields"] = [{"place_name": "Tea Kingdom", "verification_status": "needs_review", "cleaned_by": cleaned_by}]
-    p.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    STORE.save(c)
     reset()
     code, out = run(p)
     first_calls = len(FAKE.models.calls)
-    raw = p.read_bytes()
+    raw, saves = snap(p), STORE.saves
     reset()
     code, out = run(p)
     check(f"R {kind}: 1st run {'skipped' if kind == 'transcript filled' else 'transcribed'}; "
           "2nd run skipped, no Gemini call, file unchanged",
           first_calls == (0 if kind == "transcript filled" else 1) and code == 0 and "Skipped" in out
-          and not FAKE.models.calls and p.read_bytes() == raw, out)
+          and not FAKE.models.calls and snap(p) == raw and STORE.saves == saves, out)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

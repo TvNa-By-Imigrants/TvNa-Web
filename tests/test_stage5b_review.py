@@ -1,20 +1,22 @@
-"""Offline checks for the review page's save logic (tvna_review.save_review): only review fields, empty -> null,
-values checked like stage 5b, "verified" only without problems, a file changed meanwhile refused, run twice."""
+"""Offline checks for the review page's save logic (tvna_review.save_review) on a fake clip store: only review
+fields, empty -> null, values checked like stage 5b, "verified" only without problems, run twice writes nothing.
+(The "changed meanwhile" 409 and two saves at once are checked in test_stage5b_app.py.)"""
 import copy
 import json
-import shutil
 import sys
-import tempfile
-import threading
-import time
 from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 import tvna_review as tr  # noqa: E402
+from fake_stores import FakeClipStore, StoredClip  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
-WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
+STORE = FakeClipStore()
+SAVES = []
+real_save = STORE.save
+STORE.save = lambda clip: (SAVES.append(clip["clip_id"]), real_save(clip))
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 
@@ -38,20 +40,19 @@ def clip_file(name="PP-002", places=DEFAULT):
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     c["clip_id"] = name
     c["fields"] = [place(), place(place_name="Second Place", place_name_alt=[])] if places is DEFAULT else places
-    path = WORK / f"{name}.json"
-    path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    real_save(c)
+    return StoredClip(STORE, name)
 
-def version(path):
-    return tr.file_version(Path(path).read_bytes())
+def version(stored):
+    return tr.clip_version(STORE.get(stored.clip_id))
 
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def load(stored):
+    return STORE.get(stored.clip_id)
 
-def save(path, number, changes, ver=None):
+def save(stored, number, changes):
     """(result, error message)"""
     try:
-        return tr.save_review(path, number, changes, version(path) if ver is None else ver, AREAS), ""
+        return tr.save_review(STORE, STORE.get(stored.clip_id), number, changes, AREAS), ""
     except tr.ReviewError as e:
         return None, str(e)
 
@@ -154,40 +155,18 @@ check("7 not verified yet (needs_review + name, no note): saved, the 5b problem 
 res, err = save(p, 1, {"verification_status": "rejected", "cleaner_note": "Not in Phnom Penh"})
 check("7 rejected with a note: saved", not err and load(p)["fields"][0]["verification_status"] == "rejected", err)
 
-# 8. a file changed since it was opened
-p = clip_file("PP-004")
-old = version(p)
-res, err = save(p, 1, {"place_name": "First Save"})
-raw = p.read_bytes()
-res2, err2 = save(p, 1, {"place_name": "Second Save"}, ver=old)
-check("8 saved with an old version (someone saved meanwhile): refused, their save kept",
-      "changed since you opened it" in err2 and p.read_bytes() == raw and load(p)["fields"][0]["place_name"] == "First Save",
-      err2)
-p.write_text(p.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-res3, err3 = save(p, 1, {"place_name": "x"}, ver=res["version"])
-check("8 file changed by git pull (any byte): refused", "changed since you opened it" in err3, err3)
-res4, err4 = save(p, 1, {"place_name": "x"}, ver="")
-check("8 no version sent: refused", "changed since you opened it" in err4, err4)
-
 # R. run twice: the same changes again write nothing
 p = clip_file("PP-007")
 changes = {"place_name": "Beans Barley", "area": "Prampi Makara", "place_name_alt": ["Beans Bali", "Beans and Barley"]}
 res, err = save(p, 1, changes)
-raw, mtime = p.read_bytes(), p.stat().st_mtime_ns
+raw, saves = p.read_bytes(), len(SAVES)
 res2, err2 = save(p, 1, copy.deepcopy(changes))
-check("R the same save twice: 2nd writes nothing, same version", not err2 and res2["saved"] is False
-      and p.read_bytes() == raw and p.stat().st_mtime_ns == mtime and res2["version"] == res["version"], (err2, res2))
+check("R the same save twice: 2nd writes nothing (no store save), same version", not err2 and res2["saved"] is False
+      and p.read_bytes() == raw and len(SAVES) == saves and res2["version"] == res["version"], (err2, res2))
 res3, err3 = save(p, 1, {"place_name": " Beans Barley ", "area": "prampi makara",
                          "place_name_alt": [" Beans Bali", "Beans and Barley ", "beans bali"]})
 check("R the same values typed another way (spaces, capitals, a repeat): nothing written",
       not err3 and res3["saved"] is False and p.read_bytes() == raw, (err3, res3))
-p2 = clip_file("PP-008")
-res, err = save(p2, 1, {"place_name": "x"})
-res, err = save(p2, 1, {"place_name": "ហាងកាហ្វេ"})
-check("R saved file keeps the project's JSON style (2 spaces, Khmer as letters, as save_json writes it)",
-      p2.read_text(encoding="utf-8") == json.dumps(load(p2), ensure_ascii=False, indent=2) and "ហាងកាហ្វេ" in p2.read_text(encoding="utf-8"),
-      p2.read_text(encoding="utf-8")[:80])
-
 # G. fixes from the code review
 p = clip_file("PP-020")
 res, err = save(p, 1, {"place_name": "N/A", "sub_category": " nothing ", "notes": "Unknown",
@@ -230,66 +209,11 @@ res, err = save(p, 1, {"notes": "small fix"})
 check("G5 a verified place with a problem: an edit is refused with its own message (not 'Can't verify yet')",
       "This place is verified, but it would have problems" in err and "Can't verify yet" not in err
       and p.read_bytes() == raw, err)
-p = clip_file("PP-024")
-ver = version(p)
-real_save = tr.save_json
-def slow_save(path, data):
-    time.sleep(0.3)
-    real_save(path, data)
-tr.save_json = slow_save
-answers = []
-threads = [threading.Thread(target=lambda n=n: answers.append(save(p, 1, {"place_name": n}, ver=ver)))
-           for n in ("From A", "From B")]
-for th in threads:
-    th.start()
-for th in threads:
-    th.join()
-tr.save_json = real_save
-ok = [r for r, e in answers if r]
-refused = [e for r, e in answers if "changed since you opened it" in e]
-check("G6 two saves at the same moment with the same version: one saved, the other refused (no silent overwrite)",
-      len(ok) == 1 and len(refused) == 1 and load(p)["fields"][0]["place_name"] == ok[0]["place"]["place_name"]
-      and ok[0]["version"] == version(p), answers)
-
-pf = WORK / "tvna_p_lock.json"
-tr.save_json(pf, {"place_id": "tvna_p_lock", "photos": []})
-raw = pf.read_bytes()
-tr.save_json = slow_save
-answers = []
-def add_one(n):
-    try:
-        tr.save_place(pf, raw, {"place_id": "tvna_p_lock", "photos": [{"url": n}]})
-        answers.append("saved")
-    except Exception as e:
-        answers.append(repr(e))
-threads = [threading.Thread(target=add_one, args=(n,)) for n in ("https://a.jpg", "https://b.jpg")]
-for th in threads:
-    th.start()
-for th in threads:
-    th.join()
-tr.save_json = real_save
-check("G7 two photo saves at the same moment: one saved, the other refused",
-      answers.count("saved") == 1 and len(answers) == 2 and "PhotoError" in answers[1 - answers.index("saved")]
-      and len(load(pf)["photos"]) == 1, answers)
-
-# F. clip files that can't be reviewed
-bad = WORK / "PP-009.json"
-bad.write_text('{"clip_id": "PP-009",}', encoding="utf-8")
-res, err = save(bad, 1, {"place_name": "x"}, ver=version(bad))
-check("F broken JSON: says which file, nothing saved", "Can't read" in err and "PP-009.json" in err, err)
-for fields in [None, "", {}]:
-    p = clip_file("PP-010", places=fields)
-    res, err = save(p, 1, {"place_name": "x"})
-    check(f"F fields {fields!r} (stage 4 not run): says no places yet", "has no places yet" in err, err)
 p = clip_file("PP-011", places=["not a place"])
 res, err = save(p, 1, {"place_name": "x"})
 check("F a place that is not {...}: refused", "There is no place 1" in err, err)
-res, err = save(WORK / "missing.json", 1, {}, ver="x")
-check("F a file that isn't there: can't read it", "Can't read" in err, err)
 
-check("no half-written (.part) file left", not list(WORK.rglob("*.part")))
 check("data/ not touched", {q: q.stat().st_mtime_ns for q in (PIPE / "data").rglob("*") if q.is_file()} == DATA_BEFORE)
 
 print(f"\n{sum(results)}/{len(results)} passed")
-shutil.rmtree(WORK, ignore_errors=True)
 sys.exit(0 if all(results) else 1)

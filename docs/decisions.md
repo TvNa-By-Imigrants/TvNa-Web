@@ -4,6 +4,138 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Review app writes to the dev DB (step 10)
+
+**Decision:**
+- Write routes use `server.clips` / `server.places`: verify/reject save, place-id, new place, match, publish, photo add/remove/move. No `--clips-dir` / `--places-dir`, no file helpers left in `tvna_review.py`.
+- "Changed meanwhile": inside `tr.clip_lock(clip_id)` (one lock per clip, replaces the file lock) the route re-reads the clip, and `tr.clip_version(clip)` must equal the `version` the page sent, else 409 (`review.changed_db`). `tr.save_review(store, clip, number, changes, areas)` keeps all the old checks and calls `store.save(clip)`.
+- New place: `new_place_entry` + `remember`, then `s5c.write_all(places, entries, clips)` writes place and clip in ONE transaction (the same helper `match_clips` now uses).
+- `POST /api/match` takes `{"clip_ids": [...] | null, "apply": bool}` (null or [] = every clip without `duplicate_of`, like `stage5c_match_places.py [ids]`). A bad or missing id is a 400 before anything changes. The dead `place_notes` key is gone from the answer (5c stopped returning it in step 7).
+- Publish runs `stage6_build_final_dataset.py --areas ... --output ...` (no paths, no `--places-dir`).
+- Photos: `tvna_photos.*(server.places, ...)`; a "changed" `PhotoError` is a 409.
+- Page: clip and place id regexes match real ids (`PP-<hex>`, `tvna_p_<hex>`). The sidebar "My clips" From/To boxes are removed (they filtered by clip number, which hex ids do not have); the page never called `/api/match`.
+- Texts: removed the file-era keys (`photo.no_place`, `photo.changed`, `api.id_no_file`, `api.broken_clip`, `api.not_clip`, `app.no_clips_dir`, `api.no_clip`, `api.bad_range`, `review.changed`, `review.cant_read`, `api.publish_no_clips`, `page.range_*`, `help.map.range_note`); added `review.changed_db`, `api.bad_clip_ids`. No new column, no migration, no change to the clip or place dict.
+
+**Status:** step 10 done offline: `run_all` 975/975. Mutations on the version check, the id check, the duplicate skip, the one-transaction write and the publish arguments were each caught. Not done: a real write run on the dev DB and a browser check (both asked before). Open: `write_place` deletes and re-inserts aliases/photos, and the photo re-read check is not locked (one person at a time).
+
+---
+
+## 2026-12-03: Review app reads the dev DB (step 9)
+
+**Decision:**
+- `ReviewServer(port, clips, places, areas_file, ...)` takes a `DbStore` and a `PlaceStore`; `main()` opens them with `clip_store` / `place_store` (autocommit). `--clips-dir` and `--places-dir` are gone; `--dataset` stays. A DB error at start says `Database error: ... Stopped.`; during a read it is a 503 with a plain message (`api.db_error`).
+- Read routes use the stores: clip list (`all()`; a clip with `duplicate_of` is hidden, like the old `duplicates/` folder), one clip (`clip_of`: `get`, 404 for a missing or `duplicate_of` clip, 422 while stage 4 has not run), "same place?" search and photo counts (`places.all()`), photo page (`tvna_photos.get_place`).
+- The `version` of a clip is `tvna_review.clip_version(clip)` (hash of the clip dict as sorted JSON; the old one hashed the file). Step 10 uses it for the "changed meanwhile" check.
+- Clip ids use `tvna_common.CLIP_ID` (`PP-` + lowercase letters/digits), so the real `PP-<uuid hex>` ids work; the list is in database order (`clip_id`).
+- A broken clip file can no longer happen, so the list has no per-clip "error" entry any more.
+- New text keys: `api.no_clip_db`, `api.db_error`. No new column, no migration, no change to the clip or place dict.
+
+**Status:** step 9 done offline. Real read-only check on the dev DB: list (2 clips), places search, photo page of `tvna_p_68e60fcc...`, clip without places (422): OK. `run_all` 872/885 (+ `test_stage5c_app.py`, `test_stage5d_app.py` crash at their first write call). Was red until step 10 (now fixed), all through write routes (they still use `server.clips_dir` / `places_dir`, which are gone, so they answer 500): verify/reject save, new place, place-id, match, publish, photo add/remove/move. Known for the page (not changed): `review/review.js` still reads clip ids as `PP-[0-9]+` (line ~138) and place ids as `tvna_p_[0-9]{4,}` (line 10), so real ids may not open from the page.
+
+---
+
+## 2026-12-03: Stages 5d (photos) and 6 (build) on the dev DB (step 8)
+
+**Decision:**
+- New `tvna_photos.py`: `get_place`, `add_photo`, `peek_photo`, `remove_photo`, `move_photo` on a `PlaceStore` (photos are saved in the place dict's `photos`, via `store.save`). Photo rules and messages are the ones in `tvna_review.py` (imported, not copied), except the file/git wording. The file-based copies in `tvna_review.py` stay for the review app until step 10, then they are deleted (short-lived duplicate of the `add_photo` body, on purpose: `tvna_review.py` and `review_app.py` are not touched in step 8).
+- The old "file changed while uploading" check is now: re-read the place before saving; if its photos changed (or the place is gone) nothing is saved (`photo.changed_db`). The window between that read and the save is tiny; `write_place` still deletes and re-inserts photos (one person at a time).
+- `stage5d_add_photo.py <place_id> ...` and `stage5d_check_photos.py` use `place_store(connect_db)`; `--places-dir` is gone; a DB error says `Database error: ... Stopped the run.`; the `Next:` line has no git/commit (`cli.next_check_db`).
+- `stage6_build_final_dataset.py [PP-id ...]`: clip ids, none = every clip that is not `duplicate_of` (the old glob never had `data/clips/duplicates/`). A bad id stops before any build. Still writes `data/results/final_dataset.json` (snapshot for stage 7), same record shape and warnings; labels use the clip id (`PP-001 "Name"`, no `.json`); wording that named a place file or git now says "in the database". A clip without `clip_id` can no longer happen (primary key), so the file-name fallback is gone.
+- Stage 5c's `Next:` is `python stage6_build_final_dataset.py`.
+- New text keys in `review/texts_en.json`: `photo.no_place_db`, `photo.changed_db`, `cli.next_check_db` (old keys stay for the review app).
+
+**Status:** step 8 done offline (`tests/test_stage5d.py` 62/62, `tests/test_stage6.py` 66/66). Real gate passed 2026-12-03 on place tvna_p_68e60fcc... (clip PP-fb460817...): photo added twice (2nd refused as a duplicate), stage 6 built twice (same file, same report). Review app breaks (steps 9-10): publish calls stage 6 with file paths and `--places-dir` (`test_stage5b_app.py` 3d fails, 2 checks); "Match my clips" (`test_stage5c_app.py`, since step 7); the photo and place pages still read `data/places/` files.
+
+---
+
+## 2026-12-03: Stage 5c matches on the dev DB (step 7)
+
+**Decision:**
+- `match_clips(clips, places, areas, apply)` takes clip dicts and a `PlaceStore`. Matching rules and report groups are unchanged. With `apply`, changed places then changed clips are saved with `write_place` / `write_clip` in ONE transaction, so a clip never points at a missing place. `apply=False` changes nothing.
+- `stage5c_match_places.py [PP-id ...]`: clip ids (none = every clip). `--places-dir`, `--old-places`, the places.json migration and `OLD_PLACES_FILE` are gone (old places are archived, not imported). A bad id stops the run before any change. DB error: `Database error ... Stopped the run.`
+- Report text: `PP-010  "Name"` (no `.json`); a missing place says `has no place in the database`. The `Next:` line has no git, only the stage 6 line. No git pull/push for 5c: the DB is shared.
+
+**Status:** step 7 done offline (`tests/test_stage5c.py` 98/98, `run_all` 928/928). No real DB run yet. `review_app.py` still passes file paths to `match_clips`, so "Match my clips" and `tests/test_stage5c_app.py` fail until steps 9-10.
+
+---
+
+## 2026-12-03: Stage 5a (dedupe) removed; stage 5b reads the dev DB
+
+**Decision:**
+- `stage5a_dedupe_clips.py` and its test are deleted. Stage 1 already refuses a video that is in the DB (`find_by_video`), and `clip_id` is the primary key, so the "copied file" case 5a caught cannot happen any more.
+- `stage5b_validate_clips.py [PP-id ...]` reads clips from the dev DB (`load_clip` per id, or `store.all()` with no ids) and changes nothing. A bad id or missing clip is a problem line (exit 1). `check_place` / `still_to_do` are unchanged (the review app imports them).
+- Stage 4's `Next:` line is now `python stage5b_validate_clips.py <ids>`.
+- The `duplicate_of` column and store field stay in the schema; nothing sets them now.
+
+**Why:** a second duplicate check on the same shared DB adds no safety, and a stage that deletes or moves rows is risk without benefit.
+
+**Status:** step 5 of `docs/plan-stage-db.md` done (offline tests 943/943; no real DB run for 5b yet). 5c–6 and the review app still read files; step 6 (`PlaceStore`) is next.
+
+**Step 6 status (2026-12-03):** `PlaceStore` (`get`, `all`, `save` = place + aliases + photos in one transaction, `find_by_name` by `name_key`) is in `db/store.py` with `tests/test_stage_place_store.py` (offline, total 971/971). It returns the place-file dict; no new column, no migration. No stage uses it yet; step 7 (stage 5c) is next.
+
+---
+
+## 2026-12-03: Stages take clip ids, not file paths; one shared DB connection helper
+
+**Decision:**
+- After the DB move every stage takes **clip ids** (`PP-<uuid hex>`), not file paths: `python stage2_get_audio.py PP-...`. `run_each` prints ids in its summary, its `Next:` line and the "try only the failed clips again" command; `--clips-dir` is dropped (stage 1 first).
+- `tvna_common.database_url()` and `connect_db()` are the only way a stage opens the dev DB: `.env` loaded, `DATABASE_URL` required (else the setup message), `psycopg` imported lazily, `connect_timeout=15`. `db/import_dev.py` reuses them.
+- Stage 1's duplicate message names the clip id. The old "(in duplicates/)" suffix goes: an archived duplicate is a row with `duplicate_of`, not a folder.
+
+**Why:** the DB is the source of truth, so the clip id is the one stable handle for a clip; a file path only makes sense while files are the store, and `data/clips/duplicates/` stops being a place.
+
+**Status:** steps 0–4 of `docs/plan-stage-db.md` done: helper, then stages 1–4 on the dev DB (stage 1 also checked for real: same link twice gives `Duplicate`; stages 2–4 offline tests, then the real gate below). Stage 4 saves `extraction` + `fields` rows (`place_id` null); `data/gemini_answers/` stays files. Stage 5a–6 still read files; step 5 is next. The real gate passed on 2026-12-03: 1 link through stages 1–4, each run twice; the second runs skipped with no API call. The test clip `PP-fb460817…` stays in the dev DB. `clip_store(connect)` lives in `db/store.py`, shared by stages 2–4.
+
+---
+
+## 2026-12-03: Start fresh; stages 1-4 will write straight to the dev DB (changes the "files are the source of truth" line below)
+
+**Decision:**
+- No backfill. The 7 clips, 2 places, audio and final dataset from before are archived in `data/_archive/2026-12-03-before-bulk/` and are not imported. Next work is a bulk run (10-100 links, stages 1-4).
+- Stages 1-4 will load and save clips in the dev DB, not in `data/clips/*.json`. The DB becomes the source of truth; `db/import_dev.py` is only a one-off backfill tool.
+- `db/store.py` is the access layer: it hands a stage the same clip dict the JSON file had. `fields` is `null` until stage 4 has run (an extraction value is set), then a list, possibly empty.
+- Schema changes are numbered files in `db/migrations/`, each applied once (recorded in `tvna.schema_migrations`).
+- No files mode kept next to the DB mode (confirmed by the user): the pipeline needs `DATABASE_URL` to run.
+
+**Why:** several people running bulk batches need one shared place to check "is this video / place already there", without `git pull` and merge conflicts.
+
+**Status:** stages 1-2 now use the dev DB (steps 1-2 done); stages 3-4 still read/write files. The dev DB was cleaned on 2026-12-03: the 6 archived clips and 2 places were removed, so only the new batch clip `PP-bfc138f1…` remains (`areas` keeps the 14 districts). `tvna.schema_migrations` is absent and was left as is; the next `db/import_dev.py` run creates it and re-runs 001 (rerunnable).
+
+---
+
+## 2026-12-03: The pipeline gets a dev Postgres mirror (supersedes "not our own DB")
+
+**Decision:**
+- The git JSON files stay the **source of truth**. A dev Postgres database mirrors them in the `tvna` schema on `tvna-research` (`15.204.112.214:5433`), separate from other research projects on that server.
+- IDs stay **locally generated** by the pipeline (`PP-<uuid hex>`, `tvna_p_<uuid hex>`). The database never mints an ID.
+- B0–B2 are done: `db/migrations/001_initial.sql` (six tables, rerunnable) and `db/import_dev.py` (idempotent upsert). The review app reads/writes it in B3/B4 behind a flag, falling back to files when `DATABASE_URL` is not set.
+- The prod database (website-facing subset) is **Track A**, still blocked on the friend's prod credentials. Publish remains the only path to prod.
+- `data/clips/duplicates/` is imported only when its `clip_id` is unique; an archived copy that shares the kept clip's id is skipped.
+
+**Why:** the review app needs joins and writes that files handle awkwardly at this size, and the same IDs must travel file → dev DB → prod DB → website. Keeping the files as the source of truth means the team can still work offline and git stays the review trail.
+
+**Supersedes:** the 2026-11-29 decision "How we join to the team's database later (stage 7), not our own DB". That decision's field mapping and upsert-by-`place_id` idea still apply to prod; the "we do not build our own database" part is replaced by the dev mirror.
+
+---
+
+## 2026-11-30: Review page is ONE page — one clip through all steps (replaces the 4 separate pages)
+
+**Decision:**
+- The review page is **one page** (`review/index.html` + `review/review.js`), not a page per stage. A sidebar lists the clips; you pick one and take it through its **current step only**, in order: **Clean** (5b) → **Match** (5c) → **Photo** (5d) → **Publish** (6). The detail pane shows just that step's work (the Clean form, the Match suggestions, the Photo window, or the Publish button).
+- A clip's **current step** = the earliest unfinished step across its places: a place needs Clean until verified or rejected; a verified place needs Match until it has a real `place_id`; a matched place needs Photo until its place file has ≥1 photo; then it is ready to Publish. A clip with only rejected places is done after Clean.
+- **"Published" is read from `final_dataset.json`** (a place is published when its real `place_id` is a record there). No data-shape change to clip files. A clip leaves the sidebar only once all its verified places are published.
+- **Publish builds the whole dataset.** The per-clip "Publish" button runs stage 6 (`POST /api/publish`, which runs `stage6_build_final_dataset.py` to `--dataset`); it makes no new place and is safe to run twice. Finished clips then drop off.
+- **"New place" (Match) creates a real place now.** It calls `POST /api/clips/PP-NNN/places/N/new-place`, which mints the next `tvna_p_XXXX` and writes the place file + the id into the clip (shared helper `new_place_entry` in stage 5c). Before, the page only wrote the string `"new"`, so Photo and Publish could not proceed.
+- `/api/clips` now also returns, per place, `photo_count` and `published`, so the sidebar can show each clip's step. The server takes `--dataset` (default `final_dataset.json`).
+- **No manual labels.** An earlier "Later"/"Stuck" idea was dropped: "Later" duplicated the existing **Hold** action (Hold sets a place to `needs_review`, which keeps it on the Clean step to revisit). The computed step badges (Clean/Match/Photo/Ready) plus a "Needs fixing" badge already show which clips need attention.
+- **Look:** the page is restyled after bridgemind.ai — a dark theme, headings in **Sora** and body in **Inter** (both **self-hosted** in `review/fonts/`, because the page is served under a strict `default-src 'self'` policy and loads nothing from the web; `.woff2` was added to the server's served types). Khmer text falls back to the system Khmer font.
+
+**Why:** the team wanted to finish one clip end-to-end in one place, in pipeline order, instead of hopping between four pages. Reading "published" from the dataset keeps the clip files unchanged and makes "done" mean "actually on the website".
+
+**Replaces:** the short-lived 4-page design (`index.html` clean-only, `match.html`, and planned `photos.html`/`publish.html`); `match.html`, `clean.js` and `match.js` were retired, their logic folded into `review.js`.
+
+---
+
 ## 2026-11-29: Review page "Photos" (stage 5d, R5): in-browser photo management
 
 **Decision:**
@@ -13,7 +145,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
   2. Drag & drop image files into the upload dropzone;
   3. Direct clipboard paste (`Ctrl+V` / `Cmd+V`) from anywhere when the modal is open (useful for screenshots or copied web photos);
   4. Paste direct image URL.
-- **Photo upload API (`POST /api/places/<place_id>/photos`):** accepts JSON with `data` (base64 DataURL for files and clipboard pastes) or `url` (for remote links), plus `source` and `credit`. The server decodes base64 into a temp file and delegates directly to `tvna_review.add_photo`, ensuring identical checks (20 MB limit, min 600 px, 1200 px JPG, EXIF stripping, Cloudinary upload, SHA-256 deduplication).
+- **Photo upload API (`POST /api/places/<place_id>/photos`):** accepts JSON with `data` (base64 DataURL for files and clipboard pastes) or `url` (for remote links), plus `source` and `credit`. The server decodes base64 into a temp file and delegates directly to `tvna_review.add_photo`, ensuring identical checks (20 MB limit, 1200 px JPG, EXIF stripping, Cloudinary upload, SHA-256 deduplication).
 - `MAX_PHOTO_BODY` is set to 30 MB specifically for photo uploads (supporting 20 MB images in base64), while keeping all other API endpoints limited to 64 KB.
 - `POST /api/places/<place_id>/photos/<number>/move` reorders photos (photo 1 is the main photo on the website); `POST /api/places/<place_id>/photos/<number>/remove` deletes a photo entry from the place file with a confirmation prompt.
 - Handled safely offline with 21 automated tests in `tests/test_stage5d_app.py`.
@@ -46,6 +178,17 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - Guard rails on the place-id route: only a `verified` place may get an id; a place that already has a real id is refused (edit the clip to change it); an id with no place file is refused; a stale file version is refused (409).
 
 **Why:** matching changes data (new place files, ids in clips), so the person should see a preview and decide the unclear ones before saving. Keeping ids off screen 1 means 5b stays "is this place right?" and 5c stays "which place is it?". The team rule (one person runs 5c at a time, git pull before, push after) is unchanged; the page shows it.
+
+## 2026-11-29: Match page is a to-do list, one place at a time (replaces the batch preview/apply)
+
+**Decision:**
+- The Match page (`review/match.html` + `match.js`) is now its own page (step 2 of 4, see the pages plan) and a **to-do list**: it lists only `verified` places that still have no `place_id`. A place with a `place_id` (an existing id or `"new"`) is done and leaves the list.
+- The person opens **one** place at a time. The page searches the place files by the place's names/Maps link (`GET /api/places`) and shows the possible same places. The person clicks **"Same place: use tvna_p_XXXX"** or **"New place"**; the choice is saved for that one clip with `POST /api/clips/PP-NNN/places/N/place-id`, then that place leaves the list and the next one opens.
+- This replaces the batch flow (range → `POST /api/match` preview → "Save matches" → grouped report). `POST /api/match` and `match_clips()` (the command's engine) stay for the command line; the page no longer calls `/api/match`.
+- `/api/clips` now returns `place_id` for each place (it did not before), so the page can tell a matched place from one still to do. This is the only server change; the place-id route and its guard rails (verified-only, no overwrite, 409 on stale) are unchanged.
+- Empty list → "all matched"; the "Next: Publish" button appears only once the Publish page exists (`nextStepLink` returns null until then).
+
+**Why:** the team wanted each review step to be a plain to-do list where finished items disappear, and matching one place at a time (see the suggestions, click once) is simpler than reading a five-group batch report and deciding "apply all". The safety is the same because every save still goes through the same place-id route; only the screen changed.
 
 ## 2026-11-28: Review page screen 1 (Clean, 5b): what it saves and how it searches
 
@@ -96,7 +239,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Decision:**
 - Photos are added after 5c, only to **new** places (0 photos); a known place already has them. 1 to 5 per place, photo 1 is the main one.
-- `stage5d_add_photo.py` (and later the review page) uses one shared function, `tvna_review.add_photo`. Each photo is checked (20 MB at most, at least 600 px on each side, 5 at most, not the same picture twice), made a 1200 px JPG without EXIF (no GPS), and put on Cloudinary as `tvna/places/<place_id>-<first 10 of sha256>`. Only the link goes in the place file.
+- `stage5d_add_photo.py` (and later the review page) uses one shared function, `tvna_review.add_photo`. Each photo is checked (20 MB at most, 5 at most, not the same picture twice), made a 1200 px JPG without EXIF (no GPS), and put on Cloudinary as `tvna/places/<place_id>-<first 10 of sha256>`. Only the link goes in the place file.
 - Each entry is `{url, source, credit, sha256}`. `source` is one of a fixed list; `credit` is needed.
 - Removing a photo takes it off the place file only; the picture stays on Cloudinary.
 - Photos stay in our place files for now. A later step loads them into the website team's database, once the field differences are agreed.
@@ -252,3 +395,9 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - A code review runs on the changes. The report says what it found and what was fixed.
 
 **Why:** a stage 2 bug (a saved `null` caption asked TikTok again on every run) got past tests that only used filled values.
+
+## 2026-12-01: No minimum photo size
+
+**Decision:** the 600 px minimum on each side is removed from photo checks. Other checks stay (20 MB, 5 per place, no duplicates, 1200 px JPG without EXIF).
+
+**Why:** the team could not find large photos on Google Maps, and the check blocked every small one. A small photo may look blurry on the site.

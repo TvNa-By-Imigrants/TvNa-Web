@@ -1,5 +1,7 @@
-"""Offline checks for stage6_build_final_dataset.py: every kind of value (filled, null, "", missing), run twice."""
+"""Offline checks for stage6_build_final_dataset.py: every kind of value (filled, null, "", missing), run twice.
+Fake stores: the clips and places are test dicts kept in temp .json files; the fake stores hand them back as the DB would."""
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -7,6 +9,8 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
+
+import psycopg
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
@@ -60,9 +64,36 @@ def clip(name, places, creator="@tester", fields_value=MISSING, source=MISSING):
     write(p, c)
     return p
 
-def run():
-    sys.argv = ["stage6_build_final_dataset.py", *sorted(map(str, CLIPS.glob("*.json"))),
-                "--places-dir", str(PLACES), "--output", str(OUT)]
+FAIL = {"db": False}
+
+class FakeConn:
+    pass
+
+class FakeClipStore:
+    conn = FakeConn()
+    def get(self, clip_id):
+        p = CLIPS / f"{clip_id}.json"
+        return load(p) if p.is_file() else None
+    def all(self):
+        return [load(p) for p in sorted(CLIPS.glob("*.json"))]
+
+class FakePlaceStore:
+    def __init__(self, conn):
+        pass
+    def all(self):
+        return [copy.deepcopy(load(p)) for p in sorted(PLACES.glob("*.json"))]
+
+@contextlib.contextmanager
+def fake_clip_store(connect):
+    if FAIL["db"]:
+        raise psycopg.OperationalError("database down")
+    yield FakeClipStore()
+
+s6.clip_store, s6.PlaceStore, s6.connect_db = fake_clip_store, FakePlaceStore, lambda: None
+
+def run(*ids, ids_given=True):
+    ids = ids or ([p.stem for p in sorted(CLIPS.glob("*.json"))] if ids_given else [])
+    sys.argv = ["stage6_build_final_dataset.py", *ids, "--output", str(OUT)]
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out):
         try:
@@ -109,7 +140,7 @@ data = load(OUT) if OUT.exists() else []
 rec = {r["place_id"]: r for r in data}
 check("2 only places with a known place_id, not rejected", sorted(rec) == ["tvna_p_0001", "tvna_p_0002", "tvna_p_0003"],
       sorted(rec))
-check("3 unknown place_id is a warning", "tvna_p_9999 has no place file, so not published" in out, out)
+check("3 unknown place_id is a warning", "tvna_p_9999 has no place in the database, so not published" in out, out)
 
 text = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
 check('4 no "" in the output: empty values are null', '""' not in text, text)
@@ -127,7 +158,7 @@ check('7 speaker_opinion null / "" / missing -> null',
 check('8 creator "" / null / missing -> null, not counted in popularity, warned',
       m1.get("PP-002", {}).get("creator") is None and r1.get("popularity") == 1 and r2.get("popularity") == 0
       and r3.get("popularity") == 0 and r3.get("mentions", [{}])[0].get("creator", "x") is None
-      and all(f"PP-00{n}.json: no creator" in out for n in (2, 3, 4)), (r1, out))
+      and all(f"PP-00{n}: no creator" in out for n in (2, 3, 4)), (r1, out))
 check("9 lists: values from every clip, no repeats; area is one real district, null when none",
       r1.get("price_range") == ["$1-3"] and r1.get("category") == ["cafe"] and r1.get("area") == "Tuol Kouk"
       and r2.get("area", "x") is None and r3.get("area", "x") is None
@@ -150,7 +181,7 @@ check("R 2nd run: same output byte for byte, no clip or places.json changed",
       code2 == 0 and OUT.read_bytes() == raw_out and all(p.read_bytes() == b for p, b in raw_in.items()), out2)
 check("R 2nd run: same report", out2 == out, (out, out2))
 
-# S. hand-edited values
+# S. hand-edited values (a clip always has its clip_id in the database)
 write_places([{"place_id": "tvna_p_0001", "place_name": "Tea Kingdom", "aliases": ["", None, "Tea Kingdom", "TK"],
                 "area": [], "google_maps_url": None},
                {"place_id": "tvna_p_0002", "place_name": "Brown Coffee", "aliases": "Brown", "area": []}])
@@ -159,21 +190,18 @@ for f in CLIPS.glob("*.json"):
 for n, creator in [(1, "@a"), (2, "@b"), (3, "   ")]:
     c = clip(f"PP-1{n:02d}", [place(place_id="tvna_p_0001"), place(place_id="tvna_p_0002", place_name="Brown Coffee")],
              creator=creator)
-    d = load(c)
-    d["clip_id"] = None if n < 3 else ""  # broken clip files: no clip_id
-    write(c, d)
 code, out = run()
 rec = {r["place_id"]: r for r in load(OUT)} if OUT.exists() else {}
 r1, r2 = rec.get("tvna_p_0001", {}), rec.get("tvna_p_0002", {})
 check('S1 aliases with "" / null / a typed text: no crash, never published',
       code == 0 and r1.get("place_name") == "Tea Kingdom" and r2.get("place_name") == "Brown Coffee"
       and "place_name_alt" not in r1 and "aliases" not in r1 and "TK" not in OUT.read_text(encoding="utf-8"), (r1, r2))
-check("S2 clips with no clip_id stay separate mentions (file name used), popularity counts both creators",
+check("S2 each clip is its own mention (its clip_id), popularity counts both creators",
       [m["clip_id"] for m in r1.get("mentions", [])] == ["PP-101", "PP-102", "PP-103"] and r1.get("popularity") == 2,
       r1)
 m3 = next((m for m in r1.get("mentions", []) if m["clip_id"] == "PP-103"), {})
 check('S3 creator of only spaces -> null, warned, not counted',
-      "creator" in m3 and m3["creator"] is None and "PP-103.json: no creator" in out, (r1, out))
+      "creator" in m3 and m3["creator"] is None and "PP-103: no creator" in out, (r1, out))
 
 # N. place_name in places.json edited by hand: filled with spaces / null / "" / missing / a list / a number
 for f in CLIPS.glob("*.json"):
@@ -189,7 +217,7 @@ check("N1 place_name with spaces is trimmed",
       code == 0 and rec.get("tvna_p_0001", {}).get("place_name") == "Tea Kingdom", (code, out, rec))
 check('N2 place_name null / "" / missing / a list / a number: no crash, null (not an alias), warned',
       code == 0 and all(i in rec and rec[i]["place_name"] is None for i in nameless)
-      and all(f"{i}: no place_name in its place file" in out for i in nameless)
+      and all(f"{i}: no place_name, so the website shows no name" in out for i in nameless)
       and "Old Name" not in OUT.read_text(encoding="utf-8") and "tvna_p_0001: no place_name" not in out, (out, rec))
 raw_out = OUT.read_bytes()
 code2, out2 = run()
@@ -221,10 +249,10 @@ check("W2 opinion of only spaces -> null; creator with spaces trimmed; creator t
 check("W3 same place twice in one clip: the same opinion is not repeated, a different one is joined",
       m1.get("PP-301", {}).get("speaker_opinion") == "Good tea; Nice staff", m1.get("PP-301"))
 check("W4 verified clips with other spellings: published under the places.json name, no warning (5c says it once)",
-      r1.get("place_name") == "Luv selfie booth" and "PP-303.json" not in out and "PP-305.json" not in out
+      r1.get("place_name") == "Luv selfie booth" and "PP-303" not in out and "PP-305" not in out
       and {"PP-303", "PP-305"} <= set(m1), (out, m1))
 check("W5 unchecked clip: left out, warned once with its status",
-      out.count('PP-304.json "Always Selfie-Booth": verification_status "needs_review", not verified by the team, '
+      out.count('PP-304 "Always Selfie-Booth": verification_status "needs_review", not verified by the team, '
                 'left out') == 1 and "PP-304" not in m1, out)
 raw_out = OUT.read_bytes() if OUT.exists() else b""
 code2, out2 = run()
@@ -246,7 +274,7 @@ shown = ['"needs_review"', '"auto_added"', "null", '""', "null", '"Verified"']
 check('V1 status needs_review / auto_added / null / "" / missing / a typo: left out, warned with the status; '
       "verified published",
       code == 0 and [m["clip_id"] for m in r1.get("mentions", [])] == ["PP-501"] and r1.get("popularity") == 1
-      and all(f'PP-50{i}.json "Tea Kingdom": verification_status {shown[i - 2]}, not verified by the team, left out'
+      and all(f'PP-50{i} "Tea Kingdom": verification_status {shown[i - 2]}, not verified by the team, left out'
               in out for i in range(2, 8))
       and "Not checked" not in OUT.read_text(encoding="utf-8"), (out, r1))
 check("V2 places with no place_id: counted in one line (5c lists them), not one by one",
@@ -262,7 +290,7 @@ clip("PP-601", [place(place_id="tvna_p_0001", verification_status="needs_review"
 clip("PP-602", [place(place_id=None, verification_status="rejected")], creator="")
 code, out = run()
 check("V4 same unchecked place twice in one clip: warned once",
-      out.count('PP-601.json "Tea Kingdom": verification_status "needs_review"') == 1, out)
+      out.count('PP-601 "Tea Kingdom": verification_status "needs_review"') == 1, out)
 check("V5 no creator warning for a clip with nothing published; a rejected place is not counted as missing an id",
       "no creator" not in out and "no place_id yet" not in out, out)
 
@@ -303,8 +331,8 @@ bad = clip("PP-704", [place(place_id="tvna_p_0002", place_name="Brown Coffee", a
                       place(place_id="tvna_p_0003", place_name="Luv selfie booth", area={"d": 1})])
 code_bad, out_bad = run()
 check("A7 area typed as true / {...}: no crash, left out with a warning (not silently)",
-      code_bad == 0 and 'PP-704.json "Brown Coffee": area true is not text, left out' in out_bad
-      and 'PP-704.json "Luv selfie booth": area {"d": 1} is not text, left out' in out_bad, out_bad)
+      code_bad == 0 and 'PP-704 "Brown Coffee": area true is not text, left out' in out_bad
+      and 'PP-704 "Luv selfie booth": area {"d": 1} is not text, left out' in out_bad, out_bad)
 bad.unlink()
 code, out = run()
 raw_out = OUT.read_bytes() if OUT.exists() else b""
@@ -323,8 +351,8 @@ check("B1 numbers typed in two clips (5 and 10): both kept as text, not joined i
       code == 0 and r.get("price_range") == ["5", "10"] and r.get("opening_hours") == ["7.5"], r)
 check("B2 the clips-disagree warning still shows", "clips disagree on price_range: ['5', '10']" in out, out)
 check("B3 each value that is not text is warned with its clip",
-      'PP-801.json "Tea Kingdom": price_range 5 is not text, published as "5"' in out
-      and 'PP-802.json "Tea Kingdom": price_range 10 is not text, published as "10"' in out, out)
+      'PP-801 "Tea Kingdom": price_range 5 is not text, published as "5"' in out
+      and 'PP-802 "Tea Kingdom": price_range 10 is not text, published as "10"' in out, out)
 check("B4 true / {...} in a list: left out and warned; the number kept as text",
       r.get("menu_items") == ["milk tea", "2"] and "menu_items true is not text, left out" in out
       and 'menu_items {"x": 1} is not text, left out' in out, (r, out))
@@ -405,8 +433,8 @@ r = (load(OUT) or [{}])[0] if OUT.exists() else {}
 mention = (r.get("mentions") or [{}])[0]
 check("Q1 video_url / cover_url that are not https:// links: published as null, warned",
       code == 0 and mention.get("video_url", "x") is None and mention.get("cover_url", "x") is None
-      and 'PP-951.json: source.url "javascript:alert(1)" is not an https:// link, published as null' in out
-      and 'PP-951.json: source.cover_url "http://insecure/cover.jpg" is not an https:// link' in out
+      and 'PP-951: source.url "javascript:alert(1)" is not an https:// link, published as null' in out
+      and 'PP-951: source.cover_url "http://insecure/cover.jpg" is not an https:// link' in out
       and "javascript" not in OUT.read_text(encoding="utf-8"), (out, r))
 check('Q2 photo source trimmed ("Other: Facebook page")', (r.get("photos") or [{}])[0].get("source") == "Other: Facebook page", r)
 check('Q3 a place with no name: the photo warning says "(no name)", not "None"',
@@ -420,36 +448,44 @@ check("Q4 every verified place left out for photos: stops (exit 1), final_datase
 code2, out2 = run()
 check("Q5 2nd run: same report, file still not changed", (code2, out2) == (code, out) and OUT.read_bytes() == before, out2)
 
-# C. place files missing or broken: a clear message, not a Python error
+# C. no places, a bad clip id, no ids, a duplicate clip, a database error: a clear message, not a Python error
 raw_out = OUT.read_bytes()
-shutil.rmtree(PLACES)
-code, out = run()
-check("C1 no places folder: says run stage 5c first, exit 1, output not written again",
-      code == 1 and "No place files in" in out and "Run stage 5c first" in out and "Traceback" not in out
-      and OUT.read_bytes() == raw_out, out)
-PLACES.mkdir()
-code, out = run()
-check("C1b empty places folder: says run stage 5c first", code == 1 and "No place files in" in out, out)
-(PLACES / "tvna_p_0001.json").write_text('{"place_id": "tvna_p_0001",}', encoding="utf-8")
-code, out = run()
-check("C2 broken place file: names the file, exit 1, nothing changed",
-      code == 1 and "Can't read" in out and "tvna_p_0001.json" in out and "Nothing changed" in out
-      and OUT.read_bytes() == raw_out, out)
 write_places([])
-(PLACES / "tvna_p_0001.json").mkdir()
 code, out = run()
-check("C4 a place file that is a folder: clear message, no crash", code == 1 and "Can't read" in out and "Traceback" not in out, out)
-write_places([])
-write(PLACES / "tvna_p_0001.json", {"place_name": "no id"})
+check("C1 no places in the database: says run stage 5c first, exit 1, file not changed",
+      code == 1 and "No places in the database" in out and "Run stage 5c first" in out and "Traceback" not in out
+      and OUT.read_bytes() == raw_out, out)
+write_places([{"place_id": "tvna_p_0001", "place_name": "Has Photo", "area": "Chamkar Mon"}])
+before_clips = {p: p.read_bytes() for p in CLIPS.glob("*.json")}
+for bad in ("PP-9999", "PP-951.json", "data/clips/PP-951.json", ""):
+    code, out = run("PP-951", bad)
+    check(f"C2 bad clip id {bad!r}: stops before building, names it, file not changed",
+          code == 1 and bad in out and "Nothing changed" in out and "Traceback" not in out
+          and OUT.read_bytes() == raw_out, out)
+code, out = run(ids_given=False)
+check("C3 no ids = every clip in the database", code == 0 and f"from {len(list(CLIPS.glob('*.json')))} clips" in out, out)
+raw_all = OUT.read_bytes()
+code2, out2 = run(ids_given=False)
+check("C3b no ids, 2nd run: same output and report", code2 == 0 and OUT.read_bytes() == raw_all and out2 == out, out2)
+dup = load(CLIPS / "PP-951.json")
+dup["clip_id"], dup["duplicate_of"] = "PP-952", "PP-951"
+write(CLIPS / "PP-952.json", dup)
+code, out = run(ids_given=False)
+m = load(OUT)[0]["mentions"] if OUT.exists() and load(OUT) else []
+check("C4 no ids: a duplicate_of clip is left out (no extra mention, not counted)",
+      code == 0 and f"from {len(list(CLIPS.glob('*.json'))) - 1} clips" in out and all(x["clip_id"] != "PP-952" for x in m), (out, m))
+code, out = run("PP-951", "PP-952")
+check("C4b a duplicate_of clip given by id is built", code == 0 and any(x["clip_id"] == "PP-952" for x in load(OUT)[0]["mentions"]), out)
+(CLIPS / "PP-952.json").unlink()
+raw_out = OUT.read_bytes()
+FAIL["db"] = True
 code, out = run()
-check("C3 place file without place_id: says it must be the file name", code == 1
-      and "its place_id must be the file name (tvna_p_0001)" in out, out)
-write(PLACES / "tvna_p_0001.json", {"place_id": "tvna_p_0002", "place_name": "Tea Kingdom"})
-code, out = run()
-check("C5 place file whose place_id differs from its name: refused", code == 1 and "must be the file name" in out, out)
-write(PLACES / "tvna_p_0001.json", ["not", "a", "place"])
-code, out = run()
-check("C6 place file that is a list: refused, no crash", code == 1 and "must be the file name" in out and "Traceback" not in out, out)
+FAIL["db"] = False
+check("C5 database error: says so, exit 1, file not changed, no crash",
+      code == 1 and "Database error" in out and "Stopped the run" in out and "Traceback" not in out
+      and OUT.read_bytes() == raw_out, out)
+check("C6 no stage 6 command asks for a file path or --places-dir any more",
+      "--places-dir" not in s6.__doc__ and "data/clips" not in s6.__doc__ and "*.json" not in s6.__doc__)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)
