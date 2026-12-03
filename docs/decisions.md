@@ -14,7 +14,7 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - Stage 5c's `Next:` is `python stage6_build_final_dataset.py`.
 - New text keys in `review/texts_en.json`: `photo.no_place_db`, `photo.changed_db`, `cli.next_check_db` (old keys stay for the review app).
 
-**Status:** step 8 done offline (`tests/test_stage5d.py` 62/62, `tests/test_stage6.py` 66/66). No real DB run yet. Review app breaks (steps 9-10): publish calls stage 6 with file paths and `--places-dir` (`test_stage5b_app.py` 3d fails, 2 checks); "Match my clips" (`test_stage5c_app.py`, since step 7); the photo and place pages still read `data/places/` files.
+**Status:** step 8 done offline (`tests/test_stage5d.py` 62/62, `tests/test_stage6.py` 66/66). Real gate passed 2026-12-03 on place tvna_p_68e60fcc... (clip PP-fb460817...): photo added twice (2nd refused as a duplicate), stage 6 built twice (same file, same report). Review app breaks (steps 9-10): publish calls stage 6 with file paths and `--places-dir` (`test_stage5b_app.py` 3d fails, 2 checks); "Match my clips" (`test_stage5c_app.py`, since step 7); the photo and place pages still read `data/places/` files.
 
 ---
 
