@@ -5,7 +5,7 @@ Decided 2026-12-03 (`docs/decisions.md`): the dev Postgres (`tvna` schema) is th
 
 Saved after approval as `docs/plan-stage-db.md`.
 
-**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 ✅ (2026-12-03, 5a removed, 5b ported) · step 6 ✅ (2026-12-03, offline tests 971/971) · step 7 next · steps 8-10 later.
+**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 ✅ (2026-12-03, 5a removed, 5b ported) · step 6 ✅ (2026-12-03, offline tests 971/971) · step 7 ✅ (2026-12-03, offline only; no real DB run yet; `test_stage5c_app.py` fails until steps 9-10) · step 8 next · steps 9-10 later.
 
 ## How we work (gate rule)
 - **One step per session. Each step ends with a STOP: I show what changed and what to check, then wait for your OK.** I do not start the next step, and I do not push, until you say so.
@@ -40,7 +40,7 @@ Saved after approval as `docs/plan-stage-db.md`.
 **Step 6 - Places in the DB** (`PlaceStore` in `db/store.py` + test) — ✅ done 2026-12-03 (offline tests, `tests/test_stage_place_store.py`)
 - `get`, `all`, `save` (place + aliases + photos), name/alias lookup. Same dict as the place file. No stage uses it yet.
 
-**Step 7 - Stage 5c Match** (`stage5c_match_places.py`)
+**Step 7 - Stage 5c Match** (`stage5c_match_places.py`) — ✅ done 2026-12-03 (offline tests; real gate not run yet)
 - Clips via `DbStore`, places via `PlaceStore`. Save the place first, then the clip field (FK), one transaction.
 
 **Step 8 - Stage 5d Photos + Stage 6 Build**

@@ -4,6 +4,17 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Stage 5c matches on the dev DB (step 7)
+
+**Decision:**
+- `match_clips(clips, places, areas, apply)` takes clip dicts and a `PlaceStore`. Matching rules and report groups are unchanged. With `apply`, changed places then changed clips are saved with `write_place` / `write_clip` in ONE transaction, so a clip never points at a missing place. `apply=False` changes nothing.
+- `stage5c_match_places.py [PP-id ...]`: clip ids (none = every clip). `--places-dir`, `--old-places`, the places.json migration and `OLD_PLACES_FILE` are gone (old places are archived, not imported). A bad id stops the run before any change. DB error: `Database error ... Stopped the run.`
+- Report text: `PP-010  "Name"` (no `.json`); a missing place says `has no place in the database`. The `Next:` line has no git, only the stage 6 line. No git pull/push for 5c: the DB is shared.
+
+**Status:** step 7 done offline (`tests/test_stage5c.py` 98/98, `run_all` 928/928). No real DB run yet. `review_app.py` still passes file paths to `match_clips`, so "Match my clips" and `tests/test_stage5c_app.py` fail until steps 9-10.
+
+---
+
 ## 2026-12-03: Stage 5a (dedupe) removed; stage 5b reads the dev DB
 
 **Decision:**

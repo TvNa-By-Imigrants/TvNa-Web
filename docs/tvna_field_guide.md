@@ -5,7 +5,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
 - The scripts are in the repo root (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
-- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; stages 2–4 still read the old `data/clips/` files until their step. `areas.json` in `data/reference/`, one file per place in `data/places/` (until 2026-11-28 all places were in `data/results/places.json`), `final_dataset.json` in `data/results/`.
+- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d–6 still read the old `data/clips/` and `data/places/` files until step 8. `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
 Missing information is always `null` (never `""`, "N/A" or "Unknown").
@@ -91,7 +91,7 @@ Another clip, `PP-007.json` from creator `@foodkh`, also talks about Tea Kingdom
 
 ### File 2: place file (`places/tvna_p_0005.json`), one per real place
 
-One file per **real place** (until 2026-11-28 all places were in one `places.json`): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
+One row per **real place** in the dev DB (stage 5d–6 still read the old `data/places/<place_id>.json` files until step 8): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
 
 ```json
 {
@@ -367,13 +367,13 @@ Also unclear: a Maps link or a name shared by two or more places, and the same n
 | Result | What happens | Report group |
 |---|---|---|
 | One place matches | Reuse its `place_id`. New names are added to `aliases`. An empty `area` is filled; a different district is reported (`another district "…", the place file keeps "…"`) | matched |
-| No place matches | New place file `data/places/<place_id>.json` with the next number (`tvna_p_0002`, ...). One person runs 5c at a time | new |
+| No place matches | New place in the DB with a fresh id (`tvna_p_` + a long code). One person runs 5c at a time | new |
 | Unclear (several places, or only close) | `place_id` stays null. The team writes the suggested id in the clip (same place) or `"new"` (a different place), then runs 5c again | unclear |
 
 - Only `verified` places are matched. `rejected` places are skipped. Every other place is listed as `waiting for review` with its status, and nothing changes for it (not even a `place_id` the team wrote).
 - A place that already has a `place_id` is not matched again. 5c only adds what is new (another name, a district or Maps link the place didn't have) and reports a different district on every run; otherwise it is counted as skipped.
 - Skipped: `rejected` places, places with no name, and places with a `place_id` that add nothing new.
-- A `place_id` that has no place file is reported as `unknown_id`.
+- A `place_id` that has no place in the database is reported as `unknown_id`.
 - The team checks the report. For matched and new places, confirm it is the right place by name, aliases and `google_maps_url`.
 - One alias belongs to one place only.
 - Branches of one shop = one place, with one district in `area` (the first one 5c saw). One district per branch is for Capstone 2.

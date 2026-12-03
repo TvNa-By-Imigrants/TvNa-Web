@@ -13,7 +13,7 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
-> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4 and the 5b check now use the dev DB (clip ids); stages 5c–6 still read `data/clips/` until steps 7–8. Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. Run stages 1–4 and 5b only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4, the 5b check and 5c now use the dev DB (clip ids; 5c saves clips and places there); stages 5d–6 and the review page still read `data/clips/` and `data/places/` until steps 8–10 (the review page's "Match my clips" does not work until then). Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. Run stages 1–4 and 5b only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
 
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
@@ -56,7 +56,7 @@ Each video is **one clip**. Stage 1 saves it in the dev database; every stage fi
 | **3. Transcript** | Gemini | the WAV | in the clip: `stt` (the transcript, Khmer + English) |
 | **4. Places** | Gemini + code | `stt.transcript` + `source.caption` | in the clip: `fields` (one object per place) and `extraction`; a copy in `data/gemini_answers/PP-NNN.json` |
 | **5b. Team review** | **people** | places that are not `verified` yet | fills what is missing, then sets `verification_status` to `verified` or `rejected` |
-| **5c. Match** | script | `verified` places | `fields[].place_id` in the clip; one file per real place, `data/places/<place_id>.json` |
+| **5c. Match** | script | `verified` places | `fields[].place_id` in the clip; one row per real place in the dev DB |
 | **5d. Photos** | **people** + script (Cloudinary) | new places (0 photos) | 1–5 photos in the place file: `photos: [{url, source, credit, sha256}]` |
 | **6. Final dataset** | script | clips + `data/places/` + `areas.json` | `data/results/final_dataset.json` (only `verified` places with at least 1 photo; with photos, video links and covers) |
 
@@ -183,12 +183,11 @@ PP-007.json  "Beans Barley", also "Beans and Barley"  (@pengpos)        ─┘  
 
 **New ids are numbers:** the next free one after the highest (`tvna_p_0001` → `tvna_p_0002`). Two computers running 5c at once would both pick the same number, so **one person runs 5c at a time** until the database gives out the ids.
 
-**One file per place** (`data/places/`), so people matching different places never edit the same file. The first 5c run after 2026-11-28 moves the old `data/results/places.json` into these files and deletes it (git keeps its history).
+**Places are rows in the dev DB.** 5c saves the places and the clips in one step, so a clip never points to a missing place. The old `places.json` is archived, not imported.
 
 **Team rule, so 5c runs never clash:**
 1. **One person at a time** runs 5c. Say in the team chat before you start.
-2. `git pull` right before 5c, and commit + `git push` right after.
-3. If git still shows a conflict in a place file, keep both sides: every name in `aliases`.
+2. No `git pull` or `git push` for 5c: the database is shared.
 
 Every name that gets a `place_id` is added to that place's `aliases`, so next time it matches exactly. That's why "Beans Bali" (PP-005's other name) and "Beans and Barley" (PP-007's) are both in `aliases` now: a future video with either spelling matches at once.
 
@@ -283,9 +282,7 @@ python stage4_extract_places.py PP-005 PP-006                  # 4. clip ids fro
 
 # 5b. team review, by hand (see Stage 5b), then check it:
 python stage5b_validate_clips.py                           # 5b. check the review in the DB (changes nothing)
-git pull                                                   # 5c. right before matching
-python stage5c_match_places.py data/clips/PP-0[4-7]?.json  # 5c. your range only (here PP-040–079), one person at a time
-git add data/places data/clips && git commit -m "Match my clips" && git push   # 5c. right after
+python stage5c_match_places.py PP-005 PP-006               # 5c. clip ids from the dev DB (no ids = every clip), one person at a time
 python stage5d_check_photos.py                             # 5d. which new places need photos (changes nothing)
 python stage5d_add_photo.py tvna_p_0002 front.jpg inside.jpg --source "Google Maps" --credit "Dara S."   # 5d.
 git add data/places && git commit -m "Photos" && git push  # 5d. right after

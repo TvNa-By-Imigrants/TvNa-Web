@@ -27,7 +27,6 @@ REFERENCE_DIR = DATA_DIR / "reference"  # fixed lists, set once
 RESULTS_DIR = DATA_DIR / "results"  # made by stages 5c and 6
 AREAS_FILE = REFERENCE_DIR / "areas.json"
 PLACES_DIR = DATA_DIR / "places"  # one file per place, <place_id>.json, made by stage 5c
-OLD_PLACES_FILE = RESULTS_DIR / "places.json"  # before 2026-11-28 all places were in this one file
 FINAL_DATASET_FILE = RESULTS_DIR / "final_dataset.json"
 CLIPS_DIR = DATA_DIR / "clips"
 AUDIO_DIR = DATA_DIR / "audio"
