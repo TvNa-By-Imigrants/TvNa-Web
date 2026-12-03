@@ -21,8 +21,8 @@ API:
     GET  /api/choices                            districts, categories, statuses, reviewers
 
 Usage:
-    python review_app.py [--port 8765] [--clips-dir data/clips] [--places-dir data/places]
-                         [--areas data/reference/areas.json] [--dataset data/results/final_dataset.json]
+    python review_app.py [--port 8765] [--areas data/reference/areas.json]
+                         [--dataset data/results/final_dataset.json]
 """
 import argparse
 import base64
@@ -37,11 +37,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import psycopg
+
 import stage5c_match_places as s5c
+import tvna_photos
 import tvna_review as tr
+from db.store import clip_store, place_store
 from stage4_extract_places import split_transcript
 from stage5b_validate_clips import check_place, still_to_do
-from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, FINAL_DATASET_FILE, PLACE_ID, PLACES_DIR, as_list,
+from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
                          display_path, is_verified, load_areas, load_json, load_places, name_key, name_score,
                          place_file, save_json, text_or_none)
 
@@ -54,7 +58,6 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 MAX_BODY = 64 * 1024
 MAX_PHOTO_BODY = 30 * 1024 * 1024  # up to 20 MB raw photo in base64
 CAPTION_CHARS = 100
-CLIP_ID = re.compile(r"PP-[0-9]+")  # ASCII digits only: the id becomes a file name
 SEARCH_LIMIT = 10
 SEARCH_SCORE = 70  # lower than 5c's "unclear" (75): this box is for a person to look, not to decide
 CONTAINED_MIN = 3
@@ -113,29 +116,16 @@ def published_ids(server) -> set:
 
 
 def photo_counts(server) -> dict:
-    """place_id -> photo count, for the place files that exist (count None when a file's photos are unreadable).
-    A broken place folder -> no counts, so every photo_count is null; the list still loads."""
-    try:
-        places = load_places(server.places_dir)
-    except (OSError, ValueError):
-        return {}
+    """place_id -> photo count, for the places in the database (count None when a place's photos are unreadable)."""
     counts = {}
-    for place in places:
+    for place in server.places.all():
         place_id = place.get("place_id")
         if isinstance(place_id, str):
             counts[place_id] = tr.photo_problems(place)[0]
     return counts
 
 
-def clip_summary(path: Path, areas, published, counts) -> dict:
-    try:
-        clip = load_json(path)
-    except json.JSONDecodeError as e:
-        return {"clip_id": path.stem, "error": tr.text("api.broken_clip", file=path.name, line=e.lineno, column=e.colno)}
-    except (OSError, ValueError) as e:
-        return {"clip_id": path.stem, "error": tr.text("review.cant_read", file=display_path(path), reason=e)}
-    if not isinstance(clip, dict):
-        return {"clip_id": path.stem, "error": tr.text("api.not_clip", file=display_path(path))}
+def clip_summary(clip: dict, areas, published, counts) -> dict:
     fields = clip.get("fields")
     places = None
     if isinstance(fields, list):
@@ -150,14 +140,13 @@ def clip_summary(path: Path, areas, published, counts) -> dict:
                            "photo_count": counts.get(real) if real else None,
                            "published": bool(real) and real in published,
                            "group": info["group"], "problems": len(info["problems"])})
-    return {"clip_id": path.stem, "caption": caption_start(clip), "places": places}
+    return {"clip_id": clip["clip_id"], "caption": caption_start(clip), "places": places}
 
 
 def list_clips(server, body) -> dict:
-    paths = [p for p in server.clips_dir.glob("PP-*.json") if CLIP_ID.fullmatch(p.stem)]
-    paths.sort(key=lambda p: int(p.stem[3:]))
+    clips = [c for c in server.clips.all() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
     published, counts = published_ids(server), photo_counts(server)
-    return {"clips": [clip_summary(p, server.areas, published, counts) for p in paths]}
+    return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
 
 def clip_path(server, clip_id: str) -> Path:
@@ -170,13 +159,22 @@ def clip_path(server, clip_id: str) -> Path:
     return path
 
 
+def clip_of(server, clip_id: str) -> dict:
+    """The clip from the database. A bad id or a missing clip is a 404; a clip stage 4 has not run on is a 422."""
+    if not CLIP_ID.fullmatch(clip_id):
+        raise ApiError(404, "api.bad_id")
+    clip = server.clips.get(clip_id)
+    if clip is None or clip.get("duplicate_of"):
+        raise ApiError(404, "api.no_clip_db", clip_id=clip_id)
+    if not isinstance(clip.get("fields"), list):
+        raise ApiError(422, "api.as_is", message=tr.text("review.no_fields", file=clip_id))
+    return clip
+
+
 def read_one(server, body, clip_id: str) -> dict:
-    try:
-        raw, clip = tr.read_clip(clip_path(server, clip_id))
-    except tr.ReviewError as e:
-        raise ApiError(422, "api.as_is", message=str(e)) from None
+    clip = clip_of(server, clip_id)
     places = [{"number": n, **place_status(p, server.areas)} for n, p in enumerate(clip["fields"], 1)]
-    return {"clip": clip, "version": tr.file_version(raw), "places": places, "segments": segments(clip)}
+    return {"clip": clip, "version": tr.clip_version(clip), "places": places, "segments": segments(clip)}
 
 
 def segments(clip: dict) -> list:
@@ -237,12 +235,8 @@ def find_places(server, query) -> dict:
     asked = parse_qs(query.decode(), keep_blank_values=True)
     names = [n for n in filter(None, map(text_or_none, asked.get("q", []))) if name_key(n)]
     link = text_or_none((asked.get("maps") or [None])[0])
-    try:
-        places = load_places(server.places_dir)
-    except ValueError as e:
-        raise ApiError(422, "api.as_is", message=str(e)) from None
     found = []
-    for place in places:
+    for place in server.places.all():
         alike = likeness(place, names, link)
         if alike["why"]:
             count, _ = tr.photo_problems(place)
@@ -453,13 +447,10 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
 def get_place_photos(server, body, place_id: str) -> dict:
     if not PLACE_ID.fullmatch(place_id):
         raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
-    if not place_file(server.places_dir, place_id).is_file():
-        raise ApiError(404, "api.id_no_file", place_id=place_id,
-                       file=display_path(place_file(server.places_dir, place_id)))
     try:
-        _, _, place = tr.read_place(place_id, server.places_dir)
+        place = tvna_photos.get_place(server.places, place_id)
     except tr.PhotoError as e:
-        raise ApiError(422, "api.as_is", message=str(e)) from None
+        raise ApiError(404, "api.as_is", message=str(e)) from None
     count, problems = tr.photo_problems(place)
     return {
         "place_id": place_id,
@@ -628,6 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_static(route)
         except ApiError as e:
             self.send(e.status, json.dumps({"error": str(e)}, ensure_ascii=False).encode(), STATIC_TYPES[".json"])
+        except psycopg.Error as e:
+            sys.stderr.write(f"error {type(e).__name__} on {method} {route}\n")
+            self.send(503, json.dumps({"error": tr.text("api.db_error")}, ensure_ascii=False).encode(),
+                      STATIC_TYPES[".json"])
         except Exception as e:  # one bad request must not stop the page for everyone
             sys.stderr.write(f"error {type(e).__name__} on {method} {route}\n")
             message = tr.text("api.server_error")
@@ -694,10 +689,10 @@ class Handler(BaseHTTPRequestHandler):
 class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, clips_dir: Path, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 places_dir: Path = PLACES_DIR, dataset_file: Path = FINAL_DATASET_FILE):
-        self.clips_dir = Path(clips_dir).resolve()
-        self.places_dir = Path(places_dir).resolve()
+    def __init__(self, port: int, clips, places, areas_file: Path, static_dir: Path = STATIC_DIR,
+                 dataset_file: Path = FINAL_DATASET_FILE):
+        self.clips = clips      # DbStore
+        self.places = places    # PlaceStore
         self.static_dir = Path(static_dir).resolve()
         self.dataset_file = Path(dataset_file).resolve()
         self.areas_file = Path(areas_file).resolve()
@@ -708,16 +703,19 @@ class ReviewServer(ThreadingHTTPServer):
 def main():
     ap = argparse.ArgumentParser(description="The review page, on this computer only.")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
-    ap.add_argument("--clips-dir", type=Path, default=CLIPS_DIR)
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
     ap.add_argument("--areas", type=Path, default=AREAS_FILE)
     ap.add_argument("--dataset", type=Path, default=FINAL_DATASET_FILE)
     args = ap.parse_args()
-    if not args.clips_dir.is_dir():
-        sys.exit(tr.text("app.no_clips_dir", folder=display_path(args.clips_dir)))
     try:
-        server = ReviewServer(args.port, args.clips_dir, args.areas, places_dir=args.places_dir,
-                              dataset_file=args.dataset)
+        with clip_store(connect_db) as clips, place_store(connect_db) as places:
+            run(args, clips, places)
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped.")
+
+
+def run(args, clips, places):
+    try:
+        server = ReviewServer(args.port, clips, places, args.areas, dataset_file=args.dataset)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)

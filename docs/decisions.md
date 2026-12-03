@@ -4,6 +4,20 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Review app reads the dev DB (step 9)
+
+**Decision:**
+- `ReviewServer(port, clips, places, areas_file, ...)` takes a `DbStore` and a `PlaceStore`; `main()` opens them with `clip_store` / `place_store` (autocommit). `--clips-dir` and `--places-dir` are gone; `--dataset` stays. A DB error at start says `Database error: ... Stopped.`; during a read it is a 503 with a plain message (`api.db_error`).
+- Read routes use the stores: clip list (`all()`; a clip with `duplicate_of` is hidden, like the old `duplicates/` folder), one clip (`clip_of`: `get`, 404 for a missing or `duplicate_of` clip, 422 while stage 4 has not run), "same place?" search and photo counts (`places.all()`), photo page (`tvna_photos.get_place`).
+- The `version` of a clip is `tvna_review.clip_version(clip)` (hash of the clip dict as sorted JSON; the old one hashed the file). Step 10 uses it for the "changed meanwhile" check.
+- Clip ids use `tvna_common.CLIP_ID` (`PP-` + lowercase letters/digits), so the real `PP-<uuid hex>` ids work; the list is in database order (`clip_id`).
+- A broken clip file can no longer happen, so the list has no per-clip "error" entry any more.
+- New text keys: `api.no_clip_db`, `api.db_error`. No new column, no migration, no change to the clip or place dict.
+
+**Status:** step 9 done offline. Real read-only check on the dev DB: list (2 clips), places search, photo page of `tvna_p_68e60fcc...`, clip without places (422): OK. `run_all` 872/885 (+ `test_stage5c_app.py`, `test_stage5d_app.py` crash at their first write call). Red on purpose until step 10, all through write routes (they still use `server.clips_dir` / `places_dir`, which are gone, so they answer 500): verify/reject save, new place, place-id, match, publish, photo add/remove/move. Known for the page (not changed): `review/review.js` still reads clip ids as `PP-[0-9]+` (line ~138) and place ids as `tvna_p_[0-9]{4,}` (line 10), so real ids may not open from the page.
+
+---
+
 ## 2026-12-03: Stages 5d (photos) and 6 (build) on the dev DB (step 8)
 
 **Decision:**

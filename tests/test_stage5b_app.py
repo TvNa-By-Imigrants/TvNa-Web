@@ -17,6 +17,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 
 OUTSIDE = []
 real_connect = socket.socket.connect
@@ -31,12 +32,14 @@ SECRET = "fake-secret-7f3a9c"
 os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-key-123",
                   CLOUDINARY_API_SECRET=SECRET)
 
+import psycopg  # noqa: E402
 import review_app as app  # noqa: E402
+from fake_stores import BrokenStore, FakeClipStore, FakePlaceStore, StoredClip  # noqa: E402
 import tvna_review as tr  # noqa: E402
 from tvna_common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC, PLACES = WORK / "clips", WORK / "review", WORK / "places"
+CLIPS, STATIC, PLACES = FakeClipStore(), WORK / "review", FakePlaceStore()
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 NAME = "Dara Testname"
@@ -53,11 +56,17 @@ def place(**over):
     p.update(over)
     return p
 
-def clip_file(name, places, folder=CLIPS, caption="A long caption " * 20):
+def clip_file(name, places, folder=None, caption="A long caption " * 20, duplicate_of=None):
+    """A clip in the fake store; with a folder, a real file there (only the publish check still reads files)."""
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     c["clip_id"] = name
     c["source"]["caption"] = caption
     c["fields"] = places
+    if duplicate_of:
+        c["duplicate_of"] = duplicate_of
+    if folder is None:
+        CLIPS.save(c)
+        return StoredClip(CLIPS, name)
     path = folder / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -66,9 +75,8 @@ def clip_file(name, places, folder=CLIPS, caption="A long caption " * 20):
 P2 = clip_file("PP-002", [place(), place(place_name="Old Shop", verification_status="rejected"),
                           place(place_name="Bad Area", area="BKK1")])
 clip_file("PP-003", None)
-(CLIPS / "PP-004.json").write_text('{"clip_id": "PP-004",}', encoding="utf-8")
 clip_file("PP-005", ["not a place"], caption=None)
-clip_file("PP-010", [place(place_name="Ten")])
+P10 = clip_file("PP-010", [place(place_name="Ten")])
 # PP-011: verified places with place_ids, to check photo_count and published (tvna_p_0004 is in the dataset below).
 clip_file("PP-011", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004"),
                      place(place_name="No Photo", verification_status="verified", place_id="tvna_p_0002"),
@@ -78,8 +86,8 @@ clip_file("PP-011", [place(place_name="Done Place", verification_status="verifie
 clip_file("PP-012", [place(place_name="Fresh Spot", verification_status="verified", area="Chamkar Mon",
                            google_maps_url="https://maps.app.goo.gl/fresh"),
                      place(place_name=None, verification_status="verified")])
-clip_file("PP-006", [place()], folder=CLIPS / "duplicates")
-clip_file("PP-abc", [place()])
+clip_file("PP-006", [place()], duplicate_of="PP-002")
+clip_file("PP-ABC", [place()])
 clip_file("notes", [place()])
 STATIC.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>TvNa review</title>", encoding="utf-8")
@@ -88,11 +96,10 @@ STATIC.mkdir()
 (WORK / "secret.json").write_text('{"secret": true}', encoding="utf-8")
 (STATIC / "link.json").symlink_to(WORK / "secret.json")
 
-def place_entry(place_id, name, aliases=(), maps=None, photos=None, folder=PLACES):
-    folder.mkdir(parents=True, exist_ok=True)
+def place_entry(place_id, name, aliases=(), maps=None, photos=None, store=PLACES):
     entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": "Chamkar Mon",
              "google_maps_url": maps, "photos": photos}
-    (folder / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    store.save(entry)
 
 PHOTO = {"url": "https://res.cloudinary.com/x/a.jpg", "source": "Google Maps", "credit": "A"}
 place_entry("tvna_p_0001", "Hanjang Coffee & Eatery", ["Hanjang Coffee & Eatery", "Hanjan"],
@@ -107,7 +114,7 @@ DATASET.write_text(json.dumps([{"place_id": "tvna_p_0004"}, {"place_id": "tvna_p
 
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES,
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
                           dataset_file=DATASET)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -131,8 +138,8 @@ def call(path, body=None, headers=None, raw=None, method=None):
     except ValueError:
         return status, content, got
 
-def version(path):
-    return tr.file_version(Path(path).read_bytes())
+def version(stored):
+    return tr.clip_version(CLIPS.get(stored.clip_id))
 
 def save(clip_id, number, changes, ver, **kw):
     return call(f"/api/clips/{clip_id}/places/{number}", {"version": ver, "changes": changes}, **kw)
@@ -140,8 +147,8 @@ def save(clip_id, number, changes, ver, **kw):
 # 1. list
 status, ans, head = call("/api/clips")
 clips = {c["clip_id"]: c for c in ans["clips"]} if status == 200 else {}
-check("1 list: only PP-NNN files straight in the folder, in number order (not duplicates/, PP-abc, notes)",
-      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-004", "PP-005", "PP-010", "PP-011", "PP-012"], ans)
+check("1 list: only PP-NNN clips, in number order (not a duplicate_of clip, PP-ABC, notes)",
+      [c["clip_id"] for c in ans["clips"]] == ["PP-002", "PP-003", "PP-005", "PP-010", "PP-011", "PP-012"], ans)
 c2 = clips.get("PP-002", {})
 check("1 list: caption start (100 characters)", c2.get("caption") == ("A long caption " * 20).strip()[:100], c2)
 check("1 list: each place with number, name, status, place_id, group and problem count",
@@ -150,9 +157,6 @@ check("1 list: each place with number, name, status, place_id, group and problem
           (3, "Bad Area", "needs_review", None, "problems")] and c2["places"][2]["problems"] == 1
       and c2["places"][0]["problems"] == 0, c2)
 check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is None, clips["PP-003"])
-check("1 list: broken file -> a short error for that clip (file name, line, column), the rest still listed",
-      clips["PP-004"]["error"] == "PP-004.json is broken near line 1, column 22: a comma or quote is probably missing. "
-      "Fix it, or git pull.", clips["PP-004"])
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
                                      "place_id": None, "photo_count": None, "published": False,
@@ -160,7 +164,7 @@ check("1 list: a place that is not {...} -> problems; no caption -> null",
       and clips["PP-005"]["caption"] is None,
       clips["PP-005"])
 c11 = clips.get("PP-011", {})
-check("1 list: photo_count and published per place (real id only; no file or no id -> null/false)",
+check("1 list: photo_count and published per place (real id only; no place in the DB or no id -> null/false)",
       [(p["place_id"], p["photo_count"], p["published"]) for p in c11.get("places", [])]
       == [("tvna_p_0004", 1, True), ("tvna_p_0002", 0, False), ("tvna_p_0404", None, False), (None, None, False)], c11)
 check("1 answers are JSON, not cached, with safe headers",
@@ -174,134 +178,15 @@ check("2 one clip: the whole file and its version", status == 200 and ans["clip"
 check("2 one clip: each place's group, problems and next step", [p["number"] for p in ans["places"]] == [1, 2, 3]
       and ans["places"][0]["group"] == "to_review" and "fill area" in ans["places"][0]["next_step"]
       and ans["places"][1]["next_step"] is None and "BKK1" in ans["places"][2]["problems"][0], ans["places"])
-for clip_id in ["PP-abc", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
+for clip_id in ["PP-ABC", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 bad id {clip_id!r}: 404", status == 404 and "not a clip id" in ans["error"], (status, ans))
-for clip_id, why in [("PP-099", "no file"), ("PP-006", "only in duplicates/")]:
+for clip_id, why in [("PP-099", "not in the database"), ("PP-006", "a duplicate_of clip")]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 {clip_id} ({why}): 404", status == 404 and f"There is no clip {clip_id}" in ans["error"], (status, ans))
-for clip_id, wanted in [("PP-004", "Can't read"), ("PP-003", "has no places yet")]:
+for clip_id, wanted in [("PP-003", "has no places yet")]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 {clip_id} can't be reviewed: 422 with the reason", status == 422 and wanted in ans["error"], (status, ans))
-
-# 3. save
-ver = version(P2)
-status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "sub_category": ""}, ver)
-saved = json.loads(P2.read_text())["fields"][0]
-check("3 save: 200, cleaned values saved, the new version and the place sent back",
-      status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
-      and saved["sub_category"] is None and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
-check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
-      ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
-raw = P2.read_bytes()
-status, ans, _ = save("PP-002", 1, {"area": "Chamkar Mon", "cleaned_by": NAME}, version(P2))
-check("3 saving the same again: saved false, the file not written", status == 200 and ans["saved"] is False
-      and P2.read_bytes() == raw and ans["version"] == version(P2), (status, ans))
-status, ans, _ = save("PP-002", 1, {"place_name": "Too Late"}, ver)
-check("3 an old version: 409, nothing saved", status == 409 and "changed since you opened it" in ans["error"]
-      and P2.read_bytes() == raw, (status, ans))
-for number, changes, wanted in [(1, {"area": "BKK1"}, "is not one of the 14 districts"),
-                                (1, {"flags": []}, "can't be changed here"),
-                                (1, {"verification_status": "verified"}, "Can't verify yet"),
-                                (9, {"place_name": "x"}, "There is no place 9"),
-                                (1, ["place_name"], "The changes must be")]:
-    status, ans, _ = save("PP-002", number, changes, version(P2))
-    check(f"3 refused {changes} on place {number}: 400, nothing saved", status == 400 and wanted in ans["error"]
-          and P2.read_bytes() == raw, (status, ans))
-for body, why in [({"changes": {}}, "no version"), ({"version": 5, "changes": {}}, "version not text"),
-                  ({"version": version(P2)}, "no changes"), (["x"], "not {...}")]:
-    status, ans, _ = call("/api/clips/PP-002/places/1", body)
-    check(f"3 bad body ({why}): 400", status == 400 and "Send {" in ans["error"] and P2.read_bytes() == raw, (status, ans))
-for data, why in [(b'{"version": "x",}', "broken JSON"), (b"\xff\xfe", "not UTF-8"), (b"", "empty")]:
-    status, ans, _ = call("/api/clips/PP-002/places/1", raw=data)
-    check(f"3 {why}: 400", status == 400 and "not valid JSON" in ans["error"] and P2.read_bytes() == raw, (status, ans))
-status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": str(app.MAX_BODY + 1)})
-check("3 a body over 64 KB: 413, nothing read or saved", status == 413 and "too big" in ans["error"]
-      and P2.read_bytes() == raw, (status, ans))
-status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": "-1"})
-check("3 a wrong Content-Length: 400", status == 400 and "Content-Length" in ans["error"], (status, ans))
-status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"x" * app.MAX_BODY)
-check("3 a body of exactly 64 KB is read (then refused as bad JSON)", status == 400 and "not valid JSON" in ans["error"],
-      (status, ans))
-for ctype in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]:
-    status, ans, _ = save("PP-002", 1, {"place_name": "Form"}, version(P2), headers={"Content-Type": ctype})
-    check(f"3 POST as {ctype.split(';')[0]}: 403, nothing saved", status == 403 and "as JSON" in ans["error"]
-          and P2.read_bytes() == raw, (status, ans))
-for clip_id, code in [("PP-abc", 404), ("PP-099", 404), ("PP-006", 404)]:
-    status, ans, _ = save(clip_id, 1, {"place_name": "x"}, "x")
-    check(f"3 save to {clip_id}: {code}", status == code, (status, ans))
-check("3 nothing written in duplicates/", json.loads((CLIPS / "duplicates/PP-006.json").read_text())["fields"][0]
-      ["place_name"] == "Hanjan Coffee")
-
-# 3c. new place (5c): a verified, unmatched place gets a real place file + id written into the clip
-P12 = CLIPS / "PP-012.json"
-def new_place(clip_id, number, body, **kw):
-    return call(f"/api/clips/{clip_id}/places/{number}/new-place", body, **kw)
-status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
-newid = ans.get("place_id") if status == 200 else None
-check("3c new place: 200, a real tvna_p id, written into the clip, with a new place file",
-      status == 200 and ans["saved"] and app.PLACE_ID.fullmatch(newid or "")
-      and json.loads(P12.read_text())["fields"][0]["place_id"] == newid
-      and (PLACES / f"{newid}.json").is_file() and ans["version"] == version(P12), (status, ans))
-if newid:
-    pf = json.loads((PLACES / f"{newid}.json").read_text())
-    check("3c the new place file: name, the clip's district and Maps link, the clip's name as an alias, no photos",
-          pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
-          and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
-          and "Fresh Spot" in pf["aliases"], pf)
-    check("3c the new id is a fresh id, not one of the existing places",
-          newid not in {"tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004", "tvna_p_0005"}, newid)
-raw12 = P12.read_bytes()
-status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
-check("3c new place again on the now-matched place: 400 (already has an id), nothing written",
-      status == 400 and "already has a place id" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
-status, ans, _ = new_place("PP-012", 2, {"version": version(P12)})
-check("3c new place on a nameless place: 400, nothing written",
-      status == 400 and "no name" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
-status, ans, _ = new_place("PP-002", 1, {"version": version(P2)})
-check("3c new place on a place not verified: 400", status == 400 and "verified" in ans["error"], (status, ans))
-status, ans, _ = new_place("PP-012", 1, {})
-check("3c new place with no version: 400", status == 400 and "Send {" in ans["error"], (status, ans))
-status, ans, _ = new_place("PP-012", 1, {"version": "stale"})
-check("3c new place with an old version: 409", status == 409 and "changed since you opened it" in ans["error"], (status, ans))
-status, ans, _ = new_place("PP-099", 1, {"version": "x"})
-check("3c new place on no such clip: 404", status == 404, (status, ans))
-status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
-check("3c GET new-place: 405", status == 405, (status, ans))
-
-# 3d. publish (stage 6): build the whole website dataset to --dataset, safe to run twice
-PUBCLIPS = WORK / "pubclips"
-clip_file("PP-020", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004")], folder=PUBCLIPS)
-orig_clips_dir = server.clips_dir
-server.clips_dir = PUBCLIPS.resolve()
-status, ans, _ = call("/api/publish", {})
-check("3d publish: 200, ok, a build report, tvna_p_0004 (has a photo) written to the dataset",
-      status == 200 and ans["ok"] and "places from" in (ans["output"] or "")
-      and "tvna_p_0004" in [r["place_id"] for r in json.loads(DATASET.read_text())], (status, ans))
-status, ans, _ = call("/api/publish", {})
-check("3d publish again: safe to run twice (still ok, the same dataset)", status == 200 and ans["ok"]
-      and [r["place_id"] for r in json.loads(DATASET.read_text())] == ["tvna_p_0004"], (status, ans))
-status, ans, _ = call("/api/publish", None, method="GET")
-check("3d GET /api/publish: 405", status == 405, (status, ans))
-server.clips_dir = orig_clips_dir
-
-# 4. two people saving the same place at the same moment
-real_save = tr.save_json
-def slow_save(path, data):
-    time.sleep(0.3)
-    real_save(path, data)
-tr.save_json = slow_save
-P10, ver10, answers = CLIPS / "PP-010.json", version(CLIPS / "PP-010.json"), []
-threads = [threading.Thread(target=lambda n=n: answers.append(save("PP-010", 1, {"place_name": n}, ver10)))
-           for n in ("From A", "From B")]
-for th in threads:
-    th.start()
-for th in threads:
-    th.join()
-tr.save_json = real_save
-check("4 two saves at once with the same version: one 200, the other 409",
-      sorted(a[0] for a in answers) == [200, 409]
-      and json.loads(P10.read_text())["fields"][0]["place_name"] in ("From A", "From B"), answers)
 
 # 5. routes and methods
 for path, method, code in [("/api/nope", "GET", 404), ("/api/clips/PP-002/places/x", "POST", 404),
@@ -319,6 +204,7 @@ check("5 choices: districts, categories, the statuses a person may set, the revi
       ans)
 
 # 6. only this computer
+raw = P2.read_bytes()
 for headers, why in [({"Host": "evil.example"}, "another Host"), ({"Host": f"evil.example:{PORT}"}, "rebound name"),
                      ({"Host": f"127.0.0.1:{PORT + 1}"}, "another port"), ({"Origin": "http://evil.example"}, "Origin"),
                      ({"Origin": "null"}, "Origin null"), ({"Origin": f"https://127.0.0.1:{PORT}"}, "https Origin"),
@@ -361,13 +247,19 @@ status, _, _ = call("/api/clips")
 check("8 the server still answers after it", status == 200)
 
 # 9. command line
-answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", str(PORT), "--clips-dir", str(CLIPS)],
-                        capture_output=True, text=True, timeout=30)
-check("9 port busy: says so and how to pick another", answer.returncode != 0 and f"Port {PORT} is busy" in answer.stderr
-      and f"--port {PORT + 1}" in answer.stderr, answer)
-answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), "--port", "0", "--clips-dir", str(WORK / "none")],
-                        capture_output=True, text=True, timeout=30)
-check("9 no clips folder: says so", answer.returncode != 0 and "There is no clips folder" in answer.stderr, answer)
+import argparse  # noqa: E402
+try:
+    app.run(argparse.Namespace(port=PORT, areas=PIPE / "data/reference/areas.json", dataset=DATASET), CLIPS, PLACES)
+    busy = None
+except SystemExit as e:
+    busy = str(e.code)
+check("9 port busy: says so and how to pick another", busy and f"Port {PORT} is busy" in busy
+      and f"--port {PORT + 1}" in busy, busy)
+for gone in ("--clips-dir", "--places-dir"):
+    answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), gone, str(WORK / "none")],
+                            capture_output=True, text=True, timeout=30)
+    check(f"9 {gone} is gone: refused before the database is touched", answer.returncode == 2
+          and "unrecognized arguments" in answer.stderr, answer)
 
 # 11. "same place?" search and the transcript sentences
 from urllib.parse import urlencode  # noqa: E402
@@ -407,22 +299,24 @@ check("11 a Khmer name; photos not a list -> null", found == [("tvna_p_0005", "n
 for names, why in [((), "no name, no link"), (("",), "empty"), (("   ", "📍"), "spaces and only an emoji")]:
     status, ans, found = search(*names, maps="")
     check(f"11 {why}: 200, no places", status == 200 and found == [], (status, ans))
-many = WORK / "many"
+many = FakePlaceStore()
 for n in range(12):
-    place_entry(f"tvna_p_{n + 1:04d}", f"Coffee Shop {n}", folder=many)
-server.places_dir = many
+    place_entry(f"tvna_p_{n + 1:04d}", f"Coffee Shop {n}", store=many)
+server.places = many
 status, ans, found = search("Coffee Shop")
 check(f"11 at most {app.SEARCH_LIMIT} places", status == 200 and len(found) == app.SEARCH_LIMIT, ans)
-server.places_dir = WORK / "no-places-yet"
+server.places = FakePlaceStore()
 status, ans, found = search("Coffee Shop")
-check("11 no places folder yet: 200, no places", status == 200 and found == [], (status, ans))
-broken = WORK / "broken"
-broken.mkdir()
-(broken / "tvna_p_0009.json").write_text("{", encoding="utf-8")
-server.places_dir = broken
+check("11 no places in the database yet: 200, no places", status == 200 and found == [], (status, ans))
+server.places = BrokenStore(psycopg.OperationalError("secret-host refused"))
 status, ans, found = search("Coffee Shop")
-check("11 a broken place file: 422 naming it", status == 422 and "tvna_p_0009.json" in ans["error"], (status, ans))
-server.places_dir = PLACES
+check("11 the database does not answer: 503, a plain message, no details", status == 503
+      and "database did not answer" in ans["error"] and "secret-host" not in json.dumps(ans), (status, ans))
+status, ans, _ = call("/api/clips")
+check("11 the same on the clip list: 503", status == 503, (status, ans))
+status, ans, _ = call("/api/places/tvna_p_0001/photos")
+check("11 the same on a photo page: 503", status == 503, (status, ans))
+server.places = PLACES
 status, ans, _ = call("/api/places", {}, method="POST")
 check("11 POST /api/places: 405", status == 405, (status, ans))
 
@@ -449,6 +343,136 @@ check("12 every text the pages use is in review/texts_en.json", used and not use
 check("12 the pages load no script or style from another site, and have none inline",
       not any(re.search(r"<script>|<style|style=|src=\"https?:|href=\"https?:[^\"]*\.css", p.read_text(encoding="utf-8"))
               for p in (PIPE / "review").glob("*.html")))
+
+# 3. save
+try:
+    ver = version(P2)
+    status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "sub_category": ""}, ver)
+    saved = json.loads(P2.read_text())["fields"][0]
+    check("3 save: 200, cleaned values saved, the new version and the place sent back",
+          status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
+          and saved["sub_category"] is None and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
+    check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
+          ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
+    raw = P2.read_bytes()
+    status, ans, _ = save("PP-002", 1, {"area": "Chamkar Mon", "cleaned_by": NAME}, version(P2))
+    check("3 saving the same again: saved false, the file not written", status == 200 and ans["saved"] is False
+          and P2.read_bytes() == raw and ans["version"] == version(P2), (status, ans))
+    status, ans, _ = save("PP-002", 1, {"place_name": "Too Late"}, ver)
+    check("3 an old version: 409, nothing saved", status == 409 and "changed since you opened it" in ans["error"]
+          and P2.read_bytes() == raw, (status, ans))
+    for number, changes, wanted in [(1, {"area": "BKK1"}, "is not one of the 14 districts"),
+                                    (1, {"flags": []}, "can't be changed here"),
+                                    (1, {"verification_status": "verified"}, "Can't verify yet"),
+                                    (9, {"place_name": "x"}, "There is no place 9"),
+                                    (1, ["place_name"], "The changes must be")]:
+        status, ans, _ = save("PP-002", number, changes, version(P2))
+        check(f"3 refused {changes} on place {number}: 400, nothing saved", status == 400 and wanted in ans["error"]
+              and P2.read_bytes() == raw, (status, ans))
+    for body, why in [({"changes": {}}, "no version"), ({"version": 5, "changes": {}}, "version not text"),
+                      ({"version": version(P2)}, "no changes"), (["x"], "not {...}")]:
+        status, ans, _ = call("/api/clips/PP-002/places/1", body)
+        check(f"3 bad body ({why}): 400", status == 400 and "Send {" in ans["error"] and P2.read_bytes() == raw, (status, ans))
+    for data, why in [(b'{"version": "x",}', "broken JSON"), (b"\xff\xfe", "not UTF-8"), (b"", "empty")]:
+        status, ans, _ = call("/api/clips/PP-002/places/1", raw=data)
+        check(f"3 {why}: 400", status == 400 and "not valid JSON" in ans["error"] and P2.read_bytes() == raw, (status, ans))
+    status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": str(app.MAX_BODY + 1)})
+    check("3 a body over 64 KB: 413, nothing read or saved", status == 413 and "too big" in ans["error"]
+          and P2.read_bytes() == raw, (status, ans))
+    status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"{}", headers={"Content-Length": "-1"})
+    check("3 a wrong Content-Length: 400", status == 400 and "Content-Length" in ans["error"], (status, ans))
+    status, ans, _ = call("/api/clips/PP-002/places/1", raw=b"x" * app.MAX_BODY)
+    check("3 a body of exactly 64 KB is read (then refused as bad JSON)", status == 400 and "not valid JSON" in ans["error"],
+          (status, ans))
+    for ctype in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]:
+        status, ans, _ = save("PP-002", 1, {"place_name": "Form"}, version(P2), headers={"Content-Type": ctype})
+        check(f"3 POST as {ctype.split(';')[0]}: 403, nothing saved", status == 403 and "as JSON" in ans["error"]
+              and P2.read_bytes() == raw, (status, ans))
+    for clip_id, code in [("PP-ABC", 404), ("PP-099", 404), ("PP-006", 404)]:
+        status, ans, _ = save(clip_id, 1, {"place_name": "x"}, "x")
+        check(f"3 save to {clip_id}: {code}", status == code, (status, ans))
+    check("3 nothing written to the duplicate clip", CLIPS.get("PP-006")["fields"][0]["place_name"] == "Hanjan Coffee")
+except Exception as e:  # the write routes are not on the database yet (step 10)
+    check("3 save: the write checks ran to the end", False, repr(e))
+
+# 3c. new place (5c): a verified, unmatched place gets a real place file + id written into the clip
+try:
+    P12 = StoredClip(CLIPS, "PP-012")
+    def new_place(clip_id, number, body, **kw):
+        return call(f"/api/clips/{clip_id}/places/{number}/new-place", body, **kw)
+    status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+    newid = ans.get("place_id") if status == 200 else None
+    check("3c new place: 200, a real tvna_p id, written into the clip, with a new place file",
+          status == 200 and ans["saved"] and app.PLACE_ID.fullmatch(newid or "")
+          and json.loads(P12.read_text())["fields"][0]["place_id"] == newid
+          and PLACES.get(newid) is not None and ans["version"] == version(P12), (status, ans))
+    if newid:
+        pf = PLACES.get(newid)
+        check("3c the new place file: name, the clip's district and Maps link, the clip's name as an alias, no photos",
+              pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
+              and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
+              and "Fresh Spot" in pf["aliases"], pf)
+        check("3c the new id is a fresh id, not one of the existing places",
+              newid not in {"tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004", "tvna_p_0005"}, newid)
+    raw12 = P12.read_bytes()
+    status, ans, _ = new_place("PP-012", 1, {"version": version(P12)})
+    check("3c new place again on the now-matched place: 400 (already has an id), nothing written",
+          status == 400 and "already has a place id" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+    status, ans, _ = new_place("PP-012", 2, {"version": version(P12)})
+    check("3c new place on a nameless place: 400, nothing written",
+          status == 400 and "no name" in ans["error"] and P12.read_bytes() == raw12, (status, ans))
+    status, ans, _ = new_place("PP-002", 1, {"version": version(P2)})
+    check("3c new place on a place not verified: 400", status == 400 and "verified" in ans["error"], (status, ans))
+    status, ans, _ = new_place("PP-012", 1, {})
+    check("3c new place with no version: 400", status == 400 and "Send {" in ans["error"], (status, ans))
+    status, ans, _ = new_place("PP-012", 1, {"version": "stale"})
+    check("3c new place with an old version: 409", status == 409 and "changed since you opened it" in ans["error"], (status, ans))
+    status, ans, _ = new_place("PP-099", 1, {"version": "x"})
+    check("3c new place on no such clip: 404", status == 404, (status, ans))
+    status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
+    check("3c GET new-place: 405", status == 405, (status, ans))
+except Exception as e:  # the write routes are not on the database yet (step 10)
+    check("3c new place: the write checks ran to the end", False, repr(e))
+
+# 3d. publish (stage 6): build the whole website dataset to --dataset, safe to run twice
+try:
+    PUBCLIPS = WORK / "pubclips"
+    clip_file("PP-020", [place(place_name="Done Place", verification_status="verified", place_id="tvna_p_0004")], folder=PUBCLIPS)
+    orig_clips_dir = server.clips_dir
+    server.clips_dir = PUBCLIPS.resolve()
+    status, ans, _ = call("/api/publish", {})
+    check("3d publish: 200, ok, a build report, tvna_p_0004 (has a photo) written to the dataset",
+          status == 200 and ans["ok"] and "places from" in (ans["output"] or "")
+          and "tvna_p_0004" in [r["place_id"] for r in json.loads(DATASET.read_text())], (status, ans))
+    status, ans, _ = call("/api/publish", {})
+    check("3d publish again: safe to run twice (still ok, the same dataset)", status == 200 and ans["ok"]
+          and [r["place_id"] for r in json.loads(DATASET.read_text())] == ["tvna_p_0004"], (status, ans))
+    status, ans, _ = call("/api/publish", None, method="GET")
+    check("3d GET /api/publish: 405", status == 405, (status, ans))
+    server.clips_dir = orig_clips_dir
+except Exception as e:  # the write routes are not on the database yet (step 10)
+    check("3d publish: the write checks ran to the end", False, repr(e))
+
+# 4. two people saving the same place at the same moment
+try:
+    real_save = tr.save_json
+    def slow_save(path, data):
+        time.sleep(0.3)
+        real_save(path, data)
+    tr.save_json = slow_save
+    ver10, answers = version(P10), []
+    threads = [threading.Thread(target=lambda n=n: answers.append(save("PP-010", 1, {"place_name": n}, ver10)))
+               for n in ("From A", "From B")]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    tr.save_json = real_save
+    check("4 two saves at once with the same version: one 200, the other 409",
+          sorted(a[0] for a in answers) == [200, 409]
+          and json.loads(P10.read_text())["fields"][0]["place_name"] in ("From A", "From B"), answers)
+except Exception as e:  # the write routes are not on the database yet (step 10)
+    check("4 two saves at once: the write checks ran to the end", False, repr(e))
 
 server.shutdown()
 server.server_close()

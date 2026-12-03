@@ -272,6 +272,11 @@ def file_version(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def clip_version(clip: dict) -> str:
+    """The same fingerprint for a clip read from the database (its dict as sorted JSON)."""
+    return file_version(json.dumps(clip, sort_keys=True, ensure_ascii=False).encode())
+
+
 def read_clip(path: Path) -> Tuple[bytes, dict]:
     try:
         raw = Path(path).read_bytes()

@@ -46,7 +46,7 @@ Saved after approval as `docs/plan-stage-db.md`.
 **Step 8 - Stage 5d Photos + Stage 6 Build**
 - Photos rows via `PlaceStore`. Stage 6 reads DB, still writes `data/results/final_dataset.json` (snapshot for stage 7).
 
-**Step 9 - Review app, read paths** (`review_app.py`)
+**Step 9 - Review app, read paths** (`review_app.py`) — ✅ done 2026-12-03 (offline tests; write paths red until step 10)
 - Replace `load_json` / `load_places` / `glob` reads with the stores. Drop `--clips-dir`, `--places-dir`.
 
 **Step 10 - Review app, write paths**

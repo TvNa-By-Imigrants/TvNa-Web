@@ -21,6 +21,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 
 OUTSIDE = []
 real_connect = socket.socket.connect
@@ -33,13 +34,13 @@ socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
 import tvna_review as tr  # noqa: E402
+from fake_stores import FakeClipStore, FakePlaceStore  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC, PLACES, MEDIA = WORK / "clips", WORK / "review", WORK / "places", WORK / "media"
-CLIPS.mkdir()
+STATIC, MEDIA = WORK / "review", WORK / "media"
+CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
 STATIC.mkdir()
-PLACES.mkdir()
 MEDIA.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>TvNa review</title>", encoding="utf-8")
 AREAS = load_areas(PIPE / "data/reference/areas.json")
@@ -113,13 +114,13 @@ tc.CLOUDINARY_API = f"http://127.0.0.1:{CLOUD_PORT}/v1_1"
 def place_entry(place_id, name, aliases=(), maps=None, area="Chamkar Mon", photos=None):
     entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": area,
              "google_maps_url": maps, "photos": photos if photos is not None else []}
-    (PLACES / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    PLACES.save(entry)
 
 place_entry("tvna_p_0001", "Hanjan Coffee", ["Hanjan"], maps="https://maps.app.goo.gl/xyz")
 
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"

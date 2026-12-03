@@ -15,6 +15,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+sys.path.insert(0, str(PIPE / "tests"))
 
 OUTSIDE = []
 real_connect = socket.socket.connect
@@ -26,10 +27,12 @@ def local_only(self, address):
 socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
+from fake_stores import FakeClipStore, FakePlaceStore  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
-CLIPS, STATIC, PLACES = WORK / "clips", WORK / "review", WORK / "places"
+STATIC = WORK / "review"
+CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 
@@ -47,21 +50,17 @@ def place(**over):
     return p
 
 
-def clip_file(name, places, folder=CLIPS):
+def clip_file(name, places):
     c = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     c["clip_id"] = name
     c["fields"] = places
-    path = folder / f"{name}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    CLIPS.save(c)
 
 
 def place_entry(place_id, name, aliases=(), maps=None, area="Chamkar Mon", photos=None):
-    PLACES.mkdir(parents=True, exist_ok=True)
     entry = {"place_id": place_id, "place_name": name, "aliases": list(aliases), "area": area,
              "google_maps_url": maps, "photos": photos if photos is not None else []}
-    (PLACES / f"{place_id}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    PLACES.save(entry)
 
 
 # Two existing places: one to match by alias, one to suggest for an unclear name.
@@ -82,7 +81,7 @@ STATIC.mkdir()
 
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PIPE / "data/reference/areas.json", static_dir=STATIC, places_dir=PLACES)
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -107,11 +106,11 @@ def call(path, body=None, headers=None, raw=None, method=None):
 
 
 def snapshot():
-    return {p: p.stat().st_mtime_ns for p in WORK.rglob("*") if p.is_file()}
+    return CLIPS.snapshot(), PLACES.snapshot()
 
 
 def clip_place_id(name, number=1):
-    return json.loads((CLIPS / f"{name}.json").read_text(encoding="utf-8"))["fields"][number - 1].get("place_id")
+    return CLIPS.get(name)["fields"][number - 1].get("place_id")
 
 
 # ---------- POST /api/match: preview ----------
@@ -131,7 +130,7 @@ check("preview: suggestion carries place details (name, photos count)",
           for e in unclear for s in e.get("suggestions", [])), unclear)
 check("preview: the not-verified place waits",
       any("Not Checked Yet" in e["text"] for e in groups.get("waiting", [])), groups.get("waiting"))
-check("preview: saved nothing on disk", snapshot() == before, "files changed during preview")
+check("preview: saved nothing in the stores", snapshot() == before, "stores changed during preview")
 check("preview: no place_id written to the clip", clip_place_id("PP-002") is None, clip_place_id("PP-002"))
 
 # ---------- range ----------
@@ -150,7 +149,7 @@ check("apply: 200 and applied true", status == 200 and data.get("applied") is Tr
 new_id = clip_place_id("PP-002")  # PP-002 is a brand-new place; its id is a fresh uuid
 check("apply: a new place file is created for PP-002 (fresh id, not an existing one)",
       bool(app.PLACE_ID.fullmatch(new_id or "")) and new_id not in {"tvna_p_0001", "tvna_p_0002"}
-      and (PLACES / f"{new_id}.json").is_file(), new_id)
+      and PLACES.get(new_id) is not None, new_id)
 check("apply: PP-002 now has a real place_id", bool(app.PLACE_ID.fullmatch(clip_place_id("PP-002") or "")),
       clip_place_id("PP-002"))
 check("apply: PP-003 Hanjan now has tvna_p_0001", clip_place_id("PP-003") == "tvna_p_0001", clip_place_id("PP-003"))
@@ -166,8 +165,8 @@ check("list: a matched place shows its place_id, an unmatched one shows null",
 # ---------- apply again: nothing changes ----------
 after_apply = snapshot()
 status, data = call("/api/match", {"from": 2, "to": 4, "apply": True})
-check("apply again: no file changed (safe to run twice)", snapshot() == after_apply, "files changed on the 2nd apply")
-check("apply again: no new place file", not (PLACES / "tvna_p_0004.json").is_file())
+check("apply again: nothing changed (safe to run twice)", snapshot() == after_apply, "stores changed on the 2nd apply")
+check("apply again: no new place", len(PLACES.places) == 3, sorted(PLACES.places))
 
 # ---------- busy lock ----------
 app.MATCH_LOCK.acquire()
