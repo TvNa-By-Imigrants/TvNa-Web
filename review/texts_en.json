@@ -1,5 +1,6 @@
 {
   "photo.no_place": "There is no place {place_id} (no file {file}). Check the id, run stage 5c first, or git pull.",
+  "photo.no_place_db": "There is no place {place_id} in the database. Check the id, or run stage 5c first.",
   "photo.full": "This place already has {max} photos. If one of them is wrong, remove it first (--remove N), then add the right one.",
   "photo.no_file": "Can't find the file {image}.",
   "photo.too_big": "Too big ({size} MB). The most is 20 MB: save a smaller copy and try again.",
@@ -12,6 +13,7 @@
   "photo.bad_source": "source must be one of: {sources}, or \"Other: <where>\". Not {source}.",
   "photo.no_credit": "credit is needed: who took or posted the photo (e.g. the Google Maps user's name, or the shop's page name).",
   "photo.changed": "{file} changed while the photo was uploading (someone else saved it?). Nothing was added: git pull, then add the photo again.",
+  "photo.changed_db": "{place_id} changed while the photo was uploading (someone else saved it?). Nothing was changed: add the photo again.",
   "photo.bad_number": "There is no photo {number} (this place has {count}).",
   "photo.added": "{place_id}: added photo {number} ({source}, credit: {credit})",
   "photo.removed": "{place_id}: removed photo {number} ({url}). The picture stays on Cloudinary.",
@@ -31,6 +33,7 @@
   "cli.summary": "Done: {added} added, {failed} not added.",
   "cli.next_more": "Next: add {need} more photo(s) the same way (at least 1 is needed to publish), then check: python stage5d_check_photos.py",
   "cli.next_check": "Next: python stage5d_check_photos.py, then commit and push data/places/",
+  "cli.next_check_db": "Next: python stage5d_check_photos.py, then python stage6_build_final_dataset.py",
   "cli.error": "{reason}\n  Nothing changed.",
   "checker.problems": "problems ({count}):",
   "checker.need": "need photos ({count}): new places, at least 1 photo to publish",

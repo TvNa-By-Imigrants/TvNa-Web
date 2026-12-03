@@ -4,6 +4,20 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Stages 5d (photos) and 6 (build) on the dev DB (step 8)
+
+**Decision:**
+- New `tvna_photos.py`: `get_place`, `add_photo`, `peek_photo`, `remove_photo`, `move_photo` on a `PlaceStore` (photos are saved in the place dict's `photos`, via `store.save`). Photo rules and messages are the ones in `tvna_review.py` (imported, not copied), except the file/git wording. The file-based copies in `tvna_review.py` stay for the review app until step 10, then they are deleted (short-lived duplicate of the `add_photo` body, on purpose: `tvna_review.py` and `review_app.py` are not touched in step 8).
+- The old "file changed while uploading" check is now: re-read the place before saving; if its photos changed (or the place is gone) nothing is saved (`photo.changed_db`). The window between that read and the save is tiny; `write_place` still deletes and re-inserts photos (one person at a time).
+- `stage5d_add_photo.py <place_id> ...` and `stage5d_check_photos.py` use `place_store(connect_db)`; `--places-dir` is gone; a DB error says `Database error: ... Stopped the run.`; the `Next:` line has no git/commit (`cli.next_check_db`).
+- `stage6_build_final_dataset.py [PP-id ...]`: clip ids, none = every clip that is not `duplicate_of` (the old glob never had `data/clips/duplicates/`). A bad id stops before any build. Still writes `data/results/final_dataset.json` (snapshot for stage 7), same record shape and warnings; labels use the clip id (`PP-001 "Name"`, no `.json`); wording that named a place file or git now says "in the database". A clip without `clip_id` can no longer happen (primary key), so the file-name fallback is gone.
+- Stage 5c's `Next:` is `python stage6_build_final_dataset.py`.
+- New text keys in `review/texts_en.json`: `photo.no_place_db`, `photo.changed_db`, `cli.next_check_db` (old keys stay for the review app).
+
+**Status:** step 8 done offline (`tests/test_stage5d.py` 62/62, `tests/test_stage6.py` 66/66). No real DB run yet. Review app breaks (steps 9-10): publish calls stage 6 with file paths and `--places-dir` (`test_stage5b_app.py` 3d fails, 2 checks); "Match my clips" (`test_stage5c_app.py`, since step 7); the photo and place pages still read `data/places/` files.
+
+---
+
 ## 2026-12-03: Stage 5c matches on the dev DB (step 7)
 
 **Decision:**

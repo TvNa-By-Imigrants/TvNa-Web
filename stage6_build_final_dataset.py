@@ -1,34 +1,38 @@
 #!/usr/bin/env python3
 """Stage 6: build the final dataset for the website, one record per place.
-Joins the clip files to the place files (data/places/<place_id>.json) by place_id. Run after stage5c_match_places.py.
+Joins the clips to the places in the dev database by place_id. Run after stage5c_match_places.py (and 5d for photos).
+Clips marked duplicate_of are left out.
 Values that can differ between clips (category, price_range, opening_hours,
 area_description, menu_items) are kept as lists of unique values. area is one district: the
-first one in the place file, else the first one from the clips (one district per branch: Capstone 2). An empty Maps link, opinion or
+first one of the place, else the first one from the clips (one district per branch: Capstone 2). An empty Maps link, opinion or
 creator ("", or only spaces) is written as null. Only places the team approved ("verified") are published.
-Each place gets one name, place_name from the place file; other names
+Each place gets one name, place_name from the place; other names
 (aliases, place_name_alt) stay in the pipeline for matching and are not published.
-Each place gets its photos (url, source, credit) from its place file; a place with no photo yet, or a mistake in its
+Each place gets its photos (url, source, credit) from the place; a place with no photo yet, or a mistake in its
 photo list, is left out with a warning (stage 5d adds photos). Each mention gets the video link and its cover picture.
 
 Usage:
-    python stage6_build_final_dataset.py data/clips/*.json   # -> data/results/final_dataset.json
+    python stage6_build_final_dataset.py PP-<id> PP-<id>   # -> data/results/final_dataset.json (no ids = every clip)
 """
 import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
+import psycopg
+
+from db.store import PlaceStore, clip_store
 from tvna_common import (
     AREAS_FILE,
     FINAL_DATASET_FILE,
-    PLACES_DIR,
+    ClipError,
+    connect_db,
     display_path,
     is_rejected,
     is_verified,
     load_areas,
-    load_json,
-    load_places,
+    load_clip,
     match_districts,
     norm,
     save_json,
@@ -98,22 +102,36 @@ def new_record(place):
     return rec
 
 
+def read_clips(store, clip_ids: List[str]) -> List[dict]:
+    """The clips to build from: the given ids, or every clip that is not a duplicate. A bad id stops the run."""
+    if not clip_ids:
+        return [c for c in store.all() if not c.get("duplicate_of")]
+    try:
+        return [load_clip(store, clip_id) for clip_id in clip_ids]
+    except ClipError as e:
+        sys.exit(f"{e} Nothing changed.")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", help="Clip JSON files")
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
+    ap.add_argument("clips", nargs="*", help="Clip ids, e.g. PP-002 PP-003 (none = every clip in the database)")
     ap.add_argument("--areas", default=AREAS_FILE)
     ap.add_argument("--output", default=FINAL_DATASET_FILE)
     args = ap.parse_args()
 
-    try:
-        places = {e["place_id"]: e for e in load_places(args.places_dir)}
-    except ValueError as e:
-        sys.exit(f"Can't read {e}. Fix it (or get it again with git pull). Nothing changed.")
-    if not places:
-        sys.exit(f"No place files in {display_path(args.places_dir)}/. Run stage 5c first: "
-                 "python stage5c_match_places.py data/clips/*.json")
     areas = load_areas(args.areas)
+    try:
+        with clip_store(connect_db) as store:
+            clips = read_clips(store, args.clips)
+            places = {e["place_id"]: e for e in PlaceStore(store.conn).all()}
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
+    if not places:
+        sys.exit("No places in the database. Run stage 5c first: python stage5c_match_places.py")
+    build(clips, places, areas, args.output)
+
+
+def build(clips, places, areas, output):
     records, warnings = {}, []
     no_place_id, no_photo = 0, set()
 
@@ -121,10 +139,8 @@ def main():
         if text not in warnings:
             warnings.append(text)
 
-    for path in args.clips:
-        clip = load_json(path)
-        name = Path(path).name
-        clip_id = clip.get("clip_id") or Path(path).stem
+    for clip in clips:
+        clip_id = name = clip["clip_id"]
         source = clip.get("source") or {}
         creator = text_or_none(source.get("creator"))
         published = False
@@ -142,7 +158,7 @@ def main():
                 warn(f"{label}: verification_status {status}, not verified by the team, left out")
                 continue
             if place_id not in places:
-                warn(f"{label}: {place_id} has no place file, so not published. Run stage 5c (or git pull)")
+                warn(f"{label}: {place_id} has no place in the database, so not published. Run stage 5c")
                 continue
             photo_reason = photo_warning(places[place_id])
             if photo_reason:
@@ -185,7 +201,7 @@ def main():
              "Stage 5c lists them (waiting for review, or unclear)")
     for rec in records.values():
         if not rec["place_name"]:
-            warnings.append(f"{rec['place_id']}: no place_name in its place file, so the website shows no name")
+            warnings.append(f"{rec['place_id']}: no place_name, so the website shows no name")
         rec["popularity"] = len({norm(m["creator"]) for m in rec["mentions"] if m["creator"]})
         districts, not_districts = match_districts(rec["area"], areas)
         for value in not_districts:
@@ -205,11 +221,11 @@ def main():
         print(f"warnings ({len(warnings)}):")
         for w in warnings:
             print(f"  {w}")
-        sys.exit(f"Nothing to publish: every verified place still needs a photo. {display_path(Path(args.output))} "
+        sys.exit(f"Nothing to publish: every verified place still needs a photo. {display_path(Path(output))} "
                  "not changed.")
-    save_json(args.output, result)
+    save_json(output, result)
 
-    print(f"{len(result)} places from {len(args.clips)} clips -> {args.output}")
+    print(f"{len(result)} places from {len(clips)} clips -> {output}")
     print(f"warnings ({len(warnings)}):")
     for w in warnings:
         print(f"  {w}")

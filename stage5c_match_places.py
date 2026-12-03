@@ -343,7 +343,7 @@ def print_report(result: dict) -> None:
     if report["unclear"]:
         print(f'For each unclear place: write the place_id in the clip if it is the same place, or "{NEW}" if not. '
               "Then run this again.")
-    print("Next: python stage6_build_final_dataset.py data/clips/*.json")
+    print("Next: python stage6_build_final_dataset.py")
 
 
 def read_clips(store, clip_ids: List[str]) -> List[dict]:

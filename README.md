@@ -13,7 +13,7 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
-> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4, the 5b check and 5c now use the dev DB (clip ids; 5c saves clips and places there); stages 5d–6 and the review page still read `data/clips/` and `data/places/` until steps 8–10 (the review page's "Match my clips" does not work until then). Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. Run stages 1–4 and 5b only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4, the 5b check, 5c, 5d and 6 now use the dev DB (clip ids; photos are saved on the place there; stage 6 still writes `data/results/final_dataset.json`); the review page still reads `data/clips/` and `data/places/` until steps 9–10 (its "Match my clips" and "Publish" do not work until then). Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. Run stages 1–4 and 5b only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
 
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
@@ -285,12 +285,11 @@ python stage5b_validate_clips.py                           # 5b. check the revie
 python stage5c_match_places.py PP-005 PP-006               # 5c. clip ids from the dev DB (no ids = every clip), one person at a time
 python stage5d_check_photos.py                             # 5d. which new places need photos (changes nothing)
 python stage5d_add_photo.py tvna_p_0002 front.jpg inside.jpg --source "Google Maps" --credit "Dara S."   # 5d.
-git add data/places && git commit -m "Photos" && git push  # 5d. right after
-python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
+python stage6_build_final_dataset.py                       # 6. clip ids from the dev DB (no ids = every clip)
 ```
 
 - Every command prints the next one. Copy it.
-- Stages 1–4 and 5b use the dev DB and take clip ids (5b: none = every clip). Stages 5c–6 still take `data/clips/…` paths until steps 7–8, so 5b's `Next:` line (5c) does not run yet.
+- Stages 1–6 use the dev DB. Stages 1–4 take clip ids; 5b, 5c and 6 take clip ids or none (= every clip); 5d takes a place id. There is no git step for places or photos: the DB is shared.
 - Stages 2–4 take one or many clips. One failing doesn't stop the others.
 - `--force` redoes a clip. Stages 3 and 4 never redo a clip the team already reviewed, even with `--force`.
 - Every stage is safe to **run twice**: the second run changes nothing and makes no TikTok or Gemini call (one exception: a short `vt.tiktok.com` link asks TikTok once which video it is). Adding the same photo twice is refused. `--remove` and `--move` in 5d are hand edits by photo number: they print the new list, so check it instead of running them again.
@@ -299,7 +298,7 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 
 ## Test stages 1–6 yourself
 
-> **Paused while the DB move is in progress.** Stages 1–4 now use the dev database; stages 5c–6 still use files, and stages 1–4 no longer write a clip file for them to start from. The commands and tables below are the old file flow, kept for after step 8; do not run the stage 5–6 flow until then.
+> **Paused while the DB move is in progress.** Every stage now uses the dev database and stages 1–4 no longer write a clip file. The commands and tables below are the old file flow (`--places-dir`, `$T/clips/*.json`); they are rewritten once the review page is moved (steps 9–10). Do not run them.
 
 Use a **practice folder outside the repo**, so `data/` and git are never touched. Stages 3–6 have an option for where their files go.
 
@@ -633,7 +632,7 @@ waiting for review (1):
 
 ## Stage 5d: photos for new places
 
-**In:** places with **0 photos**: new places from 5c, and places made before 5d existed (e.g. Beans Barley). `stage5d_check_photos.py` lists them all. **Out:** 1–5 photos in the place file. Photo 1 is the main one on the website. A place needs at least 1 to be published (stage 6 leaves it out until then).
+**In:** places with **0 photos**: new places from 5c, and places made before 5d existed (e.g. Beans Barley). `stage5d_check_photos.py` lists them all. **Out:** 1–5 photos saved on the place in the dev DB. Photo 1 is the main one on the website. A place needs at least 1 to be published (stage 6 leaves it out until then).
 
 ```sh
 python stage5d_check_photos.py        # problems / need photos (with the name and Maps link) / ready
@@ -666,7 +665,7 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 
 ## Stage 6: final dataset
 
-**In:** clips + `data/places/` + `areas.json`. **Out:** `data/results/final_dataset.json`, one record per place:
+**In:** the clips and places in the dev DB + `areas.json` (`python stage6_build_final_dataset.py [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** `data/results/final_dataset.json`, one record per place:
 
 - **one name** (`place_name` from the place file); other names never reach the website
 - **one district** in `area` (text, or `null`): the one in the place file, else the first one from the clips. Clips naming other districts → a warning (one district per branch: Capstone 2)
@@ -675,7 +674,7 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 - `mentions`: one per clip (`clip_id`, `creator`, `video_url` = the TikTok link, `cover_url` = its cover picture or `null`, `speaker_opinion`)
 - `popularity`: number of different creators who posted about it
 
-Only `verified` places with a `place_id` **and at least 1 photo** are published (no photo yet → a warning with the 5d command; a mistake in the photo list → a warning pointing to `stage5d_check_photos.py`). If **every** verified place still needs a photo, it stops and keeps the old file (no empty website file). A video link or cover that isn't an `https://` link is published as `null` with a warning. It warns about the rest, when clips disagree (e.g. two price ranges), and about a value that isn't text (a number typed by hand is published as text, e.g. `"5"`). It rebuilds the file from scratch each time. No place files in `data/places/` yet → it says to run 5c first.
+Only `verified` places with a `place_id` **and at least 1 photo** are published (no photo yet → a warning with the 5d command; a mistake in the photo list → a warning pointing to `stage5d_check_photos.py`). If **every** verified place still needs a photo, it stops and keeps the old file (no empty website file). A video link or cover that isn't an `https://` link is published as `null` with a warning. It warns about the rest, when clips disagree (e.g. two price ranges), and about a value that isn't text (a number typed by hand is published as text, e.g. `"5"`). It rebuilds the file from scratch each time. No places in the DB yet → it says to run 5c first.
 
 > **Website team:** since 2026-11-18 the file is at **`data/results/final_dataset.json`** (it was `data/final_dataset.json`). It has **no `place_name_alt`** (since 2026-11-17). Use `place_name`. `area` is **one district as text** (e.g. `"Chamkar Mon"`) or `null`, not a list, in every file (since 2026-11-18). New on 2026-11-28: `photos` (`[{url, source, credit}]`, 1–5, the first is the main one) and, in each mention, `video_url` and `cover_url` (or `null`); a place with no photo yet is not in the file. Fields: `templates/tvna_final_dataset_template.json`.
 
@@ -690,7 +689,7 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 1. **Split the clips** in ranges of whole tens, e.g. A: `PP-001`–`PP-039`, B: `PP-040`–`PP-079`. You clean and match only your range, so two people never edit the same clip file. Your range as a command: A = `data/clips/PP-00?.json data/clips/PP-0[1-3]?.json`, B = `data/clips/PP-0[4-7]?.json`.
 2. **5b, clean:** review your clips (see [Stage 5b](#stage-5b-team-review)). No photos yet. `stage5b_validate_clips.py` must say `problems (0)`. Commit and push.
 3. **5c, match:** say in the team chat that you start, `git pull`, run 5c on **your range only** (`python stage5c_match_places.py data/clips/PP-0[4-7]?.json`), decide every **unclear** place, commit and push. Then the next person. (One at a time, see [How `place_id` works](#how-place_id-works).)
-4. **5d, photos:** 5c's report lists your **new** places: those are yours to photograph. `stage5d_check_photos.py` lists every place that still needs photos; older places (e.g. Beans Barley, made before 5d) are there too, so agree in the team chat who takes them. Commit and push the place files.
+4. **5d, photos:** 5c's report lists your **new** places: those are yours to photograph. `stage5d_check_photos.py` lists every place that still needs photos; older places (e.g. Beans Barley, made before 5d) are there too, so agree in the team chat who takes them. The photos are saved in the shared DB; nothing to commit.
 5. **6, final dataset:** one person runs it after everyone has pushed. A verified place with no photo is left out until it gets one.
 
 ---

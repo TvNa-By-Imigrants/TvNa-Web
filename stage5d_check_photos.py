@@ -5,11 +5,12 @@ Groups: problems (fix them; exit 1), need photos (new places with none yet: add 
 Usage:
     python stage5d_check_photos.py
 """
-import argparse
 import sys
-from pathlib import Path
 
-from tvna_common import PLACES_DIR, load_places
+import psycopg
+
+from db.store import place_store
+from tvna_common import connect_db
 from tvna_review import photo_problems, text
 
 
@@ -18,13 +19,11 @@ def name_of(place: dict) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
-    args = ap.parse_args()
     try:
-        places = load_places(args.places_dir)
-    except ValueError as e:
-        sys.exit(text("checker.cant_read", reason=e))
+        with place_store(connect_db) as store:
+            places = store.all()
+    except psycopg.Error as e:
+        sys.exit(f"Database error: {e}\nStopped the run.")
 
     problems, need, ready = [], [], []
     for place in places:

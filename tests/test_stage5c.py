@@ -216,7 +216,8 @@ HJ, AL = pid(a), pid(b)
 check("1 no places yet: 2 new places (fresh ids), saved, Next stage 6 (no git)",
       bool(tc.PLACE_ID.fullmatch(HJ)) and bool(tc.PLACE_ID.fullmatch(AL)) and HJ != AL
       and sorted(snap()) == sorted([HJ, AL])
-      and "new (2):" in out and "Next: python stage6_build_final_dataset.py data/clips/*.json" in out and "git" not in out.split("Next:")[1], out)
+      and "new (2):" in out and "Next: python stage6_build_final_dataset.py" in out and "data/clips" not in out.split("Next:")[1]
+      and "git" not in out.split("Next:")[1], out)
 template = json.loads((PIPE / "templates/tvna_places_template.json").read_text())
 check("1 a new place has the template's keys, in order, and photos []",
       list(entry(HJ)) == list(template) and entry(HJ)["photos"] == [], entry(HJ))

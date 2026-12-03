@@ -5,7 +5,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
 - The scripts are in the repo root (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
-- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d–6 still read the old `data/clips/` and `data/places/` files until step 8. `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
+- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d and 6 read and save them there too (stage 6 still writes `final_dataset.json`). `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
 Missing information is always `null` (never `""`, "N/A" or "Unknown").
@@ -91,7 +91,7 @@ Another clip, `PP-007.json` from creator `@foodkh`, also talks about Tea Kingdom
 
 ### File 2: place file (`places/tvna_p_0005.json`), one per real place
 
-One row per **real place** in the dev DB (stage 5d–6 still read the old `data/places/<place_id>.json` files until step 8): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
+One row per **real place** in the dev DB (stages 5c, 5d and 6 use it; the old `data/places/` files are archived): its name, district, map link, every name people use for it, and its photos. `stage5c_match_places.py` creates and updates it; `stage5d_add_photo.py` adds the photos.
 
 ```json
 {

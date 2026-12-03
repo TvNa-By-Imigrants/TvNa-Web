@@ -1,5 +1,5 @@
-"""Offline checks for stage 5d (tvna_review.py, stage5d_add_photo.py, stage5d_check_photos.py):
-a fake Cloudinary and a fake photo website on this computer, temp place files; data/ is never touched."""
+"""Offline checks for stage 5d (tvna_photos.py, stage5d_add_photo.py, stage5d_check_photos.py):
+a fake Cloudinary and a fake photo website on this computer, a fake PlaceStore (kept in temp .json files); data/ is never touched."""
 import base64
 import builtins
 import contextlib
@@ -21,6 +21,8 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import tvna_common as tc  # noqa: E402
 import tvna_review as tr  # noqa: E402
+import tvna_photos as tp  # noqa: E402
+import psycopg  # noqa: E402
 import stage5d_add_photo as add  # noqa: E402
 import stage5d_check_photos as checker  # noqa: E402
 
@@ -99,7 +101,7 @@ class FakeWeb(http.server.BaseHTTPRequestHandler):
 
 SECRET = "s3cr3t-never-print"
 class FakeCloud(http.server.BaseHTTPRequestHandler):
-    mode = "ok"  # ok / refuse / change (someone saves the place file during the upload)
+    mode = "ok"  # ok / refuse / change (someone adds a photo to the place during the upload)
     uploads = []
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -109,7 +111,9 @@ class FakeCloud(http.server.BaseHTTPRequestHandler):
         FakeCloud.uploads.append({"auth": self.headers.get("Authorization"), "fields": fields})
         if FakeCloud.mode == "change":
             p = PLACES / "tvna_p_0001.json"
-            p.write_text(p.read_text() + " ", encoding="utf-8")
+            e = json.loads(p.read_text())
+            e["photos"] = [{"url": "https://res.cloudinary.com/x/theirs.jpg", "source": "Own photo", "credit": "Them", "sha256": "9" * 64}]
+            p.write_text(json.dumps(e), encoding="utf-8")
         if FakeCloud.mode == "refuse":
             code, answer = 401, {"error": {"message": "Invalid Signature"}}
         else:
@@ -144,9 +148,36 @@ def place(place_id="tvna_p_0001", **over):
 def load(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
 
+FAIL = {"db": False}
+
+class FakeConn:
+    pass
+
+class FakePlaceStore:
+    """The places are the test .json files; save writes them back, as PlaceStore.save writes the rows."""
+    conn = FakeConn()
+    def get(self, place_id):
+        p = PLACES / f"{place_id}.json"
+        return load(p) if p.is_file() else None
+    def all(self):
+        return [load(p) for p in sorted(PLACES.glob("*.json"))]
+    def save(self, place):
+        (PLACES / f"{place['place_id']}.json").write_text(json.dumps(place, ensure_ascii=False, indent=2), encoding="utf-8")
+
+STORE = FakePlaceStore()
+
+@contextlib.contextmanager
+def fake_place_store(connect):
+    if FAIL["db"]:
+        raise psycopg.OperationalError("database down")
+    yield STORE
+
+add.place_store = checker.place_store = fake_place_store
+add.connect_db = checker.connect_db = lambda: None
+
 ALL_OUTPUT = []
 def run(module, *args, answer=None):
-    sys.argv = ["stage5d.py", *map(str, args), "--places-dir", str(PLACES)]
+    sys.argv = ["stage5d.py", *map(str, args)]
     out, code = io.StringIO(), 0
     old_input = builtins.input
     def fake_input(prompt=""):
@@ -175,7 +206,7 @@ def tries(fn, *args):
         return str(e)
 
 def add_one(image, source="Google Maps", credit="Dara S.", place_id="tvna_p_0001"):
-    return tries(tr.add_photo, place_id, str(image), source, credit, PLACES)
+    return tries(tp.add_photo, STORE, place_id, str(image), source, credit)
 
 def link(i):
     return f"https://res.cloudinary.com/testcloud/image/upload/v1/tvna/places/tvna_p_0001-{i}.jpg"
@@ -270,7 +301,7 @@ for label, source, credit, wanted in [("source not in the list", "google", "Dara
     check(f"11 {label}: refused, file unchanged", wanted in err and p2.read_bytes() == raw2, err)
 for bad in ["tvna_p_9999", "../evil", "", None]:
     err = add_one(BIG, place_id=bad)
-    check(f"12 place id {bad!r}: no such place, says so", "There is no place" in err, err)
+    check(f"12 place id {bad!r}: no such place, says so", "There is no place" in err and "in the database" in err, err)
 
 for k in KEYS:
     del os.environ[k]
@@ -290,8 +321,19 @@ p1 = place(photos=[])
 FakeCloud.mode = "change"
 err = add_one(BIG)
 FakeCloud.mode = "ok"
-check("15 someone saved the place file during the upload: refused, their save kept", "changed while the photo was uploading" in err
-      and load(p1)["photos"] == [] and p1.read_text().endswith(" "), err)
+check("15 someone added a photo to the place during the upload: refused, their photo kept, ours not added",
+      "changed while the photo was uploading" in err and "Nothing was changed" in err
+      and [x["credit"] for x in load(p1)["photos"]] == ["Them"], err)
+raw = p1.read_bytes()
+real_get, gets = STORE.get, []
+def vanishing_get(place_id):
+    gets.append(place_id)
+    return real_get(place_id) if len(gets) == 1 else None
+STORE.get = vanishing_get
+err = add_one(BIG)
+STORE.get = real_get
+check("15b the place is gone when saving: refused, nothing written", "changed while the photo was uploading" in err
+      and p1.read_bytes() == raw, err)
 
 # R. photos filled / null / [] / missing: add works; the same picture twice keeps one
 for kind, value in [("[]", []), ("null", None), ("missing", tr.MAX_PHOTOS), ("one photo", "one")]:
@@ -352,8 +394,8 @@ check('F6 photos "": counts as none; the add saves a real list', not err and isi
       and len(load(q)["photos"]) == 1, (err, load(q)))
 q = place("tvna_p_0203", photos="https://res.cloudinary.com/x/one.jpg")
 raw = q.read_bytes()
-errs = [add_one(OTHERS[0], place_id="tvna_p_0203"), tries(tr.remove_photo, "tvna_p_0203", 1, PLACES),
-        tries(tr.move_photo, "tvna_p_0203", 1, 1, PLACES)]
+errs = [add_one(OTHERS[0], place_id="tvna_p_0203"), tries(tp.remove_photo, STORE, "tvna_p_0203", 1),
+        tries(tp.move_photo, STORE, "tvna_p_0203", 1, 1)]
 check("F7 photos is text, not a list: add, remove and move all refuse with the checker's message, file unchanged",
       all("photos must be a list" in e for e in errs) and q.read_bytes() == raw, errs)
 
@@ -375,6 +417,8 @@ code, out = run(add, "tvna_p_0001", BIG, f"{WEB}/page.html", OTHERS[1], "--sourc
 check("C1 several photos: each tried, the bad one said, the rest added, summary, exit 1", code == 1
       and len(load(p)["photos"]) == 2 and "photo not added" in out and "This is a web page link" in out
       and "Done: 2 added, 1 not added." in out and "photos 2 of 5" in out, out)
+check("C1b the Next line: check, then stage 6; no git, no data/places", "Next: python stage5d_check_photos.py, then python stage6_build_final_dataset.py" in out
+      and "push" not in out and "data/places" not in out, out)
 code, out = run(add, "tvna_p_0001", "--remove", "1", answer="no")
 check("C2 --remove asks first; 'no' keeps it", code == 0 and len(load(p)["photos"]) == 2 and "Type yes" in out
       and "Not removed" in out, out)
@@ -392,7 +436,8 @@ for args, wanted in [(["--remove", "7", "--yes"], "There is no photo 7 (this pla
     check(f"C5 {' '.join(args)}: says there is no such photo, exit 1, nothing changed", code == 1 and wanted in out
           and "Nothing changed" in out and p.read_bytes() == raw, out)
 code, out = run(add, "tvna_p_0404", BIG, "--source", "Google Maps", "--credit", "D")
-check("C6 unknown place: stops before any download, exit 1", code == 1 and "There is no place" in out, out)
+check("C6 unknown place: stops before any download, exit 1", code == 1 and "There is no place" in out
+      and "in the database" in out and "git" not in out, out)
 code, out = run(add, "tvna_p_0001")
 check("C7 nothing to do: usage error", code == 2, out)
 
@@ -425,15 +470,19 @@ check("K3 ready: 1 to 5 good photos", "ready (1):" in out and 'tvna_p_0001  "Bea
 code2, out2 = run(checker)
 check("K4 read-only: no file changed; run twice: same output", {f: f.read_bytes() for f in PLACES.glob("*.json")} == before
       and (code2, out2) == (code, out))
-(PLACES / "tvna_p_0008.json").write_text("{ broken")
+FAIL["db"] = True
 code, out = run(checker)
-check("K5 a broken place file: names it, exit 1, no crash", code == 1 and "tvna_p_0008.json" in out and "Traceback" not in out, out)
+code_add, out_add = run(add, "tvna_p_0001", "--move", "1", "--to", "1")
+FAIL["db"] = False
+check("K5 database error (checker and add command): says so, exit 1, no crash", code == 1 and code_add == 1
+      and "Database error" in out and "Database error" in out_add and "Stopped the run" in out_add
+      and "Traceback" not in out + out_add, (out, out_add))
 
 check("the Cloudinary secret is never printed", not any(SECRET in o for o in ALL_OUTPUT))
 check("no half-written (.part) file left", not list(WORK.rglob("*.part")))
 check("data/ not touched", {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()} == DATA_BEFORE)
 check("every message key used exists in review/texts_en.json",
-      all(k in tr._texts() for k in ["photo.no_place", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
+      all(k in tr._texts() for k in ["photo.no_place_db", "photo.changed_db", "cli.next_check_db", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
                                      "photo.web_page", "photo.unreadable", "photo.duplicate",
                                      "photo.upload_failed", "photo.no_keys", "photo.bad_source", "photo.no_credit",
                                      "photo.changed", "photo.bad_number"]))

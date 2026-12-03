@@ -5,7 +5,7 @@ Decided 2026-12-03 (`docs/decisions.md`): the dev Postgres (`tvna` schema) is th
 
 Saved after approval as `docs/plan-stage-db.md`.
 
-**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 ✅ (2026-12-03, 5a removed, 5b ported) · step 6 ✅ (2026-12-03, offline tests 971/971) · step 7 ✅ (2026-12-03, offline only; no real DB run yet; `test_stage5c_app.py` fails until steps 9-10) · step 8 next · steps 9-10 later.
+**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 ✅ (2026-12-03, 5a removed, 5b ported) · step 6 ✅ (2026-12-03, offline tests 971/971) · step 7 ✅ (2026-12-03, offline only; no real DB run yet; `test_stage5c_app.py` fails until steps 9-10) · step 8 ✅ (2026-12-03, offline only; no real DB run yet; publish in the review app fails until step 10) · steps 9-10 next.
 
 ## How we work (gate rule)
 - **One step per session. Each step ends with a STOP: I show what changed and what to check, then wait for your OK.** I do not start the next step, and I do not push, until you say so.
