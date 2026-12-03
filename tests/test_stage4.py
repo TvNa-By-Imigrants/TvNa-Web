@@ -152,9 +152,9 @@ check("1 normal: place saved with checks (area, completeness, status)",
       and f["flags"] == [], f)
 check("1 normal: stt untouched, saved once, place_id stays null",
       c["stt"]["transcript"] == TRANSCRIPT and STORE.saves == 2 and c["fields"][0]["place_id"] is None, c["stt"])
-check("1 normal: prints places + Next stage 5a on all clips",
+check("1 normal: prints places + Next stage 5b",
       "PP-002: 1 place found (gemini-3.6-flash)" in out and "  - Tea Kingdom (cafe): auto_added" in out
-      and "Next: python stage5a_dedupe_clips.py data/clips/*.json" in out, out)
+      and "Next: python stage5b_validate_clips.py PP-002" in out, out)
 show("normal run", out)
 
 # 2. again -> skipped; --force -> redone
@@ -264,8 +264,8 @@ check("8d bad id: says what an id looks like", code == 1 and "is not like PP-001
 # 9. several clips: summary + Next
 reset()
 code, out = run(clip("PP-012"), clip("PP-013", transcript=None))
-check("9 several: summary, exit 1, Next stage 5a", code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
-      and "Next: python stage5a_dedupe_clips.py data/clips/*.json" in out, out)
+check("9 several: summary, exit 1, Next stage 5b", code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
+      and "Next: python stage5b_validate_clips.py PP-012" in out, out)
 retry = out.split("To try only the failed clip again: ")[-1].strip()
 check("9 retry line: only the failed clip, same options", retry == f"python stage4_extract_places.py "
       f"PP-013 --answers-dir {ANSWERS}", retry)

@@ -1,20 +1,51 @@
-"""Offline checks for stage5b_validate_clips.py: every mistake it must catch, every kind of value
-(filled, null, "", missing), broken files, read-only, run twice."""
+"""Offline checks for stage5b_validate_clips.py with a fake store: every mistake it must catch, every kind of value
+(filled, null, "", missing), bad ids, read-only, run twice."""
 import contextlib
+import copy
 import io
 import json
-import shutil
 import sys
-import tempfile
 import traceback
 from pathlib import Path
 
+import psycopg
+
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
+import db.store as db_store  # noqa: E402
 import stage5b_validate_clips as s5b  # noqa: E402
 
-WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 MISSING = object()
+
+class FakeStore:
+    def __init__(self):
+        self.clips, self.saves, self.fail = {}, 0, False
+
+    def get(self, clip_id):
+        return copy.deepcopy(self.clips.get(clip_id))
+
+    def all(self):
+        if self.fail:
+            raise psycopg.OperationalError("database down")
+        return [copy.deepcopy(c) for _, c in sorted(self.clips.items())]
+
+    def save(self, clip):
+        self.saves += 1
+        self.clips[clip["clip_id"]] = copy.deepcopy(clip)
+
+STORE = FakeStore()
+
+class FakeConn:
+    autocommit = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+db_store.DbStore = lambda conn: STORE
+s5b.connect_db = lambda: FakeConn()
 
 results = []
 def check(name, cond, detail=""):
@@ -37,24 +68,20 @@ def good_place(**changes):
             p[key] = value
     return p
 
-def clip_file(name, places=MISSING, raw=None, folder=None):
-    folder = folder or WORK / "clips"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{name}.json"
-    if raw is not None:
-        path.write_text(raw, encoding="utf-8")
-        return path
+def clip_file(name, places=MISSING, **over):
+    """Put a clip in the fake store (places MISSING = no "fields" key); returns its id."""
     c = load(PIPE / "templates/tvna_clip_template.json")
     c["clip_id"] = name
     if places is MISSING:
         del c["fields"]
     else:
         c["fields"] = places
-    path.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    c.update(over)
+    STORE.clips[name] = c
+    return name
 
 def run(*paths):
-    sys.argv = ["stage5b_validate_clips.py", *map(str, paths)]
+    sys.argv = ["stage5b_validate_clips.py", *paths]
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
@@ -70,13 +97,12 @@ def run(*paths):
 
 def one(place, name="PP-001"):
     """Run on a single clip with one place; returns (exit code, output)."""
-    folder = WORK / f"one-{len(results)}"
-    return run(clip_file(name, [place], folder=folder))
+    return run(clip_file(name, [place]))
 
 # 1. a correct verified place
 code, out = one(good_place())
 check("1 correct verified place: ready, no problems, exit 0, says the 5c command",
-      code == 0 and "problems (0)" in out and "ready (1)" in out and 'PP-001.json  "Beans Barley"' in out
+      code == 0 and "problems (0)" in out and "ready (1)" in out and 'PP-001  "Beans Barley"' in out
       and "Next: python stage5c_match_places.py" in out, out)
 for url in ["https://maps.app.goo.gl/abc", "https://www.google.com/maps/place/Beans/@11.5,104.9",
             "https://google.com/maps?cid=123", "https://maps.google.com/?cid=1", "https://goo.gl/maps/xyz"]:
@@ -178,30 +204,36 @@ code, out = one(good_place(verification_status="rejected", place_name=None, area
                            cleaned_by=None, completeness=0.0, missing_fields=["place_name", "area", "speaker_opinion"]))
 check("8 rejected: counted, not a problem", code == 0 and "rejected (1)" in out and "problems (0)" in out, out)
 
-# 9. files: fields null / missing / [] / not a list, a place not an object, broken JSON, a list file
-F = WORK / "files"
-paths = [clip_file("PP-001", None, folder=F), clip_file("PP-002", folder=F), clip_file("PP-003", [], folder=F),
-         clip_file("PP-004", "x", folder=F), clip_file("PP-005", ["x"], folder=F),
-         clip_file("PP-006", raw='{"clip_id": "PP-006", "fields": [ {"place_name": "A",} ]}', folder=F),
-         clip_file("PP-007", raw="[]", folder=F), clip_file("PP-008", [good_place()], folder=F)]
-before = {p: p.read_bytes() for p in F.glob("*.json")}
-code, out = run(*paths)
+# 9. clips: fields null / missing / [] / not a list, a place not an object, a bad id, a missing clip, all clips
+STORE.clips.clear()
+ids = [clip_file("PP-001", None), clip_file("PP-002"), clip_file("PP-003", []), clip_file("PP-004", "x"),
+       clip_file("PP-005", ["x"]), clip_file("PP-008", [good_place()])]
+before, saves = copy.deepcopy(STORE.clips), STORE.saves
+code, out = run(*ids)
 check("9 fields null or missing: 'not at stage 4 yet (2 clips)'; [] is fine", "not at stage 4 yet (2 clips)" in out, out)
-check("9 fields not a list / a place not an object / list file: problems, no crash",
-      code == 1 and "PP-004.json\n    - fields must be a list" in out and "PP-005.json\n    - a place in fields is not an object" in out
-      and "PP-007.json\n    - not a clip file" in out, out)
-check("9 broken JSON: problem names the file and the line, the other files are still checked",
-      "PP-006.json\n    - can't read the file:" in out and "line 1" in out and "ready (1)" in out, out)
-check("9 read-only: no file changed", {p: p.read_bytes() for p in F.glob("*.json")} == before, out)
-code2, out2 = run(*paths)
-check("9 run twice: same output, still nothing changed",
-      (code2, out2) == (code, out) and {p: p.read_bytes() for p in F.glob("*.json")} == before, out2)
-code, out = run(F / "PP-099.json", F / "PP-008.json")
-check("9 a file that doesn't exist: problem, the rest still checked",
-      code == 1 and "PP-099.json\n    - can't read the file" in out and "ready (1)" in out, out)
+check("9 fields not a list / a place not an object: problems, no crash",
+      code == 1 and "PP-004\n    - fields must be a list" in out and "PP-005\n    - a place in fields is not an object" in out, out)
+check("9 read-only: nothing saved, no clip changed", STORE.saves == saves and STORE.clips == before, out)
+code2, out2 = run(*ids)
+check("9 run twice: same output, still nothing changed", (code2, out2) == (code, out) and STORE.clips == before, out2)
+code, out = run()
+check("9 no ids: every clip in the store is checked", code == 1 and "ready (1)" in out and "not at stage 4 yet (2 clips)" in out
+      and "PP-004" in out, out)
+code, out = run("PP-099", "PP-008")
+check("9 a clip that is not in the store: problem, the rest still checked",
+      code == 1 and "PP-099\n    - No clip PP-099 in the database" in out and "ready (1)" in out, out)
+code, out = run("clips/PP-008.json")
+check("9 a path instead of an id: problem says what an id looks like", code == 1 and "is not like PP-001" in out, out)
+STORE.fail = True
+code, out = run()
+check("9 database down: clear message, no traceback", code == 1 and "Database error: database down" in out
+      and "Stopped the run." in out, out)
+STORE.fail = False
+STORE.clips.clear()
+code, out = run()
+check("9 empty database: nothing to check, exit 0", code == 0 and "problems (0)" in out and "ready (0)" in out, out)
 
 # T. a number, true/false or {...} where text belongs (stage 6 would show it wrong)
-T = WORK / "text"
 for key, value, words in [("price_range", 5, 'price_range: write text in quotes, e.g. "5", not 5'),
                           ("opening_hours", 7.5, 'opening_hours: write text in quotes, e.g. "7.5", not 7.5'),
                           ("place_id", 1, 'place_id: write text in quotes, e.g. "1", not 1'),
@@ -209,24 +241,17 @@ for key, value, words in [("price_range", 5, 'price_range: write text in quotes,
                           ("notes", {"a": 1}, "notes: write text in quotes"),
                           ("menu_items", ["milk tea", 2], 'menu_items: write text in quotes, e.g. ["milk tea", "2"], not ["milk tea", 2]'),
                           ("place_name_alt", [None], "place_name_alt: write text in quotes")]:
-    f = clip_file(f"PP-T-{key}", [good_place(**{key: value})], folder=T)
-    code, out = run(f)
+    code, out = one(good_place(**{key: value}))
     check(f"T {key} = {json.dumps(value)}: problem, says to write text", code == 1 and words in out, out)
-    f.unlink()
-f = clip_file("PP-T-list", [good_place(opening_hours=["Mon-Fri 7-21", "Sat 8-20"])], folder=T)
-code, out = run(f)
+code, out = one(good_place(opening_hours=["Mon-Fri 7-21", "Sat 8-20"]))
 check("T opening_hours as a list of texts: says write one text, with the joined text as the example",
       code == 1 and 'opening_hours: write one text, not a list, e.g. "Mon-Fri 7-21; Sat 8-20"' in out
       and "write text in quotes" not in out, out)
-f.unlink()
 for value in [None, MISSING, "$5", ["milk tea"], "milk tea", []]:
     text_value = value if not isinstance(value, list) else "$5"
-    f = clip_file("PP-T-ok", [good_place(price_range=text_value, menu_items=value, place_name_alt=value)], folder=T)
-    code, out = run(f)
+    code, out = one(good_place(price_range=text_value, menu_items=value, place_name_alt=value))
     shown = "missing" if value is MISSING else json.dumps(value)
     check(f"T text / null / missing ({shown}): no 'write text' problem", "write text in quotes" not in out, out)
-    f.unlink()
 
 print(f"\n{sum(results)}/{len(results)} passed")
-shutil.rmtree(WORK, ignore_errors=True)
 sys.exit(0 if all(results) else 1)

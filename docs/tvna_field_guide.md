@@ -216,8 +216,7 @@ Stages 1–2 save the clip in the dev database (`tvna.clips`); stages 3–6 stil
 | 2. Video to audio | Script | `audio_file` (the WAV name in `data/audio/`), `source.caption` (the creator's TikTok caption, hashtags included; `null` if none), `source.cover_url` (the video's cover on Cloudinary; `null` if TikTok has none, `""` = not saved yet), `source.posted_at` if empty | `stage2_get_audio.py` |
 | 3. Audio to transcript | Script + Gemini | `stt` (clip in the dev DB, by clip id). Person: `ground_truth` (test clips only) | `stage3_transcribe.py` |
 | 4. Transcript + caption to fields | LLM + code | `extraction` and every place in `fields` (clip in the dev DB, by clip id; see below) | `stage4_extract_places.py` |
-| 5a. Remove duplicates | Script | moves duplicate clip files, adds `duplicate_of` | `stage5a_dedupe_clips.py` |
-| 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` |
+| 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` (reads the dev DB) |
 | 5c. Match places | Script, then team | `place_id` (never the LLM; `verified` places only), the place files in `data/places/` | `stage5c_match_places.py` |
 | 5d. Photos | Team; script | `photos` in the place file of each **new** place (1–5, with `source` and `credit`) | `stage5d_add_photo.py`; check with `stage5d_check_photos.py` |
 | 6. Final dataset | Script | `final_dataset.json` (places with at least 1 photo) | `stage6_build_final_dataset.py` |
@@ -313,7 +312,7 @@ A person changes the status to `verified` (or `rejected`) after checking. Only `
 5. Pick the district from areas.json, using the Maps address. Write it in `area` as text, e.g. `"Chamkar Mon"` (not a list). One district per place for now; for a branch, the district of the branch in the video.
 6. Can't find it? Leave both `null`, write what you tried in `cleaner_note`, and keep the status `needs_review` (held back, not on the website). Skip step 7's status.
 7. Write your name in `cleaned_by` and set the status: `verified` (it goes on to 5c and the website) or `rejected`.
-8. Check your work: `python stage5b_validate_clips.py data/clips/*.json`. It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
+8. Check your work: `python stage5b_validate_clips.py` (or with clip ids, e.g. `PP-002`). It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
 
 Example: "near Russian Market" → found on Google Maps → address in Chamkar Mon → `"area": "Chamkar Mon"`.
 
@@ -339,21 +338,19 @@ Creators often call one place by different names. Gemini doesn't know the names 
 
 ---
 
-## 7. Removing duplicates (stage 1, then 5a)
+## 7. Removing duplicates (stage 1)
 
 The same video must not be counted twice in `popularity`, and must not cost Gemini tokens twice.
 
 - **Same video** = the same TikTok video number (`/video/<number>`), saved in `source.video_id` and in `source.url`.
 - **Stage 1 (main check, before any tokens are spent):** every new link is turned into its video number (short `vt.tiktok.com` links are expanded first) and compared with every clip's `source.video_id` in the dev database, and with the links above it in a `--from-file` list. A duplicate gets **no** clip. `--check-only` shows the report without creating anything.
 - The dev database is shared, so stage 1 needs no `git pull` to see the team's clips.
-- **Stage 5a (safety net):** catches what got past stage 1, e.g. a clip file copied by hand. It keeps the clip whose file name is its `clip_id` (`PP-004.json`, not `PP-004 copy.json`); among several, the first by file name. The others move to `clips/duplicates/` with `"duplicate_of": "<kept clip_id>"`.
-- Two clips with the same `clip_id` but different videos are listed as a problem: give one a new PP number (`clip_id` and file name).
-- Nothing is deleted. To undo, move the file back.
-- Only the link is checked, not the transcript. 5a doesn't open short links (stage 1 already expanded them).
+- Only the link is checked, not the transcript.
+- There is no later duplicate check: stage 5a was removed on 2026-12-03 (stage 1 on the shared DB is enough).
 
 ## 8. Matching places (stage 5c)
 
-5a asks "same **video**?" (exact video number, moves copies away); 5c asks "same **place**?" (Maps link, then names; `verified` only). How the two work together: "5a and 5c" in [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
+Stage 1 asks "same **video**?" (exact video number; a duplicate gets no clip); 5c asks "same **place**?" (Maps link, then names; `verified` only).
 
 How a `verified` place gets its `place_id` (`stage5c_match_places.py`).
 

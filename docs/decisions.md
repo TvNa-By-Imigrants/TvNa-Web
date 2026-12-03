@@ -4,6 +4,22 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-03: Stage 5a (dedupe) removed; stage 5b reads the dev DB
+
+**Decision:**
+- `stage5a_dedupe_clips.py` and its test are deleted. Stage 1 already refuses a video that is in the DB (`find_by_video`), and `clip_id` is the primary key, so the "copied file" case 5a caught cannot happen any more.
+- `stage5b_validate_clips.py [PP-id ...]` reads clips from the dev DB (`load_clip` per id, or `store.all()` with no ids) and changes nothing. A bad id or missing clip is a problem line (exit 1). `check_place` / `still_to_do` are unchanged (the review app imports them).
+- Stage 4's `Next:` line is now `python stage5b_validate_clips.py <ids>`.
+- The `duplicate_of` column and store field stay in the schema; nothing sets them now.
+
+**Why:** a second duplicate check on the same shared DB adds no safety, and a stage that deletes or moves rows is risk without benefit.
+
+**Status:** step 5 of `docs/plan-stage-db.md` done (offline tests 943/943; no real DB run for 5b yet). 5c–6 and the review app still read files; step 6 (`PlaceStore`) is next.
+
+**Step 6 status (2026-12-03):** `PlaceStore` (`get`, `all`, `save` = place + aliases + photos in one transaction, `find_by_name` by `name_key`) is in `db/store.py` with `tests/test_stage_place_store.py` (offline, total 971/971). It returns the place-file dict; no new column, no migration. No stage uses it yet; step 7 (stage 5c) is next.
+
+---
+
 ## 2026-12-03: Stages take clip ids, not file paths; one shared DB connection helper
 
 **Decision:**

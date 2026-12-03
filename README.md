@@ -13,7 +13,7 @@ Turns **TikTok videos about places in Phnom Penh** into `data/results/final_data
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
-> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4 now use the dev DB (clip ids); stages 5a–6 still read `data/clips/` until steps 5–8. Run stages 1–4 only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4 and the 5b check now use the dev DB (clip ids); stages 5c–6 still read `data/clips/` until steps 7–8. Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. Run stages 1–4 and 5b only; the real check of 1–4 passed on 2026-12-03. See `docs/plan-stage-db.md`.
 
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
@@ -55,7 +55,6 @@ Each video is **one clip**. Stage 1 saves it in the dev database; every stage fi
 | **2. Audio** | script (TikTok, Cloudinary) | `source.url` | `data/audio/PP-NNN.wav`; in the clip: `audio_file`, `source.caption`, `source.cover_url`, `source.posted_at` |
 | **3. Transcript** | Gemini | the WAV | in the clip: `stt` (the transcript, Khmer + English) |
 | **4. Places** | Gemini + code | `stt.transcript` + `source.caption` | in the clip: `fields` (one object per place) and `extraction`; a copy in `data/gemini_answers/PP-NNN.json` |
-| **5a. Duplicates** | script | all clip files | moves a second copy of a video to `data/clips/duplicates/` (safety net; stage 1 already stops most) |
 | **5b. Team review** | **people** | places that are not `verified` yet | fills what is missing, then sets `verification_status` to `verified` or `rejected` |
 | **5c. Match** | script | `verified` places | `fields[].place_id` in the clip; one file per real place, `data/places/<place_id>.json` |
 | **5d. Photos** | **people** + script (Cloudinary) | new places (0 photos) | 1–5 photos in the place file: `photos: [{url, source, credit, sha256}]` |
@@ -67,7 +66,7 @@ Stages 2, 3 and 4 cost time and Gemini tokens, so duplicates are stopped **befor
 
 ## How a clip file grows
 
-> Stage 1 now saves these values in the dev database. The JSON shape below is what stages 1–4 now keep in the database; the database stores the same shape. Stages 5a–6 still read it from `data/clips/`.
+> Stage 1 now saves these values in the dev database. The JSON shape below is what stages 1–4 now keep in the database; the database stores the same shape. Stages 5c–6 still read it from `data/clips/`.
 
 One real clip, PP-002. Each stage adds these parts (everything else stays `null`):
 
@@ -212,7 +211,6 @@ _Last updated: 2026-12-03_
 | 2. Audio + caption + cover picture | `stage2_get_audio.py` | ✅ (on the dev DB; cover: new, waiting for the Cloudinary keys) |
 | 3. Transcript | `stage3_transcribe.py` | ✅ |
 | 4. Places (transcript + caption, prompt v5) | `stage4_extract_places.py` | ✅ (Phnom Penh check planned) |
-| 5a. Duplicates safety net | `stage5a_dedupe_clips.py` | ✅ |
 | 5b. Team review | by hand, checked by `stage5b_validate_clips.py` | ✅ |
 | 5c. Match places (one file per place; one person at a time) | `stage5c_match_places.py` | ✅ |
 | 5d. Photos for new places (1–5, on Cloudinary) | `stage5d_add_photo.py`, checked by `stage5d_check_photos.py` | ✅ (waiting for the Cloudinary keys) |
@@ -283,9 +281,8 @@ python stage2_get_audio.py PP-005 PP-006                       # 2. clip ids fro
 python stage3_transcribe.py PP-005 PP-006                     # 3. clip ids from the dev DB
 python stage4_extract_places.py PP-005 PP-006                  # 4. clip ids from the dev DB
 
-python stage5a_dedupe_clips.py data/clips/*.json           # 5a. safety net
 # 5b. team review, by hand (see Stage 5b), then check it:
-python stage5b_validate_clips.py data/clips/*.json         # 5b. check the review (changes nothing)
+python stage5b_validate_clips.py                           # 5b. check the review in the DB (changes nothing)
 git pull                                                   # 5c. right before matching
 python stage5c_match_places.py data/clips/PP-0[4-7]?.json  # 5c. your range only (here PP-040–079), one person at a time
 git add data/places data/clips && git commit -m "Match my clips" && git push   # 5c. right after
@@ -296,7 +293,7 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 ```
 
 - Every command prints the next one. Copy it.
-- Stages 1–4 use the dev DB and take clip ids. Stages 5a–6 still take `data/clips/…` paths until steps 5–8, so stage 4's `Next:` line (5a) does not run yet.
+- Stages 1–4 and 5b use the dev DB and take clip ids (5b: none = every clip). Stages 5c–6 still take `data/clips/…` paths until steps 7–8, so 5b's `Next:` line (5c) does not run yet.
 - Stages 2–4 take one or many clips. One failing doesn't stop the others.
 - `--force` redoes a clip. Stages 3 and 4 never redo a clip the team already reviewed, even with `--force`.
 - Every stage is safe to **run twice**: the second run changes nothing and makes no TikTok or Gemini call (one exception: a short `vt.tiktok.com` link asks TikTok once which video it is). Adding the same photo twice is refused. `--remove` and `--move` in 5d are hand edits by photo number: they print the new list, so check it instead of running them again.
@@ -305,7 +302,7 @@ python stage6_build_final_dataset.py data/clips/*.json     # 6. all clips
 
 ## Test stages 1–6 yourself
 
-> **Paused while the DB move is in progress.** Stages 1–4 now use the dev database; stages 5a–6 still use files, and stages 2–4 no longer write a clip file for them to start from. The commands and tables below are the old file flow, kept for after step 8; do not run the stage 5–6 flow until then.
+> **Paused while the DB move is in progress.** Stages 1–4 now use the dev database; stages 5c–6 still use files, and stages 1–4 no longer write a clip file for them to start from. The commands and tables below are the old file flow, kept for after step 8; do not run the stage 5–6 flow until then.
 
 Use a **practice folder outside the repo**, so `data/` and git are never touched. Stages 3–6 have an option for where their files go.
 
@@ -318,17 +315,16 @@ mkdir -p $T/clips && cp templates/tvna_clip_template.json $T/clips/PP-001.json
 CLOUDINARY_CLOUD_NAME= python stage2_get_audio.py PP-001 --audio-dir $T/audio   # stage 2 now takes a clip id; no cover upload in practice
 python stage3_transcribe.py PP-001 --audio-dir $T/audio
 python stage4_extract_places.py PP-001 --answers-dir $T/answers
-python stage5a_dedupe_clips.py $T/clips/*.json
 # 5b: open $T/clips/PP-001.json and review the place (see Stage 5b); set "verification_status": "verified"
-python stage5b_validate_clips.py $T/clips/*.json
+python stage5b_validate_clips.py PP-001
 python stage5c_match_places.py $T/clips/*.json --places-dir $T/places
 python stage5d_add_photo.py tvna_p_0001 <a photo of the place> --source "Own photo" --credit "<your name>" --places-dir $T/places
 python stage6_build_final_dataset.py $T/clips/*.json --places-dir $T/places --output $T/final_dataset.json
 ```
 
-- Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the practice photo stays there, under `tvna/places/`). Stages 5a, 5b, 5c and 6 cost nothing.
+- Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the practice photo stays there, under `tvna/places/`). Stages 5b, 5c and 6 cost nothing.
 - `CLOUDINARY_CLOUD_NAME=` in front of stage 2 turns the cover upload off for that one command (it says `cover: not saved`). Without it, the practice clip `PP-001` would upload its cover as `tvna/covers/PP-001` and could replace a real clip's cover.
-- Stages 2–4 take clip ids and print ids in "Next:". Stage 4's "Next:" line (5a) still takes paths and does not run until step 5.
+- Stages 2–4 and 5b take clip ids and print ids in "Next:". 5b's "Next:" line (5c) still takes paths and does not run until step 7.
 - Stage 1 no longer uses the practice folder; it checks the dev DB, where a video you already have is a duplicate. Stages 2 and 3 also use the dev DB and take the clip id stage 1 printed.
 
 **After each stage, open the file and look:**
@@ -350,7 +346,6 @@ python stage6_build_final_dataset.py $T/clips/*.json --places-dir $T/places --ou
 |---|---|
 | Stage 1 again with the same link | `Duplicate: same video as PP-001` |
 | Any stage again | `Skipped`, nothing changes |
-| Copy `PP-001.json` to `PP-001 copy.json`, run 5a | the copy moves to `$T/clips/duplicates/` |
 | 5c and 6 **before** you set `verified` | 5c: `waiting for review`; 6: `No place files in … Run stage 5c first` |
 | A second video of the same place, through all stages | 5c gives it the same `tvna_p_0001`; 6: `popularity: 2` |
 | 6 **before** 5d (no photo yet) | `no photo yet, so not published`; `Nothing to publish`: no file is made (an old one is kept) |
@@ -375,7 +370,6 @@ TvNa-Web/
 │   ├── reference/                ← fixed lists, set once
 │   │   └── areas.json            ← the 14 Phnom Penh districts
 │   ├── clips/                    ← one file per video: PP-001.json … (stages 1–5b work here)
-│   │   └── duplicates/           ← second copies of a video (still count as "already collected")
 │   ├── audio/                    ← WAVs from stage 2 (not in git)
 │   ├── gemini_answers/           ← Gemini's first answer from stage 4 (never edit)
 │   ├── places/                   ← made by 5c: one file per real place, tvna_p_….json (the team may edit names here; 5d adds photos)
@@ -393,7 +387,6 @@ The JSON files in git **are** the data: `git pull` gives you everyone's clips. P
 
 **When a condition is not met, where does the file go?**
 - **Bad link, or a duplicate in stage 1:** no file is made at all.
-- **Duplicate found later (5a):** the copy moves to `data/clips/duplicates/`.
 - **Everything else stays in `data/clips/`.** The status is written **inside** the file, per place (`rejected`, `needs_review`, `auto_added`, `verified`), because one video can have several places with different statuses. A stage that fails leaves the clip unchanged.
 - Nothing is ever deleted (except the old `data/results/places.json`, moved once into `data/places/`). Only `verified` places reach `data/places/` and `final_dataset.json`.
 - Full table, case by case: [docs/tvna_pipeline_explained.md, section 7](docs/tvna_pipeline_explained.md#7-folders-and-where-a-file-goes-when-a-condition-is-not-met).
@@ -502,7 +495,7 @@ Next: python stage4_extract_places.py PP-002
 ```
 PP-002: 1 place found (gemini-3.6-flash)
   - Hanjan Coffee (restaurant): needs_review, name from caption; also called Hanjang Coffee & Eatery
-Next: python stage5a_dedupe_clips.py data/clips/*.json
+Next: python stage5b_validate_clips.py PP-002
 ```
 
 **Names:** the creator types the caption, so its spelling is usually right; speech-to-text can mishear.
@@ -536,16 +529,6 @@ data/clips/PP-002.json            ← after the team fixed it in 5b
 
 ---
 
-## Stage 5a: duplicates safety net
-
-```sh
-python stage5a_dedupe_clips.py data/clips/*.json
-```
-
-Stage 1 already stops duplicates. 5a catches what slips through, e.g. a clip file copied by hand. It keeps the file whose name is its `clip_id` (`PP-004.json`) and moves the other to `duplicates/` with `"duplicate_of": "PP-004"`. Nothing is deleted. Run it before stage 2 too, if you're unsure.
-
----
-
 ## Stage 5b: team review
 
 **Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it.
@@ -553,10 +536,11 @@ Stage 1 already stops duplicates. 5a catches what slips through, e.g. a clip fil
 ### 1. Find what to review
 
 ```sh
-python stage5b_validate_clips.py data/clips/*.json
+python stage5b_validate_clips.py            # every clip in the DB
+python stage5b_validate_clips.py PP-002     # or only some clips
 ```
 
-It reads every clip and **changes nothing**. You'll see (real run):
+It reads the clips from the dev DB and **changes nothing**. You'll see (real run):
 
 ```
 problems (0):
@@ -613,7 +597,7 @@ Can't find the place on Maps? Leave `area` and `google_maps_url` as `null`, writ
 
 ### 4. Check your work
 
-Run `python stage5b_validate_clips.py data/clips/*.json` again. It catches the easy mistakes of editing by hand:
+Run `python stage5b_validate_clips.py` again. It catches the easy mistakes of editing by hand:
 
 ```
 problems (1):
@@ -703,7 +687,7 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 ## The team's flow
 
 ```
-4 ─► 5a ─► 5b CLEAN (your clips) ─► push ─► 5c MATCH (one person at a time) ─► push ─► 5d PHOTOS (new places only) ─► push ─► 6
+4 ─► 5b CLEAN (your clips) ─► push ─► 5c MATCH (one person at a time) ─► push ─► 5d PHOTOS (new places only) ─► push ─► 6
 ```
 
 1. **Split the clips** in ranges of whole tens, e.g. A: `PP-001`–`PP-039`, B: `PP-040`–`PP-079`. You clean and match only your range, so two people never edit the same clip file. Your range as a command: A = `data/clips/PP-00?.json data/clips/PP-0[1-3]?.json`, B = `data/clips/PP-0[4-7]?.json`.
@@ -725,7 +709,7 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 - Districts exactly as in `data/reference/areas.json` ("Boeung Keng Kang" ≠ "Boeng Keng Kang").
 - Only a person sets `verified`. Only `verified` places get a `place_id` and reach the website.
 - The caption's spelling of a name wins over the spoken one. One name per place on the website; other names are kept for matching only.
-- Never edit `data/gemini_answers/`. Clips are never deleted, only moved to `duplicates/` (5a).
+- Never edit `data/gemini_answers/`. Clips are never deleted.
 
 **Photos**
 - 1 to 5 per place, photo 1 is the main one. Always with `--source` and `--credit`, so a photo can be found and swapped later.

@@ -464,7 +464,7 @@ def main():
     try:
         with clip_store(connect_db) as store:
             run_each_id(args.clips, lambda clip_id: extract_clip(client, store, clip_id, models, args.force, args.answers_dir),
-                        "python stage5a_dedupe_clips.py data/clips/*.json")
+                        "python stage5b_validate_clips.py {clips}")
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")
 

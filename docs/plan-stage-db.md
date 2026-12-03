@@ -5,7 +5,7 @@ Decided 2026-12-03 (`docs/decisions.md`): the dev Postgres (`tvna` schema) is th
 
 Saved after approval as `docs/plan-stage-db.md`.
 
-**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 next · steps 6-10 later.
+**Progress:** step 0 ✅ · step 1 ✅ (2026-12-03) · step 2 ✅ (2026-12-03) · step 3 ✅ (2026-12-03) · step 4 ✅ (2026-12-03, real 1-link gate passed 2026-12-03) · step 5 ✅ (2026-12-03, 5a removed, 5b ported) · step 6 ✅ (2026-12-03, offline tests 971/971) · step 7 next · steps 8-10 later.
 
 ## How we work (gate rule)
 - **One step per session. Each step ends with a STOP: I show what changed and what to check, then wait for your OK.** I do not start the next step, and I do not push, until you say so.
@@ -34,10 +34,10 @@ Saved after approval as `docs/plan-stage-db.md`.
 - `get`/`save` with `fields` rows, `place_id` stays null (no place FK yet). `data/gemini_answers/` stays files, never edited.
 - Gate after step 4: real bulk-style check, 1 link through stages 1-4, each run twice (ask first).
 
-**Step 5 - Stage 5a Dedupe + 5b Validate**
-- 5a: "move to `duplicates/`" becomes `duplicate_of` (never delete a clip). 5b: reads from `store.all()`.
+**Step 5 - Stage 5a Dedupe + 5b Validate** — ✅ done 2026-12-03 (offline tests)
+- 5a removed (stage 1 already refuses duplicates; the user's choice). 5b takes clip ids or reads `store.all()`, changes nothing. Stage 4's `Next:` points to 5b.
 
-**Step 6 - Places in the DB** (`PlaceStore` in `db/store.py` + test)
+**Step 6 - Places in the DB** (`PlaceStore` in `db/store.py` + test) — ✅ done 2026-12-03 (offline tests, `tests/test_stage_place_store.py`)
 - `get`, `all`, `save` (place + aliases + photos), name/alias lookup. Same dict as the place file. No stage uses it yet.
 
 **Step 7 - Stage 5c Match** (`stage5c_match_places.py`)
