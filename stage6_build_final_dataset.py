@@ -40,6 +40,10 @@ LIST_FIELDS = ["category", "price_range", "area", "area_description", "opening_h
 CHECK_FIELDS = ["category", "price_range", "opening_hours"]
 
 
+class PublishError(Exception):
+    """The dataset can't be built. The message says why; the website file is not changed."""
+
+
 def add_unique(values, new) -> list:
     """Add each value not there yet (capitals and spaces ignored). A number typed by hand is added as text
     ("5"), so it is neither lost nor joined with another number. Returns the values that were not text."""
@@ -98,22 +102,17 @@ def new_record(place):
     return rec
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("clips", nargs="+", help="Clip JSON files")
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
-    ap.add_argument("--areas", default=AREAS_FILE)
-    ap.add_argument("--output", default=FINAL_DATASET_FILE)
-    args = ap.parse_args()
-
+def build_dataset(clips, places_dir: Path, areas, output) -> dict:
+    """The records the website gets. Returns {"result", "warnings", "output", "kept", "no_photo"}; kept=True means
+    there was nothing to publish, so the existing website file was left alone. Raises PublishError with a short
+    reason when it can't start. Shared by the command and the review page's Publish step."""
     try:
-        places = {e["place_id"]: e for e in load_places(args.places_dir)}
+        places = {e["place_id"]: e for e in load_places(places_dir)}
     except ValueError as e:
-        sys.exit(f"Can't read {e}. Fix it (or get it again with git pull). Nothing changed.")
+        raise PublishError(f"Can't read {e}. Fix it (or get it again with git pull). Nothing changed.") from None
     if not places:
-        sys.exit(f"No place files in {display_path(args.places_dir)}/. Run stage 5c first: "
-                 "python stage5c_match_places.py data/clips/*.json")
-    areas = load_areas(args.areas)
+        raise PublishError(f"No place files in {display_path(places_dir)}/. Run stage 5c first: "
+                           "python stage5c_match_places.py data/clips/*.json")
     records, warnings = {}, []
     no_place_id, no_photo = 0, set()
 
@@ -121,7 +120,7 @@ def main():
         if text not in warnings:
             warnings.append(text)
 
-    for path in args.clips:
+    for path in clips:
         clip = load_json(path)
         name = Path(path).name
         clip_id = clip.get("clip_id") or Path(path).stem
@@ -201,15 +200,33 @@ def main():
     result = sorted(records.values(), key=lambda r: r["place_id"])
     if no_photo:
         warnings.append(f"{len(no_photo)} verified place{'s' if len(no_photo) > 1 else ''} left out for photos (above)")
-    if not result and no_photo:
+    if not result:
+        # Never wipe the website file: the wrong folder/glob must not publish [] (stage 6, review page too).
+        return {"result": [], "warnings": warnings, "output": output, "kept": True, "no_photo": len(no_photo)}
+    save_json(output, result)
+    return {"result": result, "warnings": warnings, "output": output, "kept": False, "no_photo": len(no_photo)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("clips", nargs="+", help="Clip JSON files")
+    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
+    ap.add_argument("--areas", default=AREAS_FILE)
+    ap.add_argument("--output", default=FINAL_DATASET_FILE)
+    args = ap.parse_args()
+    areas = load_areas(args.areas)
+    try:
+        data = build_dataset(args.clips, args.places_dir, areas, args.output)
+    except PublishError as e:
+        sys.exit(str(e))
+    warnings = data["warnings"]
+    if data["kept"]:
         print(f"warnings ({len(warnings)}):")
         for w in warnings:
             print(f"  {w}")
-        sys.exit(f"Nothing to publish: every verified place still needs a photo. {display_path(Path(args.output))} "
-                 "not changed.")
-    save_json(args.output, result)
-
-    print(f"{len(result)} places from {len(args.clips)} clips -> {args.output}")
+        why = "every verified place still needs a photo" if data["no_photo"] else "no verified places with photos"
+        sys.exit(f"Nothing to publish: {why}. {display_path(Path(args.output))} not changed.")
+    print(f"{len(data['result'])} places from {len(args.clips)} clips -> {args.output}")
     print(f"warnings ({len(warnings)}):")
     for w in warnings:
         print(f"  {w}")

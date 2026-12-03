@@ -6,8 +6,8 @@ const STORE = { name: "tvna.reviewer", range: "tvna.range", filter: "tvna.filter
 const STEPS = [
   { key: "clean", href: "/" },
   { key: "match", href: "match.html" },
-  { key: "photos", href: null },
-  { key: "publish", href: null },
+  { key: "photos", href: "photos.html" },
+  { key: "publish", href: "publish.html" },
 ];
 
 const $ = (id) => document.getElementById(id);

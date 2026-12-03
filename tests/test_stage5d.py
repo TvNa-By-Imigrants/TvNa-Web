@@ -61,7 +61,10 @@ WIDE = picture("wide.jpg", "1600x500", "teal")
 NOT_IMAGE = MEDIA / "notes.txt"
 NOT_IMAGE.write_text("not a picture")
 HEIC = MEDIA / "phone.heic"
-subprocess.run(["sips", "-s", "format", "heic", str(BIG), "--out", str(HEIC)], capture_output=True)
+try:  # sips is macOS-only; on Linux test_stage5d skips the HEIC case below
+    subprocess.run(["sips", "-s", "format", "heic", str(BIG), "--out", str(HEIC)], capture_output=True)
+except FileNotFoundError:
+    pass
 
 # Fake photo website: /photo.jpg = a picture, /page.html = a web page, anything else = 404
 class FakeWeb(http.server.BaseHTTPRequestHandler):

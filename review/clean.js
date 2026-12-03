@@ -66,7 +66,9 @@ async function checkClips() {
   const counts = groupCounts();
   const notYet = mine.filter((c) => c.places === null && !c.error).length;
   const lines = mine.flatMap((clip) => (clip.error ? [el("li", { text: clip.error })]
-    : (clip.places || []).filter((p) => p.group === "problems").map((p) => problemLine(clip, p))));
+    : Array.isArray(clip.places) && !clip.places.length
+      ? [el("li", { text: `${clip.clip_id}: ${t("page.no_places")}` })]
+      : (clip.places || []).filter((p) => p.group === "problems").map((p) => problemLine(clip, p))));
   box.replaceChildren(
     el("p", { text: t("page.check_summary", { ...counts, not_yet: notYet }) }),
     lines.length ? el("p", { class: "error", text: t("page.check_fix") }) : el("p", { class: "ok", text: t("page.check_ok") }),
@@ -95,11 +97,15 @@ function clipBlock(clip) {
   const places = (clip.places || []).filter((p) => state.filter === "all" || p.group === state.filter);
   const showError = clip.error && (state.filter === "all" || state.filter === "problems");
   const notYet = clip.places === null && !clip.error && state.filter === "all";
-  if (!places.length && !showError && !notYet) return null;
+  const noPlaces = Array.isArray(clip.places) && !clip.places.length && !clip.error && state.filter === "all";
+  if (!places.length && !showError && !notYet && !noPlaces) return null;
   return el("li", { class: "clip" },
     el("p", { class: "clip-head" }, el("strong", { text: clip.clip_id }), clip.caption ? ` ${clip.caption}` : null),
     showError ? el("p", { class: "error", text: clip.error }) : null,
-    notYet ? el("p", { class: "hint", text: t("page.not_stage4") }) : null,
+    notYet ? el("p", { class: "hint" }, t("page.not_stage4"), " ",
+      el("button", { type: "button", class: "small", text: t("page.prepare"),
+        onclick: () => prepareClip(clip.clip_id) })) : null,
+    noPlaces ? el("p", { class: "hint", text: t("page.no_places") }) : null,
     places.length ? el("ul", { class: "places" }, ...places.map((p) => placeButton(clip, p))) : null);
 }
 
@@ -113,6 +119,55 @@ function renderList() {
 async function loadList() {
   state.clips = (await api("/api/clips")).clips;
   renderList();
+}
+
+// --- a clip with no places yet: run stages 2-4, then show it ---
+
+async function prepareClip(clipId) {
+  if (state.busy) return;
+  state.busy = true;
+  const detail = $("detail");
+  detail.replaceChildren(el("p", { class: "hint", text: t("page.preparing", { clip_id: clipId }) }));
+  try {
+    await api("/api/prepare", { clip_id: clipId });
+    await pollPrepare(clipId);
+  } catch (e) {
+    state.busy = false;
+    detail.replaceChildren(el("p", { class: "error", role: "alert", text: e.message }));
+  }
+}
+
+async function pollPrepare(clipId) {
+  const detail = $("detail");
+  let s;
+  try {
+    s = await api("/api/prepare");
+  } catch (e) {
+    state.busy = false;
+    detail.replaceChildren(el("p", { class: "error", text: e.message }));
+    return;
+  }
+  if (s.running) {
+    detail.replaceChildren(
+      el("p", { class: "hint", text: t("page.preparing", { clip_id: clipId }) }),
+      el("p", { class: "hint", text: `${s.stage || ""} (${s.current}/${s.total})` }),
+      ...(s.output || []).map((line) => el("pre", { class: "hint", text: line })));
+    setTimeout(() => pollPrepare(clipId), 1500);
+    return;
+  }
+  state.busy = false;
+  if (s.error) {
+    detail.replaceChildren(el("p", { class: "error", role: "alert",
+      text: t("page.prepare_failed", { reason: s.error }) }),
+      ...(s.output || []).map((line) => el("pre", { class: "hint", text: line })));
+    return;
+  }
+  await loadList();
+  const clip = state.clips.find((c) => c.clip_id === clipId);
+  const first = clip && (clip.places || [])[0];
+  if (first) await openPlace({ clipId: clipId, number: first.number }, true);
+  else detail.replaceChildren(el("p", { class: "ok",
+    text: t("page.prepare_done_no_places", { clip_id: clipId }) }));
 }
 
 function readRange() {

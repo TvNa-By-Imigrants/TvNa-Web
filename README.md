@@ -722,6 +722,8 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 
 ## More detail
 
+- [`docs/quick_start.md`](docs/quick_start.md): from a new clip to the website file, click by click through the review page.
+- [`docs/review_guide.md`](docs/review_guide.md): how to use the browser review page, step by step, with common problems.
 - [`docs/tvna_pipeline_explained.md`](docs/tvna_pipeline_explained.md): the whole pipeline explained for the supervisor: each stage (input, output, when it continues), statuses, folders, key takeaways, limits.
 - [`docs/tvna_field_guide.md`](docs/tvna_field_guide.md): every field, who fills it, value rules, category list.
 - [`docs/decisions.md`](docs/decisions.md): key decisions and why.

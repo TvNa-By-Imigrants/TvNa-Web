@@ -4,6 +4,8 @@
 with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Every message is in review/texts_en.json.
 
 API:
+    POST /api/prepare                            {"clip_id": "PP-008"} -> run stages 2-4 in the background
+    GET  /api/prepare                            progress and output of that run
     GET  /api/clips                              every clip: id, caption start, its places with group and problem count
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
@@ -14,17 +16,23 @@ API:
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
     POST /api/places/tvna_p_0001/photos/2/move   {"to": 1} -> reordered photos
     GET  /api/places?q=name&maps=link            place files that may be the same place, each with its photo count
+    GET  /api/places/all                        every place file with its photo count (Photos page)
+    GET  /api/publish                            summary for the Publish page
+    POST /api/publish                            build final_dataset.json (an empty result keeps the old file)
     GET  /api/texts                              review/texts_en.json
     GET  /api/choices                            districts, categories, statuses, reviewers
 
 Usage:
     python review_app.py [--port 8765] [--clips-dir data/clips] [--places-dir data/places] [--areas data/reference/areas.json]
+                         [--output data/results/final_dataset.json]
 """
 import argparse
 import base64
 import binascii
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -33,12 +41,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import stage5c_match_places as s5c
+import stage6_build_final_dataset as s6
 import tvna_review as tr
 from stage4_extract_places import split_transcript
 from stage5b_validate_clips import check_place, still_to_do
-from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIPS_DIR, PLACE_ID, PLACES_DIR, as_list, display_path,
-                         is_verified, load_areas, load_json, load_places, name_key, name_score, place_file, save_json,
-                         text_or_none)
+from tvna_common import (AREAS_FILE, AUDIO_DIR, BASE_DIR, CATEGORIES, CLIPS_DIR, FINAL_DATASET_FILE,
+                         GEMINI_ANSWERS_DIR, PLACE_ID, PLACES_DIR, as_list, display_path, is_verified, load_areas,
+                         load_json, load_places, name_key, name_score, place_file, save_json, text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -175,6 +184,24 @@ def names_of(place: dict) -> list:
     return [n for n in [place.get("place_name"), *as_list(place.get("aliases"))] if isinstance(n, str)]
 
 
+def place_entry(place: dict, **extra) -> dict:
+    """A place file as the review cards show it (with its photo count). One shape for search, suggestions and the
+    Photos page, so the three can't drift apart."""
+    count, _ = tr.photo_problems(place)
+    return {"place_id": place["place_id"], "place_name": place.get("place_name"),
+            "aliases": names_of(place)[1:], "area": place.get("area"),
+            "google_maps_url": place.get("google_maps_url"), "photos": count, **extra}
+
+
+def list_places(server, body) -> dict:
+    """Every place file with its photo count, for the Photos page (the name search needs a query; this doesn't)."""
+    try:
+        places = load_places(server.places_dir)
+    except ValueError as e:
+        raise ApiError(422, "api.as_is", message=str(e)) from None
+    return {"places": [place_entry(p, why=None, score=0) for p in sorted(places, key=lambda p: p["place_id"])]}
+
+
 def contained(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= CONTAINED_MIN and (a in b or b in a)
 
@@ -203,10 +230,7 @@ def find_places(server, query) -> dict:
     for place in places:
         alike = likeness(place, names, link)
         if alike["why"]:
-            count, _ = tr.photo_problems(place)
-            found.append({"place_id": place["place_id"], "place_name": place.get("place_name"),
-                          "aliases": names_of(place)[1:], "area": place.get("area"),
-                          "google_maps_url": place.get("google_maps_url"), "photos": count, **alike})
+            found.append(place_entry(place, **alike))
     found.sort(key=lambda f: (f["why"] != "link", -f["score"], f["place_id"]))
     return {"places": found[:SEARCH_LIMIT]}
 
@@ -241,9 +265,7 @@ def suggestion(place_id: str, by_id: dict) -> dict:
     if not isinstance(place, dict):
         return {"place_id": place_id, "place_name": None, "aliases": [], "area": None,
                 "google_maps_url": None, "photos": None}
-    count, _ = tr.photo_problems(place)
-    return {"place_id": place_id, "place_name": place.get("place_name"), "aliases": names_of(place)[1:],
-            "area": place.get("area"), "google_maps_url": place.get("google_maps_url"), "photos": count}
+    return place_entry(place)
 
 
 def match_response(result: dict) -> dict:
@@ -285,6 +307,42 @@ def run_match(server, body) -> dict:
         return match_response(result)
     finally:
         MATCH_LOCK.release()
+
+
+# --- Publish (stage 6): build the website's final_dataset.json ---
+
+def publish_summary(server, body) -> dict:
+    """Counts for the Publish page: place files with a good photo vs. without, and the current website file."""
+    try:
+        places = load_places(server.places_dir)
+    except ValueError as e:
+        raise ApiError(422, "api.as_is", message=str(e)) from None
+    ready = 0
+    for place in places:
+        count, problems = tr.photo_problems(place)
+        if count and not problems:
+            ready += 1
+    try:
+        current = load_json(server.output_file)
+    except (OSError, ValueError):
+        current = None
+    return {"ready": ready, "need_photos": len(places) - ready, "clips": len(clips_in_range(server, None, None)),
+            "current": len(current) if isinstance(current, list) else 0,
+            "output": display_path(server.output_file)}
+
+
+def run_publish(server, body) -> dict:
+    """POST /api/publish: build the dataset from all clips, like the command. An empty result keeps the old file."""
+    paths = clips_in_range(server, None, None)
+    if not paths:
+        raise ApiError(422, "api.as_is", message=tr.text("publish.no_clips", folder=display_path(server.clips_dir)))
+    try:
+        with tr.file_lock(server.output_file):
+            data = s6.build_dataset(paths, server.places_dir, server.areas, server.output_file)
+    except s6.PublishError as e:
+        raise ApiError(422, "api.as_is", message=str(e)) from None
+    return {"built": not data["kept"], "count": len(data["result"]), "warnings": data["warnings"],
+            "output": display_path(data["output"])}
 
 
 def set_place_id(server, body, clip_id: str, number: str) -> dict:
@@ -465,12 +523,89 @@ def move_place_photo(server, body, place_id: str, number: str) -> dict:
     }
 
 
+# --- Prepare a clip that has no places yet (stages 2-4), from the Clean page ---
+
+PREPARE_STEPS = ["stage2_get_audio.py", "stage3_transcribe.py", "stage4_extract_places.py"]
+PREPARE_TIMEOUT = 1800  # one stage can wait on Gemini for a while
+PREPARE_LOCK = threading.Lock()  # one preparation at a time (it writes the same clip files)
+PREPARE_STATE = {"running": False, "clip_id": None, "stage": None, "current": 0,
+                 "total": len(PREPARE_STEPS), "output": [], "error": None}
+
+
+def run_script(script: str, *args, timeout: int = PREPARE_TIMEOUT) -> subprocess.CompletedProcess:
+    """Run a pipeline stage the same way the command does; no shell, so input can't become a command."""
+    command = [sys.executable, str(BASE_DIR / script), *(str(a) for a in args)]
+    try:
+        return subprocess.run(command, cwd=BASE_DIR, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 1, "", f"{script} took over {timeout} s. "
+                                                           "Check the link and try again.")
+
+def prepare_options(script: str, server) -> list:
+    if script in PREPARE_STEPS[:2]:
+        return ["--audio-dir", str(server.audio_dir)]
+    return ["--answers-dir", str(server.answers_dir)]
+
+
+def prepare_worker(clip_id: str, server) -> None:
+    """Run audio, transcript and places for one clip; publish progress for the page to poll."""
+    state = PREPARE_STATE
+    path = server.clips_dir / f"{clip_id}.json"
+    try:
+        for number, script in enumerate(PREPARE_STEPS, 1):
+            state["stage"], state["current"] = script, number
+            done = run_script(script, path, *prepare_options(script, server), timeout=PREPARE_TIMEOUT)
+            out = (done.stdout or "").strip()
+            if out:
+                state["output"].append(f"--- {script} ---\n{out}")
+            err = (done.stderr or "").strip()
+            if err:
+                state["output"].append(err)
+            if done.returncode:
+                state["error"] = err or f"{script} failed (exit {done.returncode}). See its output above."
+                return
+    finally:
+        state["running"] = False
+        PREPARE_LOCK.release()
+
+
+def start_prepare(server, body) -> dict:
+    """POST /api/prepare {\"clip_id\": \"PP-008\"}: prepare one clip in the background; poll GET for progress."""
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    clip_id = request.get("clip_id") if isinstance(request, dict) else None
+    if not isinstance(clip_id, str) or not CLIP_ID.fullmatch(clip_id):
+        raise ApiError(400, "api.bad_id")
+    if not (server.clips_dir / f"{clip_id}.json").is_file():
+        raise ApiError(404, "api.no_clip", clip_id=clip_id, folder=display_path(server.clips_dir))
+    if shutil.which("ffmpeg") is None:
+        raise ApiError(422, "prepare.no_ffmpeg")
+    if not PREPARE_LOCK.acquire(blocking=False):
+        raise ApiError(409, "prepare.busy")
+    PREPARE_STATE.update({"running": True, "clip_id": clip_id, "stage": PREPARE_STEPS[0], "current": 1,
+                          "output": [], "error": None})
+    threading.Thread(target=prepare_worker, args=(clip_id, server), daemon=True).start()
+    return {"started": True, "clip_id": clip_id}
+
+
+def prepare_status(server, body) -> dict:
+    """GET /api/prepare: progress and output of the current preparation."""
+    return dict(PREPARE_STATE)
+
+
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
+    ("POST", re.compile(r"/api/prepare"), start_prepare),
+    ("GET", re.compile(r"/api/prepare"), prepare_status),
+    ("GET", re.compile(r"/api/places/all"), list_places),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
     ("GET", re.compile(r"/api/clips/([^/]+)"), read_one),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})"), save_one),
     ("POST", re.compile(r"/api/match"), run_match),
+    ("GET", re.compile(r"/api/publish"), publish_summary),
+    ("POST", re.compile(r"/api/publish"), run_publish),
     ("GET", re.compile(r"/api/texts"), texts),
     ("GET", re.compile(r"/api/choices"), choices),
     ("GET", re.compile(r"/api/places/([a-z0-9_]+)/photos"), get_place_photos),
@@ -572,10 +707,14 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int, clips_dir: Path, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 places_dir: Path = PLACES_DIR):
+                 places_dir: Path = PLACES_DIR, output: Path = FINAL_DATASET_FILE, audio_dir: Path = AUDIO_DIR,
+                 answers_dir: Path = GEMINI_ANSWERS_DIR):
         self.clips_dir = Path(clips_dir).resolve()
         self.places_dir = Path(places_dir).resolve()
         self.static_dir = Path(static_dir).resolve()
+        self.output_file = Path(output).resolve()
+        self.audio_dir = Path(audio_dir).resolve()
+        self.answers_dir = Path(answers_dir).resolve()
         self.areas = load_areas(areas_file)
         super().__init__((HOST, port), Handler)
 
@@ -586,11 +725,12 @@ def main():
     ap.add_argument("--clips-dir", type=Path, default=CLIPS_DIR)
     ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
     ap.add_argument("--areas", type=Path, default=AREAS_FILE)
+    ap.add_argument("--output", type=Path, default=FINAL_DATASET_FILE, help="Website file written by Publish")
     args = ap.parse_args()
     if not args.clips_dir.is_dir():
         sys.exit(tr.text("app.no_clips_dir", folder=display_path(args.clips_dir)))
     try:
-        server = ReviewServer(args.port, args.clips_dir, args.areas, places_dir=args.places_dir)
+        server = ReviewServer(args.port, args.clips_dir, args.areas, places_dir=args.places_dir, output=args.output)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)

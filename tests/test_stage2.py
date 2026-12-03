@@ -262,7 +262,9 @@ check("14 temp folders deleted", after_tmp == before_tmp, after_tmp - before_tmp
 
 # 15. ffmpeg missing
 old_path = os.environ["PATH"]
-os.environ["PATH"] = "/usr/bin:/bin"
+empty_bin = WORK / "empty-bin"
+empty_bin.mkdir(exist_ok=True)
+os.environ["PATH"] = str(empty_bin)  # a real PATH with no ffmpeg in it (ffmpeg may now be installed in /usr/bin)
 code, out = run(clip("PP-015"))
 os.environ["PATH"] = old_path
 check("15 ffmpeg missing: clear message", code == 1 and "ffmpeg is not installed" in out, out)

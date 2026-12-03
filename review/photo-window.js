@@ -2,18 +2,28 @@
 
 // --- Photo modal (stage 5d) ---
 
-let photoModalState = {
-  placeId: null,
-  data: null,
-  fileDataUrl: null,
-  busy: false,
-};
+const IMAGE_FILE = /\.(heic|heif|jpe?g|png|webp)$/i;
+
+function blankPhotoForm() {
+  return { url: "", credit: "", source: "Google Maps", other: "", fileDataUrl: null };
+}
+
+function emptyPhotoState() {
+  return { placeId: null, data: null, busy: false, ...blankPhotoForm() };
+}
+
+// The form is rendered from this state, so re-rendering never wipes what someone typed.
+let photoModalState = emptyPhotoState();
+
+function stillOpen(placeId) {
+  return photoModalState.placeId === placeId;
+}
 
 function closePhotoModal() {
   const modal = $("photo-modal");
   if (!modal) return;
   modal.hidden = true;
-  photoModalState = { placeId: null, data: null, fileDataUrl: null, busy: false };
+  photoModalState = emptyPhotoState();
 }
 
 async function removePhoto(placeId, number) {
@@ -23,8 +33,10 @@ async function removePhoto(placeId, number) {
   renderPhotoModalBody();
   try {
     await api(`/api/places/${placeId}/photos/${number}/remove`, {});
+    if (!stillOpen(placeId)) return;
     await loadPhotoModal(placeId);
   } catch (e) {
+    if (!stillOpen(placeId)) return;
     photoModalState.busy = false;
     alert(t("page.photo_remove_failed", { reason: e.message }));
     renderPhotoModalBody();
@@ -37,20 +49,30 @@ async function movePhoto(placeId, number, to) {
   renderPhotoModalBody();
   try {
     await api(`/api/places/${placeId}/photos/${number}/move`, { to });
+    if (!stillOpen(placeId)) return;
     await loadPhotoModal(placeId);
   } catch (e) {
+    if (!stillOpen(placeId)) return;
     photoModalState.busy = false;
     alert(t("page.photo_move_failed", { reason: e.message }));
     renderPhotoModalBody();
   }
 }
 
+function isImageFile(file) {
+  if (!file) return false;
+  // Desktop browsers often leave file.type empty for .heic, so check the name too.
+  return (file.type || "").toLowerCase().startsWith("image/") || IMAGE_FILE.test(file.name || "");
+}
+
 function handleImageFile(file) {
-  if (!file || !file.type.startsWith("image/")) return;
+  const placeId = photoModalState.placeId;
+  if (!placeId || !isImageFile(file)) return;
   const reader = new FileReader();
   reader.onload = (e) => {
+    if (!stillOpen(placeId)) return;
     photoModalState.fileDataUrl = e.target.result;
-    renderPhotoModalBody();
+    refreshPhotoMedia();
   };
   reader.readAsDataURL(file);
 }
@@ -60,7 +82,7 @@ function onWindowPaste(e) {
   if (!modal || modal.hidden) return;
   if (e.clipboardData && e.clipboardData.items) {
     for (const item of e.clipboardData.items) {
-      if (item.type.startsWith("image/")) {
+      if (isImageFile(item)) {
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
@@ -74,22 +96,20 @@ function onWindowPaste(e) {
 
 async function uploadPhoto(placeId) {
   if (photoModalState.busy) return;
-  const credit = textOrNull($("p-credit") ? $("p-credit").value : "");
+  const credit = textOrNull(photoModalState.credit);
   if (!credit) {
     alert(t("page.photo_credit_needed"));
     if ($("p-credit")) $("p-credit").focus();
     return;
   }
-  const sourceSelect = $("p-source");
-  let source = sourceSelect ? sourceSelect.value : "Google Maps";
+  let source = photoModalState.source;
   if (source === "Other:") {
-    const otherVal = textOrNull($("p-source-other") ? $("p-source-other").value : "");
-    source = otherVal ? `Other: ${otherVal}` : "Other: Unspecified";
+    const other = textOrNull(photoModalState.other);
+    source = other ? `Other: ${other}` : "Other: Unspecified";
   }
-
-  const urlVal = textOrNull($("p-url") ? $("p-url").value : "");
-  const dataVal = photoModalState.fileDataUrl;
-  if (!dataVal && !urlVal) {
+  const url = textOrNull(photoModalState.url);
+  const data = photoModalState.fileDataUrl;
+  if (!data && !url) {
     alert(t("page.photo_image_needed"));
     return;
   }
@@ -97,14 +117,16 @@ async function uploadPhoto(placeId) {
   photoModalState.busy = true;
   renderPhotoModalBody();
   const payload = { source, credit };
-  if (dataVal) payload.data = dataVal;
-  else payload.url = urlVal;
+  if (data) payload.data = data;
+  else payload.url = url;
 
   try {
     await api(`/api/places/${placeId}/photos`, payload);
-    photoModalState.fileDataUrl = null;
+    if (!stillOpen(placeId)) return;
+    Object.assign(photoModalState, blankPhotoForm());
     await loadPhotoModal(placeId);
   } catch (e) {
+    if (!stillOpen(placeId)) return;
     photoModalState.busy = false;
     alert(e.message);
     renderPhotoModalBody();
@@ -126,75 +148,91 @@ function renderPhotoCard(placeId, photo, index) {
         text: t("page.photo_remove"), onclick: () => removePhoto(placeId, index) })));
 }
 
-function renderAddPhotoForm(placeId, data) {
-  if (data.count >= data.max) {
-    return el("p", { class: "hint", text: t("page.photo_full") });
-  }
-
+function photoDropzone() {
   const fileInput = el("input", {
     type: "file", id: "p-file", accept: "image/jpeg,image/png,image/webp,image/heic", hidden: true,
     onchange: (e) => { if (e.target.files && e.target.files[0]) handleImageFile(e.target.files[0]); }
   });
-
-  const dropzone = el("div", {
+  return el("div", {
     class: "photo-dropzone",
     onclick: () => fileInput.click(),
-    ondragover: (e) => { e.preventDefault(); dropzone.classList.add("dragover"); },
-    ondragleave: () => dropzone.classList.remove("dragover"),
+    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("dragover"); },
+    ondragleave: (e) => e.currentTarget.classList.remove("dragover"),
     ondrop: (e) => {
       e.preventDefault();
-      dropzone.classList.remove("dragover");
+      e.currentTarget.classList.remove("dragover");
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
         handleImageFile(e.dataTransfer.files[0]);
       }
     }
   }, el("p", { class: "hint", text: t("page.photo_drop_hint") }), fileInput);
+}
 
-  let previewBox = null;
-  if (photoModalState.fileDataUrl) {
-    previewBox = el("div", { class: "photo-preview-wrap" },
-      el("img", { class: "photo-preview-img", src: photoModalState.fileDataUrl, alt: t("page.photo_preview") }),
-      el("button", { type: "button", class: "small", text: t("page.photo_clear"),
-        onclick: () => { photoModalState.fileDataUrl = null; renderPhotoModalBody(); } }));
+function photoPreview() {
+  return el("div", { class: "photo-preview-wrap" },
+    el("img", { class: "photo-preview-img", src: photoModalState.fileDataUrl, alt: t("page.photo_preview") }),
+    el("button", { type: "button", class: "small", text: t("page.photo_clear"),
+      onclick: () => { photoModalState.fileDataUrl = null; refreshPhotoMedia(); } }));
+}
+
+function refreshPhotoMedia() {
+  const box = $("p-media");
+  if (box) box.replaceChildren(photoModalState.fileDataUrl ? photoPreview() : photoDropzone());
+}
+
+function refreshPhotoSource() {
+  const select = $("p-source");
+  const box = $("p-source-extra");
+  if (!select || !box) return;
+  photoModalState.source = select.value;
+  box.replaceChildren(otherField());
+}
+
+function otherField() {
+  return photoModalState.source === "Other:" ? el("input", {
+    type: "text", id: "p-source-other", placeholder: t("page.photo_source_other_placeholder"),
+    value: photoModalState.other, oninput: (e) => { photoModalState.other = e.target.value; }
+  }) : null;
+}
+
+function renderAddPhotoForm(placeId, data) {
+  if (data.count >= data.max) {
+    return el("p", { class: "hint", text: t("page.photo_full") });
   }
 
   const urlInput = el("input", {
     type: "url", id: "p-url", placeholder: t("page.photo_url_placeholder"), autocomplete: "off",
-    oninput: () => {
-      if (urlInput.value && photoModalState.fileDataUrl) {
+    value: photoModalState.url,
+    oninput: (e) => {
+      photoModalState.url = e.target.value;
+      if (photoModalState.url && photoModalState.fileDataUrl) {
         photoModalState.fileDataUrl = null;
-        renderPhotoModalBody();
+        refreshPhotoMedia();
       }
     }
   });
 
-  const sourceSelect = el("select", { id: "p-source", onchange: () => renderPhotoModalBody() },
+  const sourceSelect = el("select", { id: "p-source", onchange: refreshPhotoSource },
     el("option", { value: "Google Maps", text: "Google Maps" }),
     el("option", { value: "Shop's own page", text: "Shop's own page" }),
     el("option", { value: "Own photo", text: "Own photo" }),
     el("option", { value: "Other:", text: "Other:" }));
-
-  const currentSource = $("p-source") ? $("p-source").value : "Google Maps";
-  sourceSelect.value = currentSource;
-
-  const otherInput = currentSource === "Other:" ? el("input", {
-    type: "text", id: "p-source-other", placeholder: t("page.photo_source_other_placeholder")
-  }) : null;
+  sourceSelect.value = photoModalState.source;
 
   const creditInput = el("input", {
-    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"), required: true
+    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"), required: true,
+    value: photoModalState.credit, oninput: (e) => { photoModalState.credit = e.target.value; }
   });
-  if ($("p-credit")) creditInput.value = $("p-credit").value;
 
   const uploadBtn = el("button", {
-    type: "button", class: "primary", disabled: photoModalState.busy,
+    type: "button", class: "primary", id: "p-upload", disabled: photoModalState.busy,
     text: photoModalState.busy ? t("page.photo_uploading") : t("page.photo_upload"),
     onclick: () => uploadPhoto(placeId)
   });
 
   return el("div", { class: "photo-add-box" },
     el("h3", { text: t("page.photo_add_head") }),
-    previewBox || dropzone,
+    el("div", { id: "p-media" }, photoModalState.fileDataUrl ? photoPreview() : photoDropzone()),
     el("div", { class: "field" },
       el("label", { for: "p-url", text: t("page.photo_or_url") }),
       urlInput),
@@ -202,7 +240,7 @@ function renderAddPhotoForm(placeId, data) {
       el("div", { class: "field" },
         el("label", { for: "p-source", text: t("page.photo_source") }),
         sourceSelect,
-        otherInput),
+        el("div", { id: "p-source-extra" }, otherField())),
       el("div", { class: "field" },
         el("label", { for: "p-credit", text: t("page.photo_credit") }),
         creditInput)),
@@ -234,6 +272,7 @@ function renderPhotoModalBody() {
 async function loadPhotoModal(placeId) {
   try {
     const data = await api(`/api/places/${placeId}/photos`);
+    if (!stillOpen(placeId)) return;  // closed, or another place's modal was opened meanwhile
     photoModalState.data = data;
     photoModalState.busy = false;
     $("photo-modal-title").textContent = t("page.photos_head", {
@@ -242,6 +281,7 @@ async function loadPhotoModal(placeId) {
     });
     renderPhotoModalBody();
   } catch (e) {
+    if (!stillOpen(placeId)) return;
     $("photo-modal-body").replaceChildren(
       el("p", { class: "error", text: t("page.photo_load_failed", { reason: e.message }) })
     );
@@ -252,7 +292,7 @@ async function openPhotoModal(placeId) {
   const modal = $("photo-modal");
   if (!modal) return;
   modal.hidden = false;
-  photoModalState = { placeId, data: null, fileDataUrl: null, busy: false };
+  photoModalState = { ...emptyPhotoState(), placeId };
   $("photo-modal-title").textContent = t("page.photos");
   renderPhotoModalBody();
   await loadPhotoModal(placeId);

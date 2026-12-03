@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-text="photos.title">TvNa review</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="common.js" defer></script>
+  <script src="photo-window.js" defer></script>
+  <script src="photos.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#place-list" data-text="page.skip"></a>
+  <header class="top">
+    <h1 data-text="page.brand"></h1>
+    <nav id="steps" class="steps"></nav>
+    <a href="help.html" target="_blank" rel="noopener" data-text="page.help_link"></a>
+  </header>
+  <div id="alert" class="alert" role="alert" hidden></div>
+  <main class="step-page" aria-busy="true">
+    <section class="card">
+      <h2 data-text="photos.page_head"></h2>
+      <p data-text="photos.page_sub"></p>
+      <fieldset class="range">
+        <legend data-text="photos.search"></legend>
+        <input id="place-search" type="search" autocomplete="off">
+      </fieldset>
+      <div id="photo-filters" class="chips"></div>
+    </section>
+    <section id="place-list" class="card" tabindex="-1"></section>
+  </main>
+</body>
+</html>

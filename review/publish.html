@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-text="publish.title">TvNa review</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="common.js" defer></script>
+  <script src="publish.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#publish-result" data-text="page.skip"></a>
+  <header class="top">
+    <h1 data-text="page.brand"></h1>
+    <nav id="steps" class="steps"></nav>
+    <a href="help.html" target="_blank" rel="noopener" data-text="page.help_link"></a>
+  </header>
+  <div id="alert" class="alert" role="alert" hidden></div>
+  <main class="step-page" aria-busy="true">
+    <section class="card">
+      <h2 data-text="publish.page_head"></h2>
+      <p data-text="publish.page_sub"></p>
+      <p id="publish-summary" class="notice"></p>
+      <div class="row">
+        <button id="build" type="button" class="primary" data-text="publish.build_btn"></button>
+      </div>
+      <div id="publish-result" tabindex="-1" role="status"></div>
+    </section>
+  </main>
+</body>
+</html>

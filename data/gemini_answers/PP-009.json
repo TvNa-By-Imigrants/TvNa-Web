@@ -1,0 +1,92 @@
+{
+  "clip_id": "PP-009",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Palma Restaurant and Bar",
+      "place_name_alt": [
+        "Palma Restaurant"
+      ],
+      "category": "restaurant",
+      "sub_category": null,
+      "price_range": "mostly start from $8",
+      "area": null,
+      "area_description": "located on Preah Sisowath Riverside road",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "The food is very delicious, starting from complimentary bread that is crispy outside and soft inside. Highlights include fresh and buttery salmon carpaccio, tender and juicy steak, meaty mussels, good Iberico ham, flavorful lobster linguini, truffle burrata pizza, and exceptional desserts. The price is reasonable considering the experience of watching the chef prepare the dishes right at the table like omakase.",
+      "menu_items": [
+        "bread",
+        "salmon carpaccio",
+        "Palma steak cafe",
+        "mussel in tomato sauce",
+        "Iberico ham",
+        "spicy garlic lobster linguini",
+        "truffle burrata pizza",
+        "chocolate mousse",
+        "cheesecake"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "no official district named",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "Palma Restaurant and Bar, located on Preah Sisowath Riverside road.",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+      ],
+      "flags": []
+    }
+  ]
+}

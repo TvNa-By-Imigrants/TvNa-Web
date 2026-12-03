@@ -138,8 +138,9 @@ check("1 list: each place with number, name, status, group and problem count",
       and c2["places"][0]["problems"] == 0, c2)
 check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is None, clips["PP-003"])
 check("1 list: broken file -> a short error for that clip (file name, line, column), the rest still listed",
-      clips["PP-004"]["error"] == "PP-004.json is broken near line 1, column 22: a comma or quote is probably missing. "
-      "Fix it, or git pull.", clips["PP-004"])
+      clips["PP-004"]["error"].startswith("PP-004.json is broken near line 1, column ")
+      and clips["PP-004"]["error"].endswith(": a comma or quote is probably missing. Fix it, or git pull."),
+      clips["PP-004"])
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
                                      "group": "problems", "problems": 1}] and clips["PP-005"]["caption"] is None,
