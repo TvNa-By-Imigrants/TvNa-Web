@@ -29,6 +29,8 @@ python3 stage1_new_clip.py "https://www.tiktok.com/@user/video/123456789"
 
 This creates `data/clips/PP-NNN.json` with just the link — no places yet. In Clean it will say **"Stage 4 hasn't run yet"**.
 
+For many links, use the **Bulk links** page instead: choose a `.txt` file with one link per line, click **Check links** (preview only), then **Create clips**, tick a batch of 10–20 and click **Prepare selected**. See `docs/review_guide.md` for details.
+
 ---
 
 ## Step 1 — Clean: prepare the clip, then check its places

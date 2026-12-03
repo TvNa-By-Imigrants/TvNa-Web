@@ -184,6 +184,8 @@ fieldset {
 legend { margin-bottom: var(--space-2); padding: 0; font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
 
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.checks { display: grid; gap: var(--space-1); }
+.check { display: flex; align-items: center; gap: var(--space-2); }
 
 .range { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .range input { width: 4em; }

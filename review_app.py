@@ -4,7 +4,8 @@
 with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Every message is in review/texts_en.json.
 
 API:
-    POST /api/prepare                            {"clip_id": "PP-008"} -> run stages 2-4 in the background
+    POST /api/bulk                               {"text": "...", "action": "check"|"create"} -> stage 1 on a link file
+    POST /api/prepare                            {"clip_ids": [...]} -> run stages 2-4 in the background
     GET  /api/prepare                            progress and output of that run
     GET  /api/clips                              every clip: id, caption start, its places with group and problem count
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
@@ -528,7 +529,7 @@ def move_place_photo(server, body, place_id: str, number: str) -> dict:
 PREPARE_STEPS = ["stage2_get_audio.py", "stage3_transcribe.py", "stage4_extract_places.py"]
 PREPARE_TIMEOUT = 1800  # one stage can wait on Gemini for a while
 PREPARE_LOCK = threading.Lock()  # one preparation at a time (it writes the same clip files)
-PREPARE_STATE = {"running": False, "clip_id": None, "stage": None, "current": 0,
+PREPARE_STATE = {"running": False, "clip_id": None, "clips": [], "stage": None, "current": 0,
                  "total": len(PREPARE_STEPS), "output": [], "error": None}
 
 
@@ -541,20 +542,57 @@ def run_script(script: str, *args, timeout: int = PREPARE_TIMEOUT) -> subprocess
         return subprocess.CompletedProcess(command, 1, "", f"{script} took over {timeout} s. "
                                                            "Check the link and try again.")
 
+
+# --- Bulk links from a text file: stage 1, without pasting them into the page ---
+
+BULK_LIMIT = 200     # links in one file
+
+
+def bulk_links(server, body) -> dict:
+    """POST /api/bulk {\"text\": ..., \"action\": \"check\"|\"create\"}: run stage 1 on a temporary link file.
+    The browser reads the .txt file and sends its text, so nothing is uploaded to a server directory."""
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    text = request.get("text") if isinstance(request, dict) else None
+    action = request.get("action") if isinstance(request, dict) else None
+    if not isinstance(text, str) or action not in ("check", "create"):
+        raise ApiError(400, "bulk.bad_file")
+    # Same rule as stage 1's --from-file: blank and # lines ignored, text after the link ignored.
+    links = [line.split()[0] for line in text.splitlines()
+             if line.strip() and not line.strip().startswith("#")]
+    if not 1 <= len(links) <= BULK_LIMIT or not all(0 < len(link) <= 500 for link in links):
+        raise ApiError(400, "bulk.bad_file", max=BULK_LIMIT)
+    with tempfile.NamedTemporaryFile("w", prefix="tvna-bulk-", suffix=".txt", delete=False, encoding="utf-8") as tmp:
+        tmp.write("\n".join(links) + "\n")
+        path = Path(tmp.name)
+    try:
+        args = ["--from-file", str(path), "--clips-dir", str(server.clips_dir)]
+        if action == "check":
+            args.append("--check-only")
+        done = run_script("stage1_new_clip.py", *args)
+    finally:
+        path.unlink(missing_ok=True)
+    output = ((done.stdout or "") + (done.stderr or "")).strip()
+    ids = sorted(set(re.findall(r"PP-\d{3,}", done.stdout or "")))
+    return {"ok": done.returncode == 0, "action": action, "links": len(links), "output": output, "clip_ids": ids}
+
+
 def prepare_options(script: str, server) -> list:
     if script in PREPARE_STEPS[:2]:
         return ["--audio-dir", str(server.audio_dir)]
     return ["--answers-dir", str(server.answers_dir)]
 
 
-def prepare_worker(clip_id: str, server) -> None:
-    """Run audio, transcript and places for one clip; publish progress for the page to poll."""
+def prepare_worker(clips: list, server) -> None:
+    """Run audio, transcript and places for one or several clips; publish progress for the page to poll."""
     state = PREPARE_STATE
-    path = server.clips_dir / f"{clip_id}.json"
+    paths = [server.clips_dir / f"{clip_id}.json" for clip_id in clips]
     try:
         for number, script in enumerate(PREPARE_STEPS, 1):
             state["stage"], state["current"] = script, number
-            done = run_script(script, path, *prepare_options(script, server), timeout=PREPARE_TIMEOUT)
+            done = run_script(script, *paths, *prepare_options(script, server), timeout=PREPARE_TIMEOUT)
             out = (done.stdout or "").strip()
             if out:
                 state["output"].append(f"--- {script} ---\n{out}")
@@ -570,24 +608,32 @@ def prepare_worker(clip_id: str, server) -> None:
 
 
 def start_prepare(server, body) -> dict:
-    """POST /api/prepare {\"clip_id\": \"PP-008\"}: prepare one clip in the background; poll GET for progress."""
+    """POST /api/prepare {\"clip_ids\": [\"PP-008\", ...]}: prepare clips in the background; poll GET for progress.
+    A single {\"clip_id\": \"PP-008\"} from Clean works too."""
     try:
         request = json.loads(body)
     except ValueError:
         raise ApiError(400, "api.bad_json") from None
-    clip_id = request.get("clip_id") if isinstance(request, dict) else None
-    if not isinstance(clip_id, str) or not CLIP_ID.fullmatch(clip_id):
-        raise ApiError(400, "api.bad_id")
-    if not (server.clips_dir / f"{clip_id}.json").is_file():
-        raise ApiError(404, "api.no_clip", clip_id=clip_id, folder=display_path(server.clips_dir))
+    if not isinstance(request, dict):
+        raise ApiError(400, "api.bad_body")
+    if "clip_id" in request:
+        clips = [request["clip_id"]]
+    else:
+        clips = request.get("clip_ids")
+    if not isinstance(clips, list) or not 1 <= len(clips) <= BULK_LIMIT \
+            or not all(isinstance(c, str) and CLIP_ID.fullmatch(c) for c in clips):
+        raise ApiError(400, "bulk.bad_ids", max=BULK_LIMIT)
+    missing = next((c for c in clips if not (server.clips_dir / f"{c}.json").is_file()), None)
+    if missing:
+        raise ApiError(404, "api.no_clip", clip_id=missing, folder=display_path(server.clips_dir))
     if shutil.which("ffmpeg") is None:
         raise ApiError(422, "prepare.no_ffmpeg")
     if not PREPARE_LOCK.acquire(blocking=False):
         raise ApiError(409, "prepare.busy")
-    PREPARE_STATE.update({"running": True, "clip_id": clip_id, "stage": PREPARE_STEPS[0], "current": 1,
-                          "output": [], "error": None})
-    threading.Thread(target=prepare_worker, args=(clip_id, server), daemon=True).start()
-    return {"started": True, "clip_id": clip_id}
+    PREPARE_STATE.update({"running": True, "clip_id": clips[0], "clips": clips, "stage": PREPARE_STEPS[0],
+                          "current": 1, "output": [], "error": None})
+    threading.Thread(target=prepare_worker, args=(clips, server), daemon=True).start()
+    return {"started": True, "clips": clips}
 
 
 def prepare_status(server, body) -> dict:
@@ -597,6 +643,7 @@ def prepare_status(server, body) -> dict:
 
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
+    ("POST", re.compile(r"/api/bulk"), bulk_links),
     ("POST", re.compile(r"/api/prepare"), start_prepare),
     ("GET", re.compile(r"/api/prepare"), prepare_status),
     ("GET", re.compile(r"/api/places/all"), list_places),

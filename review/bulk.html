@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-text="bulk.title">TvNa review</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="common.js" defer></script>
+  <script src="bulk.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#bulk-result" data-text="page.skip"></a>
+  <header class="top">
+    <h1 data-text="page.brand"></h1>
+    <nav id="steps" class="steps"></nav>
+    <a href="bulk.html" data-text="page.bulk_link"></a>
+    <a href="help.html" target="_blank" rel="noopener" data-text="page.help_link"></a>
+  </header>
+  <div id="alert" class="alert" role="alert" hidden></div>
+  <main class="step-page" aria-busy="true">
+    <section class="card">
+      <h2 data-text="bulk.page_head"></h2>
+      <p data-text="bulk.page_sub"></p>
+      <fieldset class="range">
+        <legend data-text="bulk.file"></legend>
+        <input id="link-file" type="file" accept=".txt,text/plain">
+      </fieldset>
+      <div class="row">
+        <button id="check" type="button" class="small" data-text="bulk.check"></button>
+        <button id="create" type="button" class="primary" data-text="bulk.create"></button>
+      </div>
+      <div id="bulk-result" role="status"></div>
+    </section>
+    <section class="card">
+      <h3 data-text="bulk.prepare_head"></h3>
+      <p class="hint" data-text="bulk.prepare_hint"></p>
+      <div id="clip-list"></div>
+      <div class="row">
+        <button id="select-batch" type="button" class="small" data-text="bulk.select_batch"></button>
+        <button id="prepare" type="button" class="primary" data-text="bulk.prepare"></button>
+      </div>
+      <div id="prepare-result" role="status"></div>
+    </section>
+  </main>
+</body>
+</html>

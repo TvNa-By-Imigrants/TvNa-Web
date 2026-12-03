@@ -43,6 +43,18 @@ This takes minutes per clip (Gemini calls) and shows each stage's output. Only o
 
 If the result says **"No places found in this video (nothing to review)"**, stage 4 succeeded but Gemini found no real food/hangout places (common with ads and sponsor videos). The clip stays visible in Clean under the **All** filter with that note. Nothing is lost.
 
+### Many clips at once: the Bulk links page
+
+Click **Bulk links** in the page header when you have a lot of videos. It works from a text file instead of pasting links:
+
+1. Make a `.txt` file with one TikTok link per line. Blank lines and lines starting with `#` are ignored; text after a link is treated as a note.
+2. Choose the file, click **Check links** to see which are new, duplicate or bad — nothing is created.
+3. Click **Create clips** to make the clip files.
+4. Tick a batch (10–20 clips — **Select first 20** does this) and click **Prepare selected**. Stages 2–4 run in the background; the page shows progress. Do the next batch when it finishes.
+5. Click **Open Clean** (or the Clean step) to review the places.
+
+Up to 200 links per file. Stage 1's duplicate check runs on both Check and Create, so re-running a file is safe.
+
 ## 3. Clean (stage 5b) — check the places
 
 Pick a clip from the left list, then a place. You see the video's caption, transcript, flags and problems on the left, and the edit form on the right.
