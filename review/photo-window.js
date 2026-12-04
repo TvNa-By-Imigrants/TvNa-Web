@@ -5,7 +5,8 @@
 let photoModalState = {
   placeId: null,
   data: null,
-  fileDataUrl: null,
+  files: [],
+  progress: null,
   busy: false,
 };
 
@@ -14,7 +15,7 @@ function closePhotoModal() {
   if (!modal) return;
   modal.hidden = true;
   const placeId = photoModalState.placeId;
-  photoModalState = { placeId: null, data: null, fileDataUrl: null, busy: false };
+  photoModalState = { placeId: null, data: null, files: [], progress: null, busy: false };
   // Let the page it opened from refresh (the place may now have enough photos to move on).
   if (typeof onPhotosChanged === "function") onPhotosChanged(placeId);
 }
@@ -48,29 +49,44 @@ async function movePhoto(placeId, number, to) {
   }
 }
 
-function handleImageFile(file) {
-  if (!file || !file.type.startsWith("image/")) return;
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    photoModalState.fileDataUrl = e.target.result;
-    renderPhotoModalBody();
-  };
-  reader.readAsDataURL(file);
+function roomLeft() {
+  const { data, files } = photoModalState;
+  return data ? Math.max(data.max - data.count - files.length, 0) : 0;
+}
+
+function readFile(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target.result);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addImageFiles(list) {
+  const state = photoModalState;
+  const images = Array.from(list).filter((f) => f && f.type.startsWith("image/"));
+  if (!images.length) return;
+  const room = roomLeft();
+  const take = images.slice(0, room);
+  if (take.length < images.length) alert(t("page.photo_too_many", { room }));
+  const urls = await Promise.all(take.map(readFile));
+  state.files.push(...urls.filter(Boolean));
+  if (state === photoModalState) renderPhotoModalBody();
 }
 
 function onWindowPaste(e) {
   const modal = $("photo-modal");
   if (!modal || modal.hidden) return;
   if (e.clipboardData && e.clipboardData.items) {
+    const files = [];
     for (const item of e.clipboardData.items) {
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
-          handleImageFile(file);
-          return;
-        }
-      }
+      const file = item.type.startsWith("image/") ? item.getAsFile() : null;
+      if (file) files.push(file);
+    }
+    if (files.length) {
+      e.preventDefault();
+      addImageFiles(files);
     }
   }
 }
@@ -91,27 +107,31 @@ async function uploadPhoto(placeId) {
   }
 
   const urlVal = textOrNull($("p-url") ? $("p-url").value : "");
-  const dataVal = photoModalState.fileDataUrl;
-  if (!dataVal && !urlVal) {
+  const state = photoModalState;
+  const fromFiles = state.files.length > 0;
+  if (!fromFiles && !urlVal) {
     alert(t("page.photo_image_needed"));
     return;
   }
 
-  photoModalState.busy = true;
-  renderPhotoModalBody();
-  const payload = { source, credit };
-  if (dataVal) payload.data = dataVal;
-  else payload.url = urlVal;
-
-  try {
-    await api(`/api/places/${placeId}/photos`, payload);
-    photoModalState.fileDataUrl = null;
-    await loadPhotoModal(placeId);
-  } catch (e) {
-    photoModalState.busy = false;
-    alert(e.message);
+  const total = fromFiles ? state.files.length : 1;
+  state.busy = true;
+  for (let n = 1; n <= total; n++) {
+    state.progress = { current: n, total };
     renderPhotoModalBody();
+    const payload = { source, credit };
+    if (fromFiles) payload.data = state.files[0];
+    else payload.url = urlVal;
+    try {
+      await api(`/api/places/${placeId}/photos`, payload);
+      if (fromFiles) state.files.shift();
+    } catch (e) {
+      alert(total > 1 ? t("page.photo_upload_stopped", { n, reason: e.message }) : e.message);
+      break;
+    }
   }
+  state.progress = null;
+  if (state === photoModalState) await loadPhotoModal(placeId);
 }
 
 function renderPhotoCard(placeId, photo, index) {
@@ -129,14 +149,23 @@ function renderPhotoCard(placeId, photo, index) {
         text: t("page.photo_remove"), onclick: () => removePhoto(placeId, index) })));
 }
 
+function uploadButtonText() {
+  const { busy, progress, files } = photoModalState;
+  if (busy && progress && progress.total > 1) {
+    return t("page.photo_uploading_n", { done: progress.current, total: progress.total });
+  }
+  if (busy) return t("page.photo_uploading");
+  return files.length > 1 ? t("page.photo_upload_n", { count: files.length }) : t("page.photo_upload");
+}
+
 function renderAddPhotoForm(placeId, data) {
   if (data.count >= data.max) {
     return el("p", { class: "hint", text: t("page.photo_full") });
   }
 
   const fileInput = el("input", {
-    type: "file", id: "p-file", accept: "image/jpeg,image/png,image/webp,image/heic", hidden: true,
-    onchange: (e) => { if (e.target.files && e.target.files[0]) handleImageFile(e.target.files[0]); }
+    type: "file", id: "p-file", accept: "image/jpeg,image/png,image/webp,image/heic", multiple: true, hidden: true,
+    onchange: (e) => { addImageFiles(e.target.files); e.target.value = ""; }
   });
 
   const dropzone = el("div", {
@@ -147,25 +176,26 @@ function renderAddPhotoForm(placeId, data) {
     ondrop: (e) => {
       e.preventDefault();
       dropzone.classList.remove("dragover");
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-        handleImageFile(e.dataTransfer.files[0]);
-      }
+      if (e.dataTransfer && e.dataTransfer.files) addImageFiles(e.dataTransfer.files);
     }
   }, el("p", { class: "hint", text: t("page.photo_drop_hint") }), fileInput);
 
-  let previewBox = null;
-  if (photoModalState.fileDataUrl) {
-    previewBox = el("div", { class: "photo-preview-wrap" },
-      el("img", { class: "photo-preview-img", src: photoModalState.fileDataUrl, alt: t("page.photo_preview") }),
-      el("button", { type: "button", class: "small", text: t("page.photo_clear"),
-        onclick: () => { photoModalState.fileDataUrl = null; renderPhotoModalBody(); } }));
-  }
+  const { files } = photoModalState;
+  const queueBox = files.length ? el("div", { class: "photo-queue-wrap" },
+    el("div", { class: "photo-queue" }, ...files.map((url, i) =>
+      el("div", { class: `photo-queue-item ${i === 0 && data.count === 0 ? "is-main" : ""}` },
+        i === 0 && data.count === 0 ? el("span", { class: "photo-main-badge", text: t("page.photo_queue_main") }) : null,
+        el("img", { class: "photo-queue-img", src: url, alt: t("page.photo_preview") }),
+        el("button", { type: "button", class: "small photo-queue-remove", disabled: photoModalState.busy,
+          title: t("page.photo_queue_remove"), "aria-label": t("page.photo_queue_remove"), text: "×",
+          onclick: () => { files.splice(i, 1); renderPhotoModalBody(); } })))),
+    el("p", { class: "hint", text: t(data.count === 0 ? "page.photo_hint_first_main" : "page.photo_hint_after_existing") })) : null;
 
   const urlInput = el("input", {
     type: "url", id: "p-url", placeholder: t("page.photo_url_placeholder"), autocomplete: "off",
     oninput: () => {
-      if (urlInput.value && photoModalState.fileDataUrl) {
-        photoModalState.fileDataUrl = null;
+      if (urlInput.value && photoModalState.files.length) {
+        photoModalState.files = [];
         renderPhotoModalBody();
       }
     }
@@ -191,13 +221,14 @@ function renderAddPhotoForm(placeId, data) {
 
   const uploadBtn = el("button", {
     type: "button", class: "primary", disabled: photoModalState.busy,
-    text: photoModalState.busy ? t("page.photo_uploading") : t("page.photo_upload"),
+    text: uploadButtonText(),
     onclick: () => uploadPhoto(placeId)
   });
 
   return el("div", { class: "photo-add-box" },
     el("h3", { text: t("page.photo_add_head") }),
-    previewBox || dropzone,
+    queueBox,
+    roomLeft() > 0 ? dropzone : null,
     el("div", { class: "field" },
       el("label", { for: "p-url", text: t("page.photo_or_url") }),
       urlInput),
@@ -255,7 +286,7 @@ async function openPhotoModal(placeId) {
   const modal = $("photo-modal");
   if (!modal) return;
   modal.hidden = false;
-  photoModalState = { placeId, data: null, fileDataUrl: null, busy: false };
+  photoModalState = { placeId, data: null, files: [], progress: null, busy: false };
   $("photo-modal-title").textContent = t("page.photos");
   renderPhotoModalBody();
   await loadPhotoModal(placeId);
