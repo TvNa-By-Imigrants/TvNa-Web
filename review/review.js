@@ -13,6 +13,7 @@ const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
 const state = {
   choices: null, clips: [], filter: "all", showDone: false,
   openClip: null, openPlace: null, clipData: null, form: null, initial: null, busy: false, flash: null,
+  viewStep: null,     // an earlier step the cleaner clicked in the rail (null = the clip's current step)
   editPhotos: null,   // the place whose photos were opened from the edit view (its count, to notice a change)
 };
 
@@ -47,6 +48,15 @@ function placesAt(clip, step) {
 // A published clip can be edited, but only while "Show done" is on (otherwise done clips stay hidden).
 function editMode(summary) {
   return Boolean(summary) && clipStep(summary) === "done" && state.showDone;
+}
+
+// Places that already went past `step` (not rejected), for looking back at an earlier step.
+function placesPast(clip, step) {
+  const at = STEP_ORDER.indexOf(step);
+  return (clip.places || []).filter((p) => {
+    const now = placeStep(p);
+    return p.group !== "rejected" && (now === "done" || STEP_ORDER.indexOf(now) > at);
+  });
 }
 
 function clipHasProblem(clip) {
@@ -144,6 +154,7 @@ async function openClip(clipId, again = false) {
   }
   const changed = state.openClip !== clipId;
   state.openClip = clipId;
+  state.viewStep = null;
   if (changed) state.openPlace = null;
   renderList();
   detail.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
@@ -166,27 +177,49 @@ function clipTitle(clipId) {
   return name ? `${clipId} · ${name}` : clipId;
 }
 
-function renderHead(clipId, step) {
+function showStep(step) {
+  state.viewStep = step;
+  renderDetail(true);
+}
+
+function renderHead(clipId, step, shown = step) {
+  const at = step === "done" ? STEP_ORDER.length : STEP_ORDER.indexOf(step);
   const rail = el("ol", { class: "step-rail" }, ...STEP_ORDER.map((s, i) => {
-    const at = STEP_ORDER.indexOf(step);
-    const cls = s === step ? "cur" : (at > i ? "ok" : null);
-    return el("li", { class: cls }, el("span", { class: "dot", text: `${i + 1} ${t(`page.step_${s}`)}` }));
+    const cls = s === shown ? "cur" : (at > i ? "ok" : null);
+    const text = `${i + 1} ${t(`page.step_${s}`)}`;
+    const dot = i <= at && s !== shown
+      ? el("button", { type: "button", class: "dot", text, onclick: () => showStep(s === step ? null : s) })
+      : el("span", { class: "dot", text });
+    return el("li", { class: cls }, dot);
   }));
   return el("div", { class: "detail-head" }, el("div", {}, el("h2", { text: clipTitle(clipId) }), rail));
+}
+
+// Looking back at a step the clip already passed: a read-only list and a way back.
+function passedBody(summary, shown) {
+  const rows = placesPast(summary, shown);
+  return el("div", {},
+    el("p", { class: "hint", text: t("page.step_passed") }),
+    el("ul", { class: "mini-places" }, ...rows.map((p) => el("li", {},
+      el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")}${realId(p.place_id) ? ` · ${p.place_id}` : ""}` })))),
+    el("div", { class: "actions" }, el("button", { type: "button", text: t("page.step_back_current"), onclick: () => showStep(null) })));
 }
 
 function renderDetail(focus = false) {
   const detail = $("detail");
   const summary = summaryOf(state.openClip);
   const step = summary ? clipStep(summary) : "clean";
-  const body = step === "rejected" ? rejectedBody()
+  const shown = summary && state.viewStep && STEP_ORDER.indexOf(state.viewStep) < (step === "done" ? STEP_ORDER.length : STEP_ORDER.indexOf(step))
+    ? state.viewStep : step;
+  const body = shown !== step ? passedBody(summary, shown)
+    : step === "rejected" ? rejectedBody()
     : step === "clean" ? cleanBody(summary)
     : step === "match" ? matchBody(summary)
     : step === "photo" ? photoBody(summary)
     : step === "publish" ? publishBody(summary)
     : editMode(summary) ? editBody(summary)
     : el("p", { class: "ok", text: t("page.clip_done") });
-  detail.replaceChildren(renderHead(state.openClip, step), body);
+  detail.replaceChildren(renderHead(state.openClip, step, shown), body);
   if (state.flash) { showMessage(state.flash.text, state.flash.kind); state.flash = null; }
   if (focus) detail.focus();
 }

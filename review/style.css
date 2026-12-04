@@ -301,6 +301,8 @@ button.danger { color: var(--bad); border-color: rgba(255, 90, 95, 0.4); }
 .step-rail li { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--muted); }
 .step-rail li + li::before { content: "\203A"; color: var(--line-2); }
 .step-rail .dot { padding: 3px var(--space-3); border-radius: var(--pill); background: var(--fill); border: 1px solid var(--line-2); }
+.step-rail button.dot { font: inherit; color: inherit; cursor: pointer; }
+.step-rail button.dot:hover { border-color: var(--accent); }
 .step-rail .cur .dot { background: var(--accent); border-color: transparent; color: var(--accent-text); font-weight: 600; }
 .step-rail .ok .dot { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
 .mini-places { list-style: none; margin: var(--space-3) 0 var(--space-4); padding: 0; }

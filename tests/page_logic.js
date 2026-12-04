@@ -193,5 +193,10 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   out["reopened place verified again -> stays on clip and returns to publish"] =
     same(returnCalls, [["open", "PP-p", true]]) && run(`clipStep(state.clips[0])`) === "publish";
 
+  // looking back: only places that already passed the step, never rejected ones
+  context.clipV = { clip_id: "PP-v", places: [P(1, "ready", { place_id: ID }), P(2, "ready"), P(3, "rejected"), P(4, "to_review")] };
+  out["look back at clean: places past it (1 and 2), not the rejected one"] = same(run("placesPast(clipV, 'clean').map(p => p.number)"), [1, 2]);
+  out["look back at match: only place 1 is past it"] = same(run("placesPast(clipV, 'match').map(p => p.number)"), [1]);
+
   console.log(JSON.stringify(out));
 })();
