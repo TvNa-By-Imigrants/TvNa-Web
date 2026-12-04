@@ -776,6 +776,10 @@ details > :not(summary) { margin: 0 var(--space-4) var(--space-4); }
   margin: 0 0 var(--space-1);
   font-size: var(--text-sm);
 }
+.preview-body ul.preview-menu {
+  list-style: disc;
+  padding-left: var(--space-4);
+}
 .preview-head {
   display: flex;
   flex-wrap: wrap;

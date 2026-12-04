@@ -554,6 +554,14 @@ check("3e sync again with the same values: no place write",
                                          "google_maps_url": "https://maps.app.goo.gl/new",
                                          "area": "Daun Penh"}) is False and saves == [])
 saves.clear()
+check("3e sync with a case-only name change updates place_name without adding an alias",
+      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "skip test 2",
+                                         "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "area": "Daun Penh"}) is True
+      and SYNC.places.get("tvna_p_0030")["place_name"] == "skip test 2"
+      and "Skip Test 2" not in SYNC.places.get("tvna_p_0030")["aliases"],
+      SYNC.places.get("tvna_p_0030"))
+saves.clear()
 check("3e sync for a place that is not in the database: nothing written",
       tr.sync_place(SYNC, "tvna_p_9999", {"place_name": "Ghost"}) is False and saves == [])
 

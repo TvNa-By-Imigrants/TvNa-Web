@@ -201,6 +201,7 @@ async function reopenPlace(number, error) {
     await api(`/api/clips/${state.openClip}/places/${number}`,
       { version: state.clipData.version, changes: { verification_status: "needs_review" } });
     await loadList();
+    state.busy = false;                // the Clean form's Verify button must be drawn enabled
     await openClip(state.openClip, true);
   } catch (e) {
     error.textContent = t("page.not_saved", { reason: e.message });
@@ -597,8 +598,13 @@ async function publishSaved() {
       editMessage(t("page.publish_not_rebuilt", { reason: answer.error || "" }), "error", true);
       return false;
     }
-    state.flash = { text: t("page.saved_published"), kind: "ok" };
     await loadList();
+    const summary = summaryOf(state.openClip);
+    if (summary && clipStep(summary) === "publish") {
+      editMessage(t("page.publish_not_rebuilt", { reason: t("page.publish_left") }), "error", true);
+      return false;
+    }
+    state.flash = { text: t("page.saved_published"), kind: "ok" };
     return true;
   } catch (e) {
     editMessage(t("page.publish_not_rebuilt", { reason: e.message }), "error", true);
@@ -622,7 +628,7 @@ async function saveAndPublish() {
     editMessage(t("page.publishing"));
     published = await publishSaved();
   } catch (e) {
-    editMessage(t("page.not_saved", { reason: e.message }), "error", e.status === 409);
+    showMessage(t("page.not_saved", { reason: e.message }), "error", e.status === 409);
   } finally {
     state.busy = false;
     if (button) button.disabled = false;
@@ -854,7 +860,7 @@ function previewCard(item, error) {
       joined(item.price_range) ? el("p", {}, el("strong", { text: `${t("page.price_range")}: ` }), joined(item.price_range)) : null,
       joined(item.opening_hours) ? el("p", {}, el("strong", { text: `${t("page.opening_hours")}: ` }), joined(item.opening_hours)) : null,
       joined(item.menu_items) ? el("div", {}, el("strong", { text: t("page.menu_items") }),
-        el("ul", { class: "problems" }, ...item.menu_items.map((line) => el("li", { text: line })))) : null,
+        el("ul", { class: "preview-menu" }, ...item.menu_items.map((line) => el("li", { text: line })))) : null,
       opinion ? el("p", {}, el("strong", { text: `${t("page.speaker_opinion")}: ` }), opinion) : null,
       el("button", { type: "button", class: "small", text: t("page.preview_edit"),
         onclick: () => reopenPlace(item.numbers[0], error) })));
@@ -928,8 +934,8 @@ async function doPublish() {
       // The clip is published and drops off; move on.
       state.flash = { text: t("page.published"), kind: "ok" };
       const next = visibleClips()[0];
-      if (next) { goClip(next.clip_id); } else { location.hash = ""; state.busy = false; await openClip(null); }
       state.busy = false;
+      if (next) { goClip(next.clip_id); } else { location.hash = ""; await openClip(null); }
     }
   } catch (e) {
     publishMessage(t("page.publish_failed", { reason: e.message }), "error");

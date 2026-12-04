@@ -132,5 +132,66 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   out["two places: reject 1 then reject 2 -> every place rejected, moves to the next clip"] = moves(await fakeSave(["rejected", "to_review"], 2, "reject"));
   out["one place: reject -> moves to the next clip"] = moves(await fakeSave(["to_review"], 1, "reject"));
   out["one place: verify -> stays on the clip (match)"] = stays(await fakeSave(["to_review"], 1, "verify"));
+
+  // edit mode publishSaved / saveAndPublish: retry on failure or left-out, reload on 409 save
+  const runPublish = async (publishOk, clipPublished) => {
+    const msgs = [];
+    context.fakePub = {
+      api: async () => ({ ok: publishOk, error: publishOk ? null : "boom" }),
+      loadList: async () => { context.pubClips = [{ clip_id: "PP-p", places: [P(1, "ready", { place_id: ID, photo_count: 1, published: clipPublished })] }]; run("state.clips = pubClips"); },
+      editMessage: (text, kind, retry) => msgs.push([text, kind, retry]),
+    };
+    run(`api = fakePub.api; loadList = fakePub.loadList; editMessage = fakePub.editMessage;
+         state.openClip = "PP-p"; state.flash = null;`);
+    const ok = await run("publishSaved()");
+    return { ok, msgs, flash: run("state.flash") };
+  };
+  const pubOk = await runPublish(true, true);
+  out["publishSaved: rebuilt and published -> true, flash set"] = pubOk.ok === true && pubOk.flash && pubOk.flash.text === "page.saved_published";
+  const pubFail = await runPublish(false, true);
+  out["publishSaved: build fails -> false, retry shown, no flash"] = pubFail.ok === false && same(pubFail.msgs, [["page.publish_not_rebuilt", "error", true]]) && pubFail.flash === null;
+  const pubLeft = await runPublish(true, false);
+  out["publishSaved: clip left out -> false, retry shown, no flash"] = pubLeft.ok === false && same(pubLeft.msgs, [["page.publish_not_rebuilt", "error", true]]) && pubLeft.flash === null;
+
+  const shown409 = [];
+  const edit409 = [];
+  context.fake409 = {
+    api: async () => { const e = new Error("changed"); e.status = 409; throw e; },
+    showMessage: (text, kind, reload) => shown409.push([text, kind, reload]),
+    editMessage: (text, kind, retry) => edit409.push([text, kind, retry]),
+  };
+  run(`api = fake409.api; showMessage = fake409.showMessage; editMessage = fake409.editMessage;
+       state.busy = false; state.openClip = "PP-p"; state.openPlace = { clipId: "PP-p", number: 1 }; state.clipData = { version: "v1" };`);
+  await run("saveAndPublish()");
+  out["saveAndPublish: 409 on save shows Reload button, not Retry publish"] =
+    same(shown409, [["page.not_saved", "error", true]]) && same(edit409.map((m) => m[0]), ["page.saving"]);
+
+  // reopenPlace (Publish -> Edit -> Clean) clears state.busy before opening Clean so Verify is enabled, and Verify returns to Publish
+  let reopenBusy = null;
+  context.fakeReopen = {
+    api: async () => ({ saved: true, version: "v2" }),
+    loadList: async () => {},
+    openClip: async () => { reopenBusy = run("state.busy"); },
+  };
+  run(`api = fakeReopen.api; loadList = fakeReopen.loadList; openClip = fakeReopen.openClip;
+       state.busy = false; state.openClip = "PP-p"; state.clipData = { version: "v1" };`);
+  await run(`reopenPlace(1, { hidden: false, textContent: "" })`);
+  out["reopenPlace: clears state.busy before openClip so Verify is enabled"] = reopenBusy === false;
+
+  const returnCalls = [];
+  const serverReopened = { clip_id: "PP-p", places: [P(1, "to_review", { place_id: ID, photo_count: 1 })] };
+  context.fakeBack = {
+    api: async () => { serverReopened.places[0].group = "ready"; return { saved: true, place: { verification_status: "verified" } }; },
+    loadList: async () => { context.backClips = [JSON.parse(JSON.stringify(serverReopened))]; run("state.clips = backClips"); },
+    openClip: async (id, again) => returnCalls.push(["open", id, again]),
+  };
+  run(`api = fakeBack.api; loadList = fakeBack.loadList; openClip = fakeBack.openClip;
+       decision = () => ({ changes: { verification_status: "verified" } }); changedFields = () => ({});
+       showMessage = () => {}; formChanged = () => {};
+       state.busy = false; state.form = { version: "v2" }; state.openClip = "PP-p"; state.openPlace = { clipId: "PP-p", number: 1 };`);
+  await run(`save("verify")`);
+  out["reopened place verified again -> stays on clip and returns to publish"] =
+    same(returnCalls, [["open", "PP-p", true]]) && run(`clipStep(state.clips[0])`) === "publish";
+
   console.log(JSON.stringify(out));
 })();

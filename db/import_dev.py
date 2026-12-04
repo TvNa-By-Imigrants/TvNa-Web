@@ -319,8 +319,8 @@ INSERT INTO tvna.clip_fields (
     menu_items, completeness, missing_fields, verification_status, cleaned_by, cleaner_note,
     notes, confidence, missing_reasons, evidence_text, segment_ids, flags
 ) VALUES (
-    %s, %s, %s, %s, %s::text[], %s::text[], %s, %s, %s, %s, %s, %s, %s,
-    %s::text[], %s, %s::text[], %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::int[], %s::text[]
+    %s, %s, %s, %s, %s::text[], %s::text[], %s, %s, %s, %s, %s, %s, %s::text[],
+    %s, %s::text[], %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::int[], %s::text[]
 )
 ON CONFLICT (clip_id, position) DO UPDATE SET
     place_id = EXCLUDED.place_id,
