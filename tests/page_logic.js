@@ -75,4 +75,19 @@ out["a real clip id in the address opens that clip"] = run("parseHash()") === "P
 context.location.hash = "#PP-ABC";
 out["a bad clip id in the address is ignored"] = run("parseHash()") === null;
 
+// a clip whose places are all rejected: its own step, shown only under "all" and "rejected"
+context.rej = { clip_id: "PP-r", places: [P(1, "rejected"), P(2, "rejected")] };
+context.mixed = { clip_id: "PP-m", places: [P(1, "rejected"), P(2, "to_review")] };
+context.live = { clip_id: "PP-l", places: [P(1, "to_review")] };
+out["every place rejected: the clip's step is rejected"] = run("clipStep(rej)") === "rejected";
+out["one rejected and one still to clean: the clip is still clean"] = run("clipStep(mixed)") === "clean";
+out["no places: not rejected"] = run('clipStep({ clip_id: "PP-e", places: [] })') === "done";
+run("state.clips = [rej, live]; state.showDone = false");
+const shown = (f) => run(`state.filter = "${f}"; visibleClips().map((c) => c.clip_id)`);
+out["filter all shows the rejected clip too"] = same(shown("all"), ["PP-r", "PP-l"]);
+out["filter rejected shows only the rejected clip"] = same(shown("rejected"), ["PP-r"]);
+out["filter clean does not show the rejected clip"] = same(shown("clean"), ["PP-l"]);
+out["counts: rejected 1, clean 1, all 2"] = same(
+  run("(({ all, clean, rejected }) => ({ all, clean, rejected }))(stepCounts())"), { all: 2, clean: 1, rejected: 1 });
+
 console.log(JSON.stringify(out));

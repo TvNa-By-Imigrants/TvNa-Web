@@ -4,7 +4,7 @@
 // A clip leaves the list only once it is published. The detail pane shows only the clip's current step.
 
 const STEP_ORDER = ["clean", "match", "photo", "publish"];
-const FILTERS = ["all", "clean", "match", "photo", "publish"];
+const FILTERS = ["all", "clean", "match", "photo", "publish", "rejected"];
 const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
@@ -33,6 +33,7 @@ function placeStep(place) {
 // The clip's current step = the earliest step any of its places still waits on.
 function clipStep(clip) {
   if (clip.error || !Array.isArray(clip.places)) return "clean";   // broken, or stage 4 not run yet
+  if (clip.places.length && clip.places.every((p) => p.group === "rejected")) return "rejected";  // nothing left to publish
   const steps = new Set(clip.places.map(placeStep));
   return STEP_ORDER.find((s) => steps.has(s)) || "done";
 }
@@ -56,12 +57,13 @@ function visibleClips() {
   return state.clips.filter((c) => {
     const step = clipStep(c);
     if (step === "done") return state.showDone;
+    if (step === "rejected") return state.filter === "all" || state.filter === "rejected";
     return state.filter === "all" || state.filter === step;
   });
 }
 
 function stepCounts() {
-  const counts = { all: 0, clean: 0, match: 0, photo: 0, publish: 0, done: 0 };
+  const counts = { all: 0, clean: 0, match: 0, photo: 0, publish: 0, done: 0, rejected: 0 };
   for (const clip of state.clips) {
     const step = clipStep(clip);
     counts[step] += 1;
@@ -170,7 +172,8 @@ function renderDetail(focus = false) {
   const detail = $("detail");
   const summary = summaryOf(state.openClip);
   const step = summary ? clipStep(summary) : "clean";
-  const body = step === "clean" ? cleanBody(summary)
+  const body = step === "rejected" ? rejectedBody()
+    : step === "clean" ? cleanBody(summary)
     : step === "match" ? matchBody(summary)
     : step === "photo" ? photoBody(summary)
     : step === "publish" ? publishBody(summary)
@@ -178,6 +181,36 @@ function renderDetail(focus = false) {
   detail.replaceChildren(renderHead(state.openClip, step), body);
   if (state.flash) { showMessage(state.flash.text, state.flash.kind); state.flash = null; }
   if (focus) detail.focus();
+}
+
+// --- a rejected clip: why, and a way back ---
+
+async function reopenPlace(number, error) {
+  if (state.busy) return;
+  state.busy = true;
+  error.hidden = true;
+  try {
+    await api(`/api/clips/${state.openClip}/places/${number}`,
+      { version: state.clipData.version, changes: { verification_status: "needs_review" } });
+    await loadList();
+    await openClip(state.openClip, true);
+  } catch (e) {
+    error.textContent = t("page.not_saved", { reason: e.message });
+    error.hidden = false;
+  } finally {
+    state.busy = false;
+  }
+}
+
+function rejectedBody() {
+  const error = el("p", { class: "error", role: "alert", hidden: true });
+  const rows = state.clipData.clip.fields.map((place, i) => ({ place, number: i + 1 }))
+    .filter(({ place }) => place && place.verification_status === "rejected");
+  return el("div", {}, ...rows.map(({ place, number }) => el("div", { class: "notice" },
+    el("p", { text: t("page.rejected_place", { number, name: textOrNull(place.place_name) || t("page.no_name"),
+      note: textOrNull(place.cleaner_note) || t("page.no_note") }) }),
+    el("div", { class: "actions" }, el("button", { type: "button", text: t("page.unreject"),
+      onclick: () => reopenPlace(number, error) })))), error);
 }
 
 // --- the Clean step (5b) ---
@@ -416,6 +449,7 @@ function decision(kind) {
   const note = formValues().cleaner_note;
   if (kind === "next") return { changes: {} };
   if (!reviewer) return { stop: "page.need_reviewer", focus: "f-reviewer" };
+  if (kind === "reject" && !note) return { stop: "page.need_reject_note", focus: "f-note" };
   if (kind === "hold" && !note) return { stop: "page.need_note", focus: "f-note" };
   const status = { verify: "verified", hold: "needs_review", reject: "rejected" }[kind];
   return { changes: { verification_status: status, cleaned_by: reviewer } };
