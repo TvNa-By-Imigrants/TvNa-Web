@@ -579,9 +579,8 @@ Fields marked `*` must be filled before you can click Verify.
 7. **Your name** `*` (pick it first) and a short note, for example "district from Google Maps".
 8. **Decide:**
    - **Verify:** everything with `*` is filled and you checked it. If the button is grey, a `*` field is still empty.
-   - **Hold back:** you could not find the place yet. Write what you tried in the note. It stays out of the website for now.
    - **Reject:** not a place, not in Phnom Penh, or wrong. You must write why.
-   - **Save:** keep your work and decide later.
+   - **Save and next:** keep your work and decide later. If you could not find the place yet, write what you tried in the note. It stays out of the website for now.
 
 If the page says the clip "changed since you opened it", someone else saved it. Click **Reload this clip** and do your change again.
 
@@ -670,7 +669,7 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 Everything after stage 4 is done on the review page, one clip at a time, in this order. Clips, places and photos live in the shared dev database and Cloudinary: **no git step** for them.
 
 1. **Split the clips:** agree in the team chat who takes which clips (use the sidebar filters). Two people on one clip: the second save gets a "changed" message, so reload and check.
-2. **Clean (5b):** verify, hold back or reject each place (see [Stage 5b](#stage-5b-team-review)).
+2. **Clean (5b):** verify, reject or save each place (see [Stage 5b](#stage-5b-team-review)).
 3. **Match (5c):** give each verified place a place id: pick the same place from the place files, or make a **New place**. Say in the team chat before you start; **one person at a time** (see [How `place_id` works](#how-place_id-works)).
 4. **Photo (5d):** add 1 to 5 photos for each new place, with a source and a credit. A verified place with no photo is left out until it gets one.
 5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the whole website dataset and write `data/results/final_dataset.json`. One person at a time, after everyone is done. Safe to run again.

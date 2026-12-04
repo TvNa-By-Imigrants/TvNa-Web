@@ -533,7 +533,6 @@ function placeForm(place, mode = "clean") {
         ? [el("button", { id: "b-save-publish", type: "button", class: "primary", text: t("page.save_publish"),
           onclick: saveAndPublish })]
         : [el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
-          el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
           el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
           el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })])),
       el("div", { id: "message", class: "message", role: "status" })));
@@ -568,8 +567,7 @@ function decision(kind) {
   if (kind === "next") return { changes: {} };
   if (!reviewer) return { stop: "page.need_reviewer", focus: "f-reviewer" };
   if (kind === "reject" && !note) return { stop: "page.need_reject_note", focus: "f-note" };
-  if (kind === "hold" && !note) return { stop: "page.need_note", focus: "f-note" };
-  const status = { verify: "verified", hold: "needs_review", reject: "rejected" }[kind];
+  const status = { verify: "verified", reject: "rejected" }[kind];
   return { changes: { verification_status: status, cleaned_by: reviewer } };
 }
 
