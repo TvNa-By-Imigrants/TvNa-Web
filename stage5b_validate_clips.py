@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import psycopg
 
 from db.store import clip_store
-from tvna_common import AREAS_FILE, CATEGORIES, ClipError, as_list, connect_db, load_areas, load_clip, match_district
+from tvna_common import AREAS_FILE, CATEGORIES, ClipError, as_list, category_list, connect_db, load_areas, load_clip, match_district
 
 STATUSES = ["rejected", "needs_review", "auto_added", "verified"]
 WAITING = ["needs_review", "auto_added"]
@@ -30,7 +30,7 @@ PLACEHOLDERS = {"", "n/a", "na", "none", "nothing", "unknown", "null", "-", "—
 MAPS_HOSTS = {"maps.app.goo.gl", "goo.gl", "google.com", "maps.google.com"}
 KEY_FIELDS = 3  # place_name, area, speaker_opinion (completeness)
 # Fields the team may type by hand that must hold text (or null). category and area have their own checks.
-TEXT_FIELDS = ["place_id", "place_name", "sub_category", "price_range", "area_description", "google_maps_url",
+TEXT_FIELDS = ["place_id", "place_name", "price_range", "area_description", "google_maps_url",
                "opening_hours", "speaker_opinion", "cleaned_by", "cleaner_note", "notes"]
 TEXT_LISTS = ["place_name_alt", "menu_items"]  # a list of texts (one text alone is read as a list of one)
 
@@ -108,10 +108,10 @@ def check_place(place: dict, areas: List[dict]) -> List[str]:
             problems.append(f'area "{value}" is not one of the 14 districts in data/reference/areas.json. '
                             f"Write it exactly as there.{close_to(value, names)}")
 
-    category = place.get("category")
-    if category is not None and category not in CATEGORIES:
-        problems.append(f'category "{category}" is not in the category list (field guide, section 9).'
-                        f"{close_to(str(category), CATEGORIES)}")
+    for value in category_list(place.get("category")):
+        if value not in CATEGORIES:
+            problems.append(f'category "{value}" is not in the category list (field guide, section 9).'
+                            f"{close_to(str(value), CATEGORIES)}")
 
     url = place.get("google_maps_url")
     if isinstance(url, str) and url.strip() and not is_maps_link(url):

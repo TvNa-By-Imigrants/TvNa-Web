@@ -35,7 +35,7 @@ def write(path, data):
 FIELD = {
     "place_id": "tvna_p_x", "place_name": "Tea Kingdom",
     "place_name_alt": ["Tea Kingdom Khmer", None, ""],
-    "category": "cafe", "sub_category": None, "price_range": "$5-10",
+    "category": ["cafe", "", "bar", "cafe"], "price_range": "$5-10",
     "area": "Chamkar Mon", "area_description": "near Russian Market",
     "google_maps_url": "https://maps.app.goo.gl/x", "opening_hours": "7am-10pm",
     "speaker_opinion": "Good tea", "menu_items": ["Jasmine tea", 5, None],
@@ -49,24 +49,29 @@ row = d.field_rows({"clip_id": "PP-1", "fields": [FIELD]})[0]
 check("A1 field: clip_id and position", row[0] == "PP-1" and row[1] == 0, row[:2])
 check("A2 field: place_id and name", row[2] == "tvna_p_x" and row[3] == "Tea Kingdom", row[2:4])
 check("A3 field: place_name_alt drops null and empty", row[4] == ["Tea Kingdom Khmer"], row[4])
-check("A4 field: scalars", row[5:14] == ("cafe", None, "$5-10", "Chamkar Mon", "near Russian Market",
+check("A3b field: category is a list (blank dropped)", row[5] == ["cafe", "bar", "cafe"], row[5])
+check("A4 field: scalars", row[6:13] == ("$5-10", "Chamkar Mon", "near Russian Market",
                                           "https://maps.app.goo.gl/x", "7am-10pm", "Good tea", ["Jasmine tea"]),
-      row[5:14])
-check("A5 field: completeness", row[14] == 0.67, row[14])
-check("A6 field: missing_fields drops null", row[15] == ["area"], row[15])
-check("A7 field: review scalars", row[16:20] == ("verified", "Titi", None, None), row[16:20])
-check("A8 field: confidence is jsonb", row[20].obj == {"place_name": "high"}, row[20])
-check("A9 field: missing_reasons is jsonb", row[21].obj == {}, row[21])
-check("A10 field: evidence_text", row[22] == "Tea Kingdom", row[22])
-check("A11 field: segment_ids keeps ints only", row[23] == [1, 2], row[23])
-check("A12 field: flags", row[24] == ["name_from_caption"], row[24])
+      row[6:13])
+check("A5 field: completeness", row[13] == 0.67, row[13])
+check("A6 field: missing_fields drops null", row[14] == ["area"], row[14])
+check("A7 field: review scalars", row[15:19] == ("verified", "Titi", None, None), row[15:19])
+check("A8 field: confidence is jsonb", row[19].obj == {"place_name": "high"}, row[19])
+check("A9 field: missing_reasons is jsonb", row[20].obj == {}, row[20])
+check("A10 field: evidence_text", row[21] == "Tea Kingdom", row[21])
+check("A11 field: segment_ids keeps ints only", row[22] == [1, 2], row[22])
+check("A12 field: flags", row[23] == ["name_from_caption"], row[23])
+check("A13 field: old single-text category is a one-item list; null, \"\", [] and missing -> []",
+      [d.field_rows({"clip_id": "PP-1", "fields": [f]})[0][5]
+       for f in ({"category": "cafe"}, {"category": None}, {"category": ""}, {"category": []}, {})]
+      == [["cafe"], [], [], [], []])
 
 # B. an empty field object: no crash, empty lists, null scalars, empty jsonb
 empty = d.field_rows({"clip_id": "PP-2", "fields": [{}]})[0]
-check("B1 empty field: arrays are []", empty[4] == [] and empty[13] == [] and empty[15] == []
-      and empty[23] == [] and empty[24] == [], empty)
-check("B2 empty field: scalars are null", empty[2] is None and empty[14] is None and empty[16] is None, empty)
-check("B3 empty field: jsonb is {}", empty[20].obj == {} and empty[21].obj == {}, (empty[20], empty[21]))
+check("B1 empty field: arrays are []", empty[4] == [] and empty[5] == [] and empty[12] == [] and empty[14] == []
+      and empty[22] == [] and empty[23] == [], empty)
+check("B2 empty field: scalars are null", empty[2] is None and empty[13] is None and empty[15] is None, empty)
+check("B3 empty field: jsonb is {}", empty[19].obj == {} and empty[20].obj == {}, (empty[19], empty[20]))
 
 # C. fields null / wrong shape
 check("C1 fields null -> no rows", d.field_rows({"clip_id": "PP-3", "fields": None}) == [])

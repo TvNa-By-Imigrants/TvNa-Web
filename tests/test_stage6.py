@@ -120,8 +120,8 @@ write_places([
 clip("PP-001", [place(place_id="tvna_p_0001", area=["tuol kouk", "Toul Kork"], price_range="$1-3"),
                 place(place_id="tvna_p_0001", speaker_opinion="")])
 clip("PP-002", [place(place_id="tvna_p_0001", speaker_opinion=None)], creator="")
-clip("PP-003", [place(place_id="tvna_p_0002", place_name="Brown Coffee", speaker_opinion=MISSING)], creator=None)
-clip("PP-004", [place(place_id="tvna_p_0003", place_name="Luv selfie booth", speaker_opinion="")], creator=MISSING)
+clip("PP-003", [place(place_id="tvna_p_0002", place_name="Brown Coffee", speaker_opinion=MISSING, category=None)], creator=None)
+clip("PP-004", [place(place_id="tvna_p_0003", place_name="Luv selfie booth", speaker_opinion="", category=["cafe", "bar", "cafe"])], creator=MISSING)
 clip("PP-005", [place(place_id=None), place(place_id=""), place(place_id=MISSING), place(place_id="tvna_p_9999"),
                 place(place_id="tvna_p_0002", verification_status="rejected")])
 # fields and source: null / "" / missing (stage 4 or stage 1 not run yet)
@@ -163,6 +163,10 @@ check("9 lists: values from every clip, no repeats; area is one real district, n
       r1.get("price_range") == ["$1-3"] and r1.get("category") == ["cafe"] and r1.get("area") == "Tuol Kouk"
       and r2.get("area", "x") is None and r3.get("area", "x") is None
       and "area 'Toul Kork' is not a district" in out and "more than one district" not in out, (r1, r2, r3, out))
+
+check("9 category: old text = one item, a list is merged without repeats, null -> []",
+      r1.get("category") == ["cafe"] and r3.get("category") == ["cafe", "bar"] and r2.get("category") == [],
+      (r1.get("category"), r2.get("category"), r3.get("category")))
 
 # D. one name per place on the website
 template = load(PIPE / "templates/tvna_final_dataset_template.json")[0]

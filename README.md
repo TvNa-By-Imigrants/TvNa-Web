@@ -97,7 +97,7 @@ The place in `fields` right after stage 4 (real values, some fields left out). *
 }
 ```
 
-Read it like this: `missing_fields` says the **district** is missing; `flags` says the name **comes from the caption** (check it); `google_maps_url` is always empty after stage 4 (the team finds it). [Stage 5b](#stage-5b-team-review) explains every one.
+Read it like this: `missing_fields` says the **district** is missing; `flags` says the name **comes from the caption** (check it); `google_maps_url` is always empty after stage 4 (the team finds it). `category` is a list from the fixed category list (Gemini picks, best match first; none = `null`). [Stage 5b](#stage-5b-team-review) explains every one.
 
 ---
 
@@ -381,7 +381,7 @@ TvNa-Web/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
 ├── db/                           ← dev Postgres mirror (Track B)
-│   ├── migrations/001_initial.sql ← B1: the six tvna tables (new changes = new numbered file)
+│   ├── migrations/               ← B1: the six tvna tables in 001 (new changes = new numbered file, e.g. 004 category list)
 │   └── import_dev.py             ← B2: JSON files → dev DB (safe to run twice)
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py

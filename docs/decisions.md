@@ -424,3 +424,9 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 **Decision:** after each step the review page shows the same clip's next step (Clean → Match → Photo → Publish). It moves to the next clip only after Publish, or when every place of the clip is rejected.
 
 **Why:** jumping to a new clip after Clean hid the Match step of the clip just cleaned.
+
+## 2026-12-04: Clip category is a list; sub_category removed
+
+**Decision:** a clip place's `category` is a list of values from the fixed category list (Gemini picks, best match first). Nothing fits = `null`. An old single text is read as a list of one. `sub_category` is removed everywhere. In the dev database `clip_fields.category` becomes `text[]` (migration `004_category_list.sql`). `data/gemini_answers/` is not edited.
+
+**Why:** a place can be both a cafe and a bar, and the final dataset already holds a list. `sub_category` was free text nobody used.

@@ -24,7 +24,7 @@ TRANSCRIPT = ("Today we visit Tea Kingdom in Chamkar Mon.\n"
               "Follow our channel for more!")
 
 def place(**over):
-    p = dict(place_name="Tea Kingdom", category="cafe", area=["Chamkar Mon"],
+    p = dict(place_name="Tea Kingdom", category=["cafe"], area=["Chamkar Mon"],
              speaker_opinion="Very good milk tea at a low price.", price_range="$2",
              confidence=s4.FieldConfidence(place_name="high", category="high", price_range="high", area="high"),
              evidence_text="Tea Kingdom", segment_ids=[0, 1])
@@ -137,14 +137,20 @@ reset()
 code, out = run(p)
 c = load(p)
 model, contents, config = FAKE.models.calls[-1]
+f0 = c["fields"][0] if c["fields"] else {}
 check("1 normal: one call to gemini-3.6-flash, SDK retries off", code == 0 and len(FAKE.models.calls) == 1
       and model == "gemini-3.6-flash" and CLIENT_ARGS[-1] == {"attempts": 1}, out)
 check("1 normal: same prompt v5 + JSON schema, 3-minute limit",
       config.system_instruction == s4.SYSTEM and config.response_schema is s4.ExtractionResponse
       and config.response_mime_type == "application/json" and config.http_options.timeout == 180000
       and "[0] Today we visit Tea Kingdom in Chamkar Mon." in contents)
+check("1 normal: category is a list; an empty list from Gemini is saved as null",
+      f0["category"] == ["cafe"] and s4.build_record(place(category=[]).model_dump(), [])["category"] is None
+      and s4.build_record(place(category=["bar", "cafe", "bar"]).model_dump(), [])["category"] == ["bar", "cafe"],
+      (f0["category"], "sub_category" in f0))
+check("1 normal: no sub_category any more", "sub_category" not in f0 and "sub_category" not in s4.PlaceItem.model_fields)
 check("1 normal: extraction records the real model",
-      c["extraction"] == {"method": "llm", "model": "gemini-3.6-flash", "prompt_version": "v5"}, c["extraction"])
+      c["extraction"] == {"method": "llm", "model": "gemini-3.6-flash", "prompt_version": "v6"}, c["extraction"])
 f = c["fields"][0] if c["fields"] else {}
 check("1 normal: place saved with checks (area, completeness, status)",
       len(c["fields"]) == 1 and f["place_name"] == "Tea Kingdom" and f["area"] == "Chamkar Mon"
@@ -202,7 +208,7 @@ part1 = place(area=None, area_description=None, price_range=None, menu_items=["m
               confidence=s4.FieldConfidence(place_name="high", category="high"),
               missing_reasons=s4.MissingReasons(area="not mentioned", price_range="not mentioned"))
 part2 = place(area=["Chamkar Mon"], area_description="Toul Tompoung", price_range="$2",
-              menu_items=["milk tea", "bubble waffle"], speaker_opinion="Another opinion.", category="restaurant",
+              menu_items=["milk tea", "bubble waffle"], speaker_opinion="Another opinion.", category=["restaurant"],
               evidence_text="Sentence number 55", segment_ids=[55, 999],
               confidence=s4.FieldConfidence(place_name="high", category="high", price_range="high", area="medium"))
 reset(plan={"gemini-3.6-flash": [answer(part1), answer(part2)]})
@@ -218,7 +224,7 @@ check("5c merge: empty details filled from part 2 (district, location, price)",
       and m["confidence"]["area"] == "medium" and m["confidence"]["price_range"] == "high", m)
 check("5c merge: lists combined without repeats, filled details kept",
       m.get("menu_items") == ["milk tea", "bubble waffle"] and m.get("speaker_opinion") == "Very good milk tea at a low price."
-      and m.get("category") == "cafe" and m.get("evidence_text") == "Tea Kingdom", m)
+      and m.get("category") == ["cafe"] and m.get("evidence_text") == "Tea Kingdom", m)
 check("5c merge: sentence ids combined (bad id 999 dropped), 'why missing' notes cleaned",
       m.get("segment_ids") == [0, 1, 55] and m.get("missing_reasons") == {}, m)
 check("5c merge: score and status redone (was 0.67 needs_review -> 1.0 auto_added)",
@@ -425,13 +431,13 @@ def with_caption(name, caption, transcript=HEARD):
 
 def luv(**over):
     return place(**dict(dict(place_name="Luv selfie booth", place_name_alt=["ALWAYS selfie booth"],
-                             category="entertainment", area=None, price_range=None,
+                             category=["entertainment"], area=None, price_range=None,
                              evidence_text="Welcome to Luv selfie booth", segment_ids=[0, 1]), **over))
 
-check("C1 prompt v5 says how to use the caption",
+check("C1 prompt v6 says how to use the caption",
       "TIKTOK CAPTION" in s4.SYSTEM and "the caption's spelling" in s4.SYSTEM and "Moon Night Noodle House" in s4.SYSTEM
       and "name_source" in s4.SYSTEM
-      and "A hashtag or an @account alone is never a place" in s4.SYSTEM and s4.PROMPT_VERSION == "v5")
+      and "A hashtag or an @account alone is never a place" in s4.SYSTEM and s4.PROMPT_VERSION == "v6")
 
 pc = with_caption("PP-500", CAPTION)
 reset(default=answer(luv()))

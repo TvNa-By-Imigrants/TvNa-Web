@@ -343,11 +343,11 @@ check("12 the pages load no script or style from another site, and have none inl
 
 # 3. save
 ver = version(P2)
-status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "sub_category": ""}, ver)
+status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "category": ["cafe", " cafe "]}, ver)
 saved = json.loads(P2.read_text())["fields"][0]
 check("3 save: 200, cleaned values saved, the new version and the place sent back",
       status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
-      and saved["sub_category"] is None and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
+      and saved["category"] == ["cafe"] and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
 check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
       ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
 raw = P2.read_bytes()

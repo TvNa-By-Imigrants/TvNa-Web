@@ -49,8 +49,7 @@ This is the main file. Every stage adds to it. Start each new clip from `tvna_cl
       "place_id": "tvna_p_0005",
       "place_name": "Tea Kingdom",
       "place_name_alt": [],
-      "category": "cafe",
-      "sub_category": "tea",
+      "category": ["cafe"],
       "price_range": null,
       "area": "Boeng Keng Kang",
       "area_description": null,
@@ -222,7 +221,7 @@ Stages 1–2 save the clip in the dev database (`tvna.clips`); stages 3–6 stil
 | 6. Final dataset | Script | `final_dataset.json` (places with at least 1 photo) | `stage6_build_final_dataset.py` |
 
 In stage 4:
-- **LLM fills:** `place_name`, `place_name_alt`, `category`, `sub_category`, `price_range`, `area`, `area_description`, `opening_hours`, `speaker_opinion`, `menu_items`, `notes`, `confidence`, `missing_reasons`, `evidence_text`, `segment_ids`.
+- **LLM fills:** `place_name`, `place_name_alt`, `category`, `price_range`, `area`, `area_description`, `opening_hours`, `speaker_opinion`, `menu_items`, `notes`, `confidence`, `missing_reasons`, `evidence_text`, `segment_ids`.
 - **Code fills:** checks `area` against areas.json, then sets `completeness`, `missing_fields`, `verification_status` and `flags`.
 - **Stays null:** `place_id`, `google_maps_url`, `cleaned_by`, `cleaner_note`.
 
@@ -232,8 +231,7 @@ In stage 4:
 |---|---|
 | `place_name` | The English name if one is said or written, otherwise the Khmer name. When the TikTok caption writes that name, the caption's spelling is used (speech-to-text may mishear it). In 5b the team picks the right one (it may swap it with a name in `place_name_alt`); see "Name" in section 6 |
 | `place_name_alt` | Every other name said or written **in this clip only**: Khmer name, English name, and the heard spelling when it differs from the caption (e.g. "ALWAYS selfie booth" when the caption says "Luv selfie booth"). Never a #hashtag or @account. All known names go in `aliases` in the place file. Never shown on the website |
-| `category` | One value from the category list (section 9) |
-| `sub_category` | Short free text, e.g. "tea", "Vietnamese" |
+| `category` | A list of one or more values from the category list (section 9), best match first, e.g. `["cafe", "bar"]`. Nothing fits = `null`. An old single text (`"cafe"`) is read as a list of one |
 | `price_range` | Only if said or written (caption) for this place, as given, e.g. "$5-10", "10,000 riel" |
 | `area` | **One district** from areas.json, as text, e.g. `"Chamkar Mon"`. Stage 4 fills it only when the speaker or the caption names a district (English or Khmer); if it names more than one, the first goes here and the others go in `area_description` ("also: …"). One district per branch is for Capstone 2 |
 | `area_description` | What the speaker or the caption says about the location, e.g. "near Russian Market", "📍 Toul Kork". Filled even when `area` is filled |
@@ -403,7 +401,7 @@ Empty templates (in `templates/`): `tvna_clip_template.json`, `tvna_clip_place_t
 ## 11. Open items (not decided or not built yet)
 
 - **Sponsored:** removed for now. One value per clip would count for every place in a multi-place clip. If it comes back, it should be per place.
-- **Final dataset extras:** `posted_at` in `mentions`, and `sub_category`, are not included (the video link is, as `video_url`, since 2026-11-28).
+- **Final dataset extras:** `posted_at` in `mentions` is not included (the video link is, as `video_url`, since 2026-11-28).
 - **Score after review:** `completeness` is not recalculated after the team fills fields.
 - **Outside Phnom Penh:** places in other provinces (e.g. Siem Reap in an early test clip) are not rejected automatically. The team decides.
 - **Branches:** a place has one `google_maps_url`, even with several branches (5c keeps the first link; other branches' links stay only in their clips). Every file keeps one district per place (`area` is text). **Capstone 2:** one place, many branches, each with its own district and Maps link, all shown on the website. Needs the website team's OK (changes the place files and final_dataset.json).

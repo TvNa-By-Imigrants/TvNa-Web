@@ -157,8 +157,16 @@ check("4 two districts (branches): problem, one district for now (Capstone 2)",
 # 5. category, Maps link, missing_fields
 code, out = one(good_place(category="Cafe"))
 check('5 category "Cafe": not in the list, suggests "cafe"', code == 1 and 'Did you mean "cafe"?' in out, out)
-code, out = one(good_place(category=None))
-check("5 category null: fine", code == 0, out)
+for value, label in [(None, "null"), ([], "[]"), ("cafe", "old single text"), (["cafe", "bar"], "list")]:
+    code, out = one(good_place(category=value))
+    check(f"5 category {label}: fine", code == 0, out)
+code, out = one(good_place(category=""))
+check('5 category "": a problem, write null', code == 1 and 'category: write null, not ""' in out, out)
+code, out = one(good_place(category=["cafe", "Bar"]))
+check('5 category list with one bad item: that item named, suggests "bar"',
+      code == 1 and 'category "Bar"' in out and 'Did you mean "bar"?' in out, out)
+code, out = one(good_place(category=MISSING))
+check("5 category missing key: fine", code == 0, out)
 for url in ["https://www.youtube.com/watch?v=1", "maps.app.goo.gl/abc", "https://www.google.com/search?q=cafe",
             "https://example.com/maps/place/x", "ftp://maps.app.goo.gl/abc"]:
     code, out = one(good_place(google_maps_url=url))

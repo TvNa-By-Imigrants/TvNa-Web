@@ -19,6 +19,7 @@ from tvna_common import (
     CATEGORIES,
     IMAGE_MAX_BYTES,
     USER_AGENT,
+    category_list,
     load_json,
     match_district,
     norm,
@@ -158,7 +159,7 @@ def photo_problems(place: dict) -> Tuple[Optional[int], List[str]]:
 
 # --- 5b: a person's review of one place in a clip file ---
 
-REVIEW_TEXT = ["place_name", "sub_category", "price_range", "area_description", "google_maps_url", "opening_hours",
+REVIEW_TEXT = ["place_name", "price_range", "area_description", "google_maps_url", "opening_hours",
                "speaker_opinion", "cleaned_by", "cleaner_note", "notes"]
 REVIEW_LISTS = {"place_name_alt": [], "menu_items": None}  # the value saved when the list is empty (as the template)
 PERSON_STATUSES = ["verified", "needs_review", "rejected"]  # auto_added is stage 4's label only
@@ -184,6 +185,19 @@ def as_text_or_none(value) -> Optional[str]:
     return None if value is None or value.lower() in PLACEHOLDERS else value
 
 
+def clean_categories(value) -> Optional[List[str]]:
+    """A category list from a list or one old text: blanks, placeholders and repeats dropped, each from CATEGORIES;
+    empty -> null."""
+    items = category_list(value)
+    if not all(isinstance(v, str) for v in items):
+        raise ReviewError(text("review.bad_category", value=show(value)))
+    kept = list(dict.fromkeys(filter(None, map(as_text_or_none, items))))
+    for item in kept:
+        if item not in CATEGORIES:
+            raise ReviewError(text("review.bad_category", value=show(item)))
+    return kept or None
+
+
 def clean_review_value(key: str, value, areas: List[dict]):
     """The value as it is saved: text trimmed, empty -> null, lists without blanks or repeats, choices checked."""
     if key in REVIEW_TEXT:
@@ -206,9 +220,7 @@ def clean_review_value(key: str, value, areas: List[dict]):
             raise ReviewError(text("review.bad_area", value=show(value)))
         return district
     if key == "category":
-        if choice is not None and choice not in CATEGORIES:
-            raise ReviewError(text("review.bad_category", value=show(value)))
-        return choice
+        return clean_categories(value)
     if key == "verification_status":
         if choice not in PERSON_STATUSES:
             raise ReviewError(text("review.bad_status", value=show(value), statuses=", ".join(PERSON_STATUSES)))
