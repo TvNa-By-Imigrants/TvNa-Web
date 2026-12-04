@@ -4,6 +4,23 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-04: Stage 3 — a SAFETY answer is not a failure, but the backup model never runs
+
+**Found** (bulk run, clip `PP-2baaf4b841f5490a87cf786b77182eaa`, @obsok.official): stage 3 said `Gemini returned no transcript` twice. The audio is fine (`mean_volume -16.9 dB`, `max_volume -0.1 dB`, 79.5 s, 16 kHz mono) and the clip has speech (Logbook Coffee). Same WAV, same prompt, two models:
+
+- `gemini-3.8-flash` → `finish_reason: SAFETY`, `parts: []`, `text: ""`; `usage` still shows 1989 audio tokens processed, so the upload was fine.
+- `gemini-3.6-flash` → normal transcript (14 lines).
+
+**Why the backup model is not tried:** `generate_with_backup()` (in `tvna_common.py`) falls back only when a model is *busy* (429/5xx). A SAFETY block is a successful HTTP response, so it returns at once, and `transcribe()` (in `stage3_transcribe.py`) sees empty text and raises "no transcript".
+
+**Workaround now, no code change:** `python stage3_transcribe.py <id> --model gemini-3.6-flash`.
+
+**Planned fix (next time, not done):** in `transcribe()`, treat empty text (or `finish_reason` other than STOP, e.g. SAFETY) as "try the next model in the list" instead of failing — the same way "busy" already works. Tests: a fake response with SAFETY then STOP, and one blocked on every model (must still fail, nothing saved, no second API call on a rerun).
+
+**Also for stage 3 debugging:** the script prints nothing about `finish_reason`, so this looked like a Gemini outage. Printing the reason when the text is empty would have shown it at once.
+
+---
+
 ## 2026-12-03: Review app writes to the dev DB (step 10)
 
 **Decision:**

@@ -1,0 +1,58 @@
+{
+  "clip_id": "PP-bf469759dcc542428d10b14d4b39a068",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Vinyl Cafe",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ជាហាងកាហ្វេស្ងប់ស្ងាត់ខ្លាំង ហើយនៅតែបើកដំណើរការជាធម្មតាក្នុងអំឡុងពេលបុណ្យភ្ជុំបិណ្ឌ",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "ហាងនៅតែបើកដំណើរការធម្មតាក្នុងអំឡុងពេលបុណ្យភ្ជុំបិណ្ឌ",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "only neighborhood (Toul Tom Poung) is mentioned, no district named",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned",
+        "menu_items": "not mentioned"
+      },
+      "evidence_text": "#vinylcafe",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

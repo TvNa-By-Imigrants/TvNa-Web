@@ -1,0 +1,66 @@
+{
+  "clip_id": "PP-fae8220da5694ee29d817f17065915cf",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Farm to Table",
+      "place_name_alt": [],
+      "category": "restaurant",
+      "sub_category": "European & Khmer",
+      "price_range": "$12",
+      "area": "Boeng Keng Kang",
+      "area_description": "នៅម្ដុំបឹងកេងកង",
+      "google_maps_url": null,
+      "opening_hours": "8 ព្រឹកដល់ម៉ោង ៩ យប់",
+      "speaker_opinion": "កន្លែងនេះមានបរិយាកាសស្ងប់ស្ងាត់ ត្រជាក់ស្រួល និងថតរូបស្អាត គ្មានសំឡេងរំខាន។ ម្ហូបអាហារមានទាំងអឺរ៉ុបនិងខ្មែរ ប្រើប្រាស់បន្លែកសិករខ្មែរផ្ទាល់ រៀបចំបានស្អាត និងមានរសជាតិឆ្ងាញ់។",
+      "menu_items": [
+        "afternoon set",
+        "ផ្លែឈើស្រស់ៗ",
+        "ទឹកតែ",
+        "កាហ្វេ"
+      ],
+      "completeness": 1.0,
+      "missing_fields": [],
+      "verification_status": "auto_added",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "មាន Happy Hour ចាប់ពីម៉ោង ៤ ដល់ម៉ោង ៧ ល្ងាច និងមានលក់ accessories ព្រមទាំងវត្ថុអនុស្សាវរីយ៍ផ្សេងៗ។",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": "high"
+      },
+      "missing_reasons": {},
+      "evidence_text": "កន្លែងរបស់គាត់នេះគឺមានឈ្មោះថា Farm to Table អ្នកទាំងអស់គ្នា",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "flags": []
+    }
+  ]
+}

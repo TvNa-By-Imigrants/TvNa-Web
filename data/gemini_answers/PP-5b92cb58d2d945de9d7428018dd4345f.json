@@ -1,0 +1,68 @@
+{
+  "clip_id": "PP-5b92cb58d2d945de9d7428018dd4345f",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "45 Coffee",
+      "place_name_alt": [
+        "៤៥ កាហ្វេ"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "នៅម្ដុំទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងកាហ្វេនេះមានការដេគ័រស្អាតបែប vintage គ្រប់ជ្រុង ធំទូលាយ ត្រជាក់ស្រួល មានកៅអីច្រើន និងមានបរិយាកាសបែប relax សម្រាប់ធ្វើការ ថតរូប ឬនិយាយលេងជាមួយមិត្តភក្តិ។ កាហ្វេឆ្ងាញ់ ពិសេស Premium Latte មានក្លិនឈ្ងុយគ្រាប់កាហ្វេខ្លាំង។",
+      "menu_items": [
+        "កាហ្វេ",
+        "premium latte"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "Toul Tom Poung is a neighborhood, no district named",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហាងកាហ្វេនេះឈ្មោះថា ៤៥ កាហ្វេ ដែលទើបបើកថ្មីថ្មោងហ្មង",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

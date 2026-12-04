@@ -1,0 +1,9 @@
+{
+  "clip_id": "PP-0481d66d2271404b8d3764e25c9eaeca",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": []
+}

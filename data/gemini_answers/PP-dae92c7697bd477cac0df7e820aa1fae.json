@@ -1,0 +1,60 @@
+{
+  "clip_id": "PP-dae92c7697bd477cac0df7e820aa1fae",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Shangri-La",
+      "place_name_alt": [],
+      "category": "restaurant",
+      "sub_category": "Japanese",
+      "price_range": "$3+ - $6+",
+      "area": null,
+      "area_description": "TTP area",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "រសជាតិអាហារឆ្ងាញ់ខ្លាំង និងមានតម្លៃសមរម្យ ដោយអាចមើលចុងភៅធ្វើម្ហូបនៅខាងមុខផ្ទាល់ដូចញ៉ាំ Omakase។ Spicy ramen មានរសជាតិហឹរឆ្ងាញ់ចានធំ ឯ octopus wasabi ឆ្ងាញ់មិនឈួលខ្លាំងពេកទេ ប៉ុន្តែការចតឡានរាងពិបាកបន្តិចដោយសារទីធ្លាតូច។",
+      "menu_items": [
+        "ramen",
+        "octopus wasabi",
+        "spicy ramen"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "only neighborhood (TTP area) mentioned, no district named from the specified list",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ឱ្យតែឃ្លាន ramen ហើយនិង octopus wasabi ហា ដឹងតែទៅ Shangri-La ហើយ",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "flags": []
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "clip_id": "PP-cf1ccb7a9c224471ac37e56ba9c9d9d2",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Veang Kafe",
+      "place_name_alt": [
+        "វាំងកាហ្វេ",
+        "វង់កាហ្វេ"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": "3,500 riel",
+      "area": "Boeng Keng Kang",
+      "area_description": "នៅម្ដុំបឹងកេងកង នៅក្រោយអាគារ ៤២ ជាន់",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងមានការតុបតែងស្អាត បរិយាកាសល្អ មានចាក់តន្ត្រី vinyl ស្ដាប់។ រសជាតិកាហ្វេឆ្ងាញ់ប្លែក មិនសូវដិតខ្លាំងតែ creamy ហើយតម្លៃត្រឹម ៣៥០០៛ ក្នុងមួយកែវ។",
+      "menu_items": [
+        "កាហ្វេ ០១",
+        "កាហ្វេ ០៣",
+        "កាហ្វេអំបិល",
+        "កាហ្វេដូងក្រឡុក",
+        "lemon meow"
+      ],
+      "completeness": 1.0,
+      "missing_fields": [],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": "high"
+      },
+      "missing_reasons": {
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "@Veang Kafe - វាំងកាហ្វេ",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

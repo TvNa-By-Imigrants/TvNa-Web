@@ -1,0 +1,68 @@
+{
+  "clip_id": "PP-c4efff1f9dd0432488576f2b0ea98cef",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "សុខមុំ",
+      "place_name_alt": [],
+      "category": "restaurant",
+      "sub_category": "Noodles",
+      "price_range": "13,000 riel",
+      "area": null,
+      "area_description": "នៅម្ដុំបាក់ទូក",
+      "google_maps_url": null,
+      "opening_hours": "បើកពីព្រឹក",
+      "speaker_opinion": "មីគោក និងគាវនៅទីនេះឆ្ងាញ់ មានគ្រឿងច្របល់ចូលគ្នាត្រូវមាត់ និងមានសាច់ច្រើនមុខដូចជាផាក់ឡូវ និងប្រហិតត្រី។ ទោះបីជារសជាតិមានទំនោរទៅខាងផ្អែមបន្តិច ប៉ុន្តែអ្នកនិយាយនៅតែចូលចិត្តទៅញ៉ាំ។",
+      "menu_items": [
+        "មីគោក",
+        "មីគាវ",
+        "គាវ",
+        "ផាក់ឡូវ",
+        "ប្រហិតត្រី"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "no district from the specified list mentioned"
+      },
+      "evidence_text": "ឈ្មោះសុខមុំនៅម្ដុំបាក់ទូកហា",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "flags": []
+    }
+  ]
+}

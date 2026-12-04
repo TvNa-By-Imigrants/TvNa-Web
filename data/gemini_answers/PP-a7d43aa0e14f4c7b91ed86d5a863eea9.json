@@ -1,0 +1,63 @@
+{
+  "clip_id": "PP-a7d43aa0e14f4c7b91ed86d5a863eea9",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "កូនកាហ្វេ២",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": "Chbar Ampov",
+      "area_description": "ម្ដុំច្បារអំពៅ",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងកាហ្វេនេះមាន vibe ដូចនៅសៀមរាប និងសម្បូរប្លង់ថតរូបបែប vintage ច្រើនជុំវិញហាង ទាំង indoor outdoor និងផ្នែកខាងក្រោយហាងដែលមានពន្លឺគ្រប់គ្រាន់។",
+      "menu_items": null,
+      "completeness": 1.0,
+      "missing_fields": [],
+      "verification_status": "auto_added",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": "high"
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned",
+        "menu_items": "not mentioned"
+      },
+      "evidence_text": "ឈ្មោះ កូនកាហ្វេ២ នៅម្ដុំច្បារអំពៅ",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "flags": []
+    }
+  ]
+}

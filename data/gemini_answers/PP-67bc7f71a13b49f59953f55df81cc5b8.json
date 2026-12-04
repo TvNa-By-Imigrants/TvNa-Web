@@ -1,0 +1,64 @@
+{
+  "clip_id": "PP-67bc7f71a13b49f59953f55df81cc5b8",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "មីញាំ បាក់ទូក",
+      "place_name_alt": [
+        "មីញាំកន្លែងអ៊ំចាស់"
+      ],
+      "category": "street_food",
+      "sub_category": "មីញាំ",
+      "price_range": null,
+      "area": null,
+      "area_description": "នៅលើផ្លូវ ១៦៤កែងនឹងផ្លូវ ១៣៩ ម្ដុំបាក់ទូក ម្ដុំសាលាសុវណ្ណភូមិ",
+      "google_maps_url": null,
+      "opening_hours": "7ព្រឹក ដល់ម៉ោង 6ល្ងាច",
+      "speaker_opinion": "មីញាំកន្លែងអ៊ំចាស់មានរសជាតិឆ្ងាញ់ខ្លាំង ផ្សំគ្រឿងត្រូវមាត់អត់មានខុសដៃទេ គ្រឿងផ្សំមានសាច់មី ប៉ាតេ ប្រហិត និងបន្លែ ហើយបច្ចុប្បន្នគាត់ប្តូរមកប្រើមី Indomie វិញ។",
+      "menu_items": [
+        "មីញាំ",
+        "ប៉ាតេ",
+        "ប្រហិត",
+        "មី Indomie"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district named in transcript or caption"
+      },
+      "evidence_text": "មីញាំ បាក់ទូក ជួយគាំទ្រនិងភ្លករសជាតិកន្លែងគាត់ផង",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

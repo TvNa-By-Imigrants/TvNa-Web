@@ -1,0 +1,59 @@
+{
+  "clip_id": "PP-38c0114c55f94b71b29ed9822bfaae49",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "គ្រាប់កាហ្វេ",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": "7000 ៛",
+      "area": null,
+      "area_description": "នៅម្ដុំបឹងត្របែក",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងកាហ្វេនេះមានបរិយាកាសស្ងប់ស្ងាត់ ទីធ្លាធំទូលាយ មានពន្លឺចេញចូលគ្រប់គ្រាន់ ស័ក្តិសមសម្រាប់អង្គុយធ្វើការ ឬរៀនផ្ចង់អារម្មណ៍ ព្រមទាំងមានភេសជ្ជៈរសជាតិឆ្ងាញ់។",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "មាន Promotion Happy Hour លើភេសជ្ជៈ ៥ មុខ មួយកែវ ៧០០០ ៛",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "no district mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned",
+        "menu_items": "no specific menu items named"
+      },
+      "evidence_text": "ហើយហាងកាហ្វេនេះដែរឈ្មោះថា គ្រាប់កាហ្វេ នៅម្ដុំបឹងត្របែក",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "flags": []
+    }
+  ]
+}

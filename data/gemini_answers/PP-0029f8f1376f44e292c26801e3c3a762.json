@@ -1,0 +1,62 @@
+{
+  "clip_id": "PP-0029f8f1376f44e292c26801e3c3a762",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "tacokebab.co",
+      "place_name_alt": [
+        "អ៊ីទួលទំពូង"
+      ],
+      "category": "restaurant",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ម្ដុំទួលទំពូង នៅលើផ្លូវ 454 នៅកែងផ្លូវ 135",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងលក្ខណៈគ្រួសារ Spaghetti Carbonara មួយចានញ៉ាំបាន២ទៅ៣នាក់ មានរសជាតិ creamy cheese ខ្លាំង ហើយបើញ៉ាំជាមួយសាច់គោ steak ទៀតគឺឆ្ងាញ់ the best ហ្មង។",
+      "menu_items": [
+        "spaghetti carbonara",
+        "សាច់គោ steak"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "only neighborhood named, no district mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហាង : tacokebab.co",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "clip_id": "PP-884a327738d247bb87d8f71b6d7b210d",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Hodu café",
+      "place_name_alt": [
+        "HODU"
+      ],
+      "category": "cafe",
+      "sub_category": "Japanese",
+      "price_range": null,
+      "area": null,
+      "area_description": "ផ្លូវ 420 ជិតវត្តទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងកាហ្វេទើបបើកថ្មីនេះមានការតុបតែងបែបជប៉ុនយ៉ាងស្អាត និងមានប្លង់ថតរូបឡូយៗជាច្រើន។ មានភេសជ្ជៈច្រើនមុខដូចជាតែ កាហ្វេ និង matcha ហើយ matcha lime soda គឺឆ្ងាញ់ខ្លាំងដែលគួរតែសាកល្បង។",
+      "menu_items": [
+        "តែ",
+        "កាហ្វេ",
+        "matcha",
+        "matcha lime soda"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district named",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហើយហាងកាហ្វេនេះមានឈ្មោះថា HODU។",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

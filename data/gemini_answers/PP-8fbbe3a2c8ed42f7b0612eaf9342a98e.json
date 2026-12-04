@@ -1,0 +1,82 @@
+{
+  "clip_id": "PP-8fbbe3a2c8ed42f7b0612eaf9342a98e",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Lumiere Phnom Penh",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "165 Preah Ang Doung, St. 110",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងកាហ្វេមានរចនាបថស្អាតប្លែកភ្នែក ផ្សំជាមួយសិល្បៈវប្បធម៌ខ្មែរ និងការដេគ័រ poster film ជំនាន់មុន។ មានបរិយាកាសស្ងប់ស្ងាត់ cozy អាចអង្គុយរៀនបាន មានកន្លែងអង្គុយ outdoor ជាមួយធម្មជាតិ ព្រមទាំងមានកាហ្វេរស់ជាតិឆ្ងាញ់ ១០ លើ ១០ ក្នុងតម្លៃសមរម្យ។",
+      "menu_items": [
+        "កាហ្វេ",
+        "ម្ហូប"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "no specific price range mentioned, only described as reasonable",
+        "area": "district is not mentioned in transcript or caption",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "📍Lumiere Phnom Penh, 165 Preah Ang Doung, St. 110",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

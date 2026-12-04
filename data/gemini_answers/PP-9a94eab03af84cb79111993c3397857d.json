@@ -1,0 +1,58 @@
+{
+  "clip_id": "PP-9a94eab03af84cb79111993c3397857d",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "24seven Cafè and Eatery by packup",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": null,
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ជាហាងកាហ្វេដែលមានបរិយាកាសស្ងប់ស្ងាត់ ឯកជនភាព និងមានតម្លៃសមរម្យ ល្អសម្រាប់អ្នកចង់រកកន្លែងរៀន។",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "no specific price stated",
+        "area": "not mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned",
+        "area_description": "not mentioned",
+        "menu_items": "not mentioned"
+      },
+      "evidence_text": "📍 24seven Cafè and Eatery by packup",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

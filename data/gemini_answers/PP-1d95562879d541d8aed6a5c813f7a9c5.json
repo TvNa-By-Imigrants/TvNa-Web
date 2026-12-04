@@ -1,0 +1,84 @@
+{
+  "clip_id": "PP-1d95562879d541d8aed6a5c813f7a9c5",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "MaruIchiUdon 294",
+      "place_name_alt": [
+        "ម៉ារុឈី អ៊ូដុង"
+      ],
+      "category": "restaurant",
+      "sub_category": "Japanese",
+      "price_range": null,
+      "area": "Boeng Keng Kang",
+      "area_description": "📍 MaruIchiUdon 294, BKK area",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងមានសេវាកម្មល្អ តម្លៃសមរម្យ ផ្តល់អាហារច្រើន និងមានរសជាតិឆ្ងាញ់។ មីអ៊ូដុងមានសាច់មីទន់ស្រួលញ៉ាំ ស៊ុបឆ្ងាញ់ និងសាច់មានគុណភាពល្អ ព្រមទាំងមានការតុបតែងហាងបែបជប៉ុន ភ្លឺស្រឡះ និងមានកន្លែងអង្គុយច្រើន។",
+      "menu_items": [
+        "មីអ៊ូដុង",
+        "បាយការី",
+        "បាយជាមួយនិងមាន់បំពង",
+        "ស៊ុប"
+      ],
+      "completeness": 1.0,
+      "missing_fields": [],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "មានប្រូម៉ូសិនរយៈពេល១ខែ៖ អូឌ័រ ស៊ុប ទទួលបាន free មីអ៊ូដុងមួយចាន ឬអូឌ័រ មីអ៊ូដុងមួយ free topping មួយចាន។",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": "high"
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហាងមីអ៊ូដុងដែលខ្ញុំមកនេះឈ្មោះថា ម៉ារុឈី អ៊ូដុង",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

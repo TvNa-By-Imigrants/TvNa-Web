@@ -1,0 +1,59 @@
+{
+  "clip_id": "PP-cc8abc0f2ff24d468ca8a47cd9512a79",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Endless Cafe",
+      "place_name_alt": [
+        "Endless Coffee"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": "Daun Penh",
+      "area_description": "📍ផ្លូវ 240 | ដូនពេញ | ភ្នំពេញ",
+      "google_maps_url": null,
+      "opening_hours": "24/7",
+      "speaker_opinion": "ហាងមានបរិយាកាសបែប cozy ស្ងប់ស្ងាត់ មានកន្លែងអង្គុយធំទូលាយ ស័ក្តិសមសម្រាប់ធ្វើការ ធ្វើassignment ឬជួបជុំមិត្តភក្តិ។ ហាងប្រើប្រាស់គ្រាប់កាហ្វេមានគុណភាព និងបើកដំណើរការ ២៤ ម៉ោង អាចអង្គុយបានដោយមិនបារម្ភពីរឿងម៉ោងឡើយ។",
+      "menu_items": null,
+      "completeness": 1.0,
+      "missing_fields": [],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": "high"
+      },
+      "missing_reasons": {
+        "price_range": "no specific price mentioned",
+        "sub_category": "not mentioned",
+        "menu_items": "no specific menu items mentioned"
+      },
+      "evidence_text": "Find your cozy corner here at Endless Cafe, 24/7.",
+      "segment_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

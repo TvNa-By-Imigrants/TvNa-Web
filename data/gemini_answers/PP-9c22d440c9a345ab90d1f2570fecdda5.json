@@ -1,0 +1,59 @@
+{
+  "clip_id": "PP-9c22d440c9a345ab90d1f2570fecdda5",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Shot Coffee",
+      "place_name_alt": [],
+      "category": "cafe",
+      "sub_category": "Specialty Coffee",
+      "price_range": null,
+      "area": null,
+      "area_description": "ម្ដុំទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងរៀបចំបែប clean minimal មានប្លង់ថតរូបស្អាតដូចនៅស្រុកគេទាំងខាងក្រៅ និងខាងក្នុង។ ទីតាំងមានពន្លឺធម្មជាតិ ត្រជាក់ស្រួល ភ្លេងពិរោះ ស័ក្តិសមសម្រាប់អ្នកមកធ្វើការ ឬរៀន ព្រមទាំងមានកាហ្វេ specialty ឆ្ងាញ់ និងតម្លៃសមរម្យ។",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "no specific price stated",
+        "area": "only neighborhood mentioned, no official district",
+        "opening_hours": "not mentioned",
+        "menu_items": "no specific menu items named"
+      },
+      "evidence_text": "ហាងគាត់នៅម្ដុំទួលទំពូង ឈ្មោះថា Shot Coffee",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "flags": []
+    }
+  ]
+}
