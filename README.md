@@ -236,9 +236,12 @@ Later: stages 2–4 refuse a clip file that is a copy of another clip; the Phnom
 
 ## Setup (once per computer)
 
-You need **Python 3.12**, **ffmpeg** (with its `ffprobe`; Homebrew installs both; tested with ffmpeg 9.0.2, iPhone HEIC photos included) and **git**. On a Mac:
+You need **Python 3.12**, **git** and **ffmpeg** (with its `ffprobe`; tested with ffmpeg 9.0.2, iPhone HEIC photos included).
+
+**1. Install**
 
 ```sh
+# Mac
 brew install python@3.12 ffmpeg
 git clone https://github.com/VorngViseth/TvNa-Web.git
 cd TvNa-Web
@@ -247,24 +250,41 @@ python3.12 -m venv .venv
 cp .env.example .env
 ```
 
-Open `.env` and add your keys. **Never commit `.env`.**
-- `GEMINI_API_KEY=`: from aistudio.google.com.
-- `CLOUDINARY_CLOUD_NAME=`, `CLOUDINARY_API_KEY=`, `CLOUDINARY_API_SECRET=`: from the team's Cloudinary account (ask the team lead). In the Cloudinary Console they are under **Settings → API Keys**. The secret is like a password: only in `.env`, never in a chat, code or a screenshot. Stage 2 uses them to save each video's cover picture, and 5d for the place photos. Without them stage 2 still makes the audio and says the cover was not saved; 5d says the keys are missing and adds nothing.
+Windows: `py -3.12 -m venv .venv`, `.venv\Scripts\pip install -r requirements.lock.txt`, `copy .env.example .env`.
 
-**Every time you open a terminal:**
+**2. Add your keys.** Open `.env` and fill in the lines below (ask the team lead). **Never commit `.env`.** Keys are like passwords: only in `.env`, never in a chat, code or a screenshot.
+
+| Line | From | Needed for |
+|---|---|---|
+| `DATABASE_URL=` | the team lead (shared dev database) | everything: every stage and the review page read and write it |
+| `CLOUDINARY_CLOUD_NAME=`, `CLOUDINARY_API_KEY=`, `CLOUDINARY_API_SECRET=` | the team lead (Cloudinary Console → **Settings → API Keys**) | stage 2 cover pictures and 5d place photos. Without them stage 2 still makes the audio; 5d adds nothing |
+| `GEMINI_API_KEY=` | aistudio.google.com | stage 4 only. Cleaners can leave it empty |
+
+**3. Every time you open a terminal**
 
 ```sh
 cd TvNa-Web
-source .venv/bin/activate
+git pull
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 ```
 
-This makes `python` mean the project's Python 3.12 with our exact packages (`requirements.lock.txt`), so everyone runs the same thing. Check: `which python` ends in `.venv/bin/python`.
+This makes `python` mean the project's Python 3.12 with our exact packages (`requirements.lock.txt`). Check: `which python` ends in `.venv/bin/python`. VS Code: Cmd+Shift+P → **Python: Select Interpreter** → `./.venv`.
 
 | You see | Fix |
 |---|---|
 | `command not found: python` or `No module named 'yt_dlp'` | Run `source .venv/bin/activate`, then your command again |
 
-VS Code: Cmd+Shift+P → **Python: Select Interpreter** → `./.venv`. Windows: `py -3.12 -m venv .venv`, then `.venv\Scripts\activate`.
+### Cleaners: open the review page
+
+```sh
+python review_app.py
+```
+
+Open `http://127.0.0.1:8765`. It runs on your own computer only; clips and photos are shared through the database and Cloudinary. Stop it with `Ctrl+C`.
+
+- Pick a clip in the sidebar and do its **Clean** step (see [Stage 5b](#stage-5b-team-review) for what each field means). Pick your name in **Cleaned by**.
+- Take different clips from your teammates; say in the team chat which ones. If the page says a clip "changed", someone else saved it: reload and check before saving again.
+- Before any push: `python tests/run_all.py` must say `Total: N/N passed`.
 
 ---
 
@@ -306,7 +326,7 @@ python stage1_new_clip.py "<a TikTok link about a Phnom Penh place>"   # prints 
 python stage2_get_audio.py <clip id>
 python stage3_transcribe.py <clip id>
 python stage4_extract_places.py <clip id>
-python review_app.py                                    # 5b: Clean, set the place to "verified" (or edit by hand, then run the next line)
+python review_app.py                                    # 5b–6 in the browser: Clean, Match, Photo, Publish
 python stage5b_validate_clips.py <clip id>
 python stage5c_match_places.py <clip id>                # 5c (or "Match" on the review page)
 python stage5d_add_photo.py <place id> <a photo of the place> --source "Own photo" --credit "<your name>"
@@ -515,88 +535,59 @@ data/clips/PP-002.json            ← after the team fixed it in 5b
 
 ## Stage 5b: team review
 
-**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it.
+**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it. You do it on the review page (`python review_app.py`, see [Setup](#cleaners-open-the-review-page)); the clips live in the shared dev database.
 
-### 1. Find what to review
+### 1. Find a clip
 
-```sh
-python stage5b_validate_clips.py            # every clip in the DB
-python stage5b_validate_clips.py PP-002     # or only some clips
-```
+In the sidebar, use the **Show** filters (All, Clean, Match, Photo, Publish, Rejected) and click a clip. The page opens one place at a time. You see the caption, the words spoken in the video (yellow = about this place), the flags and the form to fill. A clip leaves the list once it is published.
 
-It reads the clips from the dev DB and **changes nothing**. You'll see (real run):
+To see the list in the terminal instead (it changes nothing): `python stage5b_validate_clips.py`, or add a clip, like `python stage5b_validate_clips.py PP-002`. It shows what still needs review, what is ready, what is rejected, and any mistakes.
 
-```
-problems (0):
-to review (3):
-  PP-002.json  "Hanjan Coffee" (needs_review): fill area, google_maps_url; check flags: name_from_caption
-  PP-003.json  "Luv selfie booth" (needs_review): fill area, google_maps_url; check flags: name_from_caption
-  PP-004.json  "Wat Botum Park" (needs_review): fill area; check flags: name_from_caption
-ready (2): verified, no problems
-  PP-005.json  "Beans Barley"
-  PP-007.json  "Beans Barley"
-rejected (0), not at stage 4 yet (1 clip)
-Next: python stage5c_match_places.py data/clips/*.json
-```
+### 2. What the status and flags mean
 
-- **to review:** nobody approved it yet; it says what to fill and which flags to check.
-- **ready:** `verified` with no mistakes; 5c will give it a `place_id`.
-- **problems:** mistakes to fix (step 4).
+Each place has a **status**:
 
-### 2. In each place, these fields tell you what to do
-
-| Field | What it tells you |
+| Status | In simple words |
 |---|---|
-| `verification_status` | `needs_review`: something is missing or uncertain. `auto_added`: looks complete, but still check it (it is **not** published yet). `rejected`: no name or only a tag; skip unless it's really a place |
-| `missing_fields` | which of `place_name`, `area`, `speaker_opinion` is empty. **Fill these** |
-| `flags` | what to double-check (table below) |
-| `google_maps_url` | always empty after stage 4. **You find it** |
+| `needs_review` | Something is missing or not sure. Please check it |
+| `auto_added` | Looks complete, but please still check it. It is **not** on the website yet |
+| `verified` | A person checked it. It goes on to Match |
+| `rejected` | Not a place for the website. The page asks you to write why. Find these under **Rejected** |
 
-| Flag | Check |
+A **flag** is a yellow warning on the page: "please double-check this". It does not mean the place is wrong.
+
+| Flag | What to do |
 |---|---|
-| `name_from_caption` | the name is written in the caption but not said. Is it the place shown, not a sponsor? |
-| `asr_spelling_or_uncertain_name` | the spelling may be misheard. Check on Google Maps |
-| `area_not_in_areas_list` | Gemini gave a place that isn't a district (moved to `area_description`). Pick the district |
-| `low_confidence_field` | `category`, `price_range` or `area` may be wrong |
-| `evidence_not_found_in_transcript` | Gemini's quote isn't in the transcript or caption. It may be made up |
-| `no_valid_segment_ids` | Gemini pointed to sentences that don't exist. Check the transcript |
-| `no_place_name`, `name_is_tag` | already `rejected`. Fix only if it really is a place |
+| `name_from_caption` | The name is only in the caption, nobody says it. Check it is the place in the video, not an advert |
+| `asr_spelling_or_uncertain_name` | The name may be spelled wrong (the computer heard it). Search it on Google Maps |
+| `area_not_in_areas_list` | The area is not one of our districts. Pick the right district |
+| `low_confidence_field` | The type, price or district may be wrong. Check them |
+| `evidence_not_found_in_transcript` | The sentence Gemini quoted is not in the video text. It may be made up. Check |
+| `no_valid_segment_ids` | Gemini pointed to a part of the video text that does not exist. Check the text |
+| `no_place_name`, `name_is_tag` | No real name, or the name is only a hashtag. Already rejected. Change it only if it really is a place |
 
-### 3. Fix it (watch the video, read the caption)
+### 3. Clean one place (watch the video, read the caption)
 
-1. **Name:** is `place_name` right? If a name in `place_name_alt` is better, swap them. Keep the wrong spelling in `place_name_alt` (it helps match future clips). This becomes the website name.
-2. **Google Maps:** search the place, check name and photos, copy the Share link into `google_maps_url`.
-3. **District:** from the Maps address, write it in `area` as text, spelled exactly as in `data/reference/areas.json`, e.g. `"Chamkar Mon"` (not a list). One district per place for now (branches: Capstone 2). A neighborhood like "BKK1" or "Toul Tompoung" is not a district; it stays in `area_description`.
-4. **Other missing fields:** fill only what the video or caption says. Unknown stays `null`.
-5. **Sign it:** your name in `cleaned_by`, a short note in `cleaner_note` (e.g. "district from Google Maps").
-6. **Status:** `"verified"` (correct, goes to the website) or `"rejected"` (not a place, not in Phnom Penh, or wrong).
+Fields marked `*` must be filled before you can click Verify.
 
-**Same place, other names.** Creators often call one place by different names (English or Khmer, other spellings). Gemini doesn't know the names we already have (planned for Capstone 2), so **you** link them:
-- **The Maps link links the names.** 5c checks the Google Maps link first. Copy the Share link of the **right** place (for a branch, the branch in the video), and two creators' names for it match even if they look nothing alike, e.g. an English name in one clip and a Khmer name in another. Check the name, photos and address on Maps before you copy: a wrong link joins the clip to the wrong place (if that link is already in a place file) or makes a second, duplicate place.
-- **Is it already in `data/places/`?** Search it for the name, the other names and the link, e.g. `grep -il "hanjan" data/places/*.json`. If it's there, check it is the same shop.
-- **Keep every other name.** Add each name said, written or shown in this video (Khmer name, English name, the sign, another spelling) to `place_name_alt`. If the video only says the Khmer name but the caption, the sign or Google Maps shows the English one (or the other way round), add that one too. 5c can't match a Khmer name with an English one by letters, so these names and the Maps link are the only way they connect.
-- **After 5c:** decide every **unclear** place, and check that each **matched** place really is the same shop (see "What you do" in Stage 5c).
+1. **Name** `*`: type the right spelling, or click **Use "…"** on a better name. The old spelling is kept as another name, so we can match it later.
+2. **Google Maps link** `*`: search the place on Google Maps. Check the name, photos and address. Click Share and paste the link.
+3. **District** `*`: find it in the Maps address. Use the same spelling as the list on the page. A neighbourhood like "BKK1" or "Toul Tompoung" is not a district. One district per place for now.
+4. **Other fields** (type, price, opinion…): fill them only if the video or caption says it. If you don't know, leave it empty.
+5. **Other names:** add every name you hear, read or see for this place (Khmer, English, the shop sign, another spelling). The computer cannot tell that a Khmer name and an English name are the same shop, so these names and the Maps link are how we connect them.
+6. **Same place?** If the page shows a similar place we already have, check it is the same shop. Then click **Use its Maps link**. A wrong link joins your clip to the wrong place.
+7. **Your name** `*` (pick it first) and a short note, for example "district from Google Maps".
+8. **Decide:**
+   - **Verify:** everything with `*` is filled and you checked it. If the button is grey, a `*` field is still empty.
+   - **Hold back:** you could not find the place yet. Write what you tried in the note. It stays out of the website for now.
+   - **Reject:** not a place, not in Phnom Penh, or wrong. You must write why.
+   - **Save:** keep your work and decide later.
 
-Can't find the place on Maps? Leave `area` and `google_maps_url` as `null`, write what you tried in `cleaner_note`, and **keep the status `needs_review`** (held back, not on the website; someone can try again later).
+If the page says the clip "changed since you opened it", someone else saved it. Click **Reload this clip** and do your change again.
 
 ### 4. Check your work
 
-Run `python stage5b_validate_clips.py` again. It catches the easy mistakes of editing by hand:
-
-```
-problems (1):
-  PP-005.json  "Beans Barley"
-    - verification_status "verfied" is not a status (use rejected, needs_review, auto_added, verified). Did you mean "verified"?
-    - notes: write null, not "nothing"
-    - area "7 Makara" is not one of the 14 districts in data/reference/areas.json. Write it exactly as there. Did you mean "Prampi Makara"?
-    - missing_fields [] doesn't match completeness 0.67. Don't edit these two: they record what stage 4 found (see data/gemini_answers/)
-```
-
-It also catches: `area` written as a list instead of one district as text, a number where text belongs (`price_range: 5` → write `"5"`), a category not in the list, a link that isn't Google Maps, a `verified` place with no district, Maps link or `cleaned_by`, a held-back place with no `cleaner_note`, and a broken JSON file (a missing comma or quote).
-
-**Done =** `problems (0)`, and every place is `ready` (verified), `rejected`, or held back with a note. Then commit, push, and run 5c.
-
-Example, PP-002: `missing_fields: ["area"]` → find "Hanjan Coffee" on Maps → write its district in `area` and the link in `google_maps_url` → `name_from_caption`: check the video really shows Hanjan Coffee → `cleaned_by`, `"verified"`.
+When your clips are done, run `python stage5b_validate_clips.py`. It should say `problems (0)`. Every place should be ready (verified), rejected, or held back with a note. Next step: **Match** on the same page.
 
 ---
 
@@ -671,21 +662,25 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 ## The team's flow
 
 ```
-4 ─► 5b CLEAN (your clips) ─► push ─► 5c MATCH (one person at a time) ─► push ─► 5d PHOTOS (new places only) ─► push ─► 6
+4 ─► Clean (5b) ─► Match (5c) ─► Photo (5d) ─► Publish (6)
 ```
 
-1. **Split the clips** in ranges of whole tens, e.g. A: `PP-001`–`PP-039`, B: `PP-040`–`PP-079`. You clean and match only your range, so two people never edit the same clip file. Your range as a command: A = `data/clips/PP-00?.json data/clips/PP-0[1-3]?.json`, B = `data/clips/PP-0[4-7]?.json`.
-2. **5b, clean:** review your clips (see [Stage 5b](#stage-5b-team-review)). No photos yet. `stage5b_validate_clips.py` must say `problems (0)`. Commit and push.
-3. **5c, match:** say in the team chat that you start, `git pull`, run 5c on **your range only** (`python stage5c_match_places.py data/clips/PP-0[4-7]?.json`), decide every **unclear** place, commit and push. Then the next person. (One at a time, see [How `place_id` works](#how-place_id-works).)
-4. **5d, photos:** 5c's report lists your **new** places: those are yours to photograph. `stage5d_check_photos.py` lists every place that still needs photos; older places (e.g. Beans Barley, made before 5d) are there too, so agree in the team chat who takes them. The photos are saved in the shared DB; nothing to commit.
-5. **6, final dataset:** one person runs it after everyone has pushed. A verified place with no photo is left out until it gets one.
+Everything after stage 4 is done on the review page, one clip at a time, in this order. Clips, places and photos live in the shared dev database and Cloudinary: **no git step** for them.
+
+1. **Split the clips:** agree in the team chat who takes which clips (use the sidebar filters). Two people on one clip: the second save gets a "changed" message, so reload and check.
+2. **Clean (5b):** verify, hold back or reject each place (see [Stage 5b](#stage-5b-team-review)).
+3. **Match (5c):** give each verified place a place id: pick the same place from the place files, or make a **New place**. Say in the team chat before you start; **one person at a time** (see [How `place_id` works](#how-place_id-works)).
+4. **Photo (5d):** add 1 to 5 photos for each new place, with a source and a credit. A verified place with no photo is left out until it gets one.
+5. **Publish (6):** builds the whole website dataset and writes `data/results/final_dataset.json`. One person at a time, after everyone is done. Safe to run again.
+
+The terminal commands in [How to run](#how-to-run) do the same steps for many clips at once.
 
 ---
 
 ## Team rules
 
 **Collecting**
-- `git pull` before stage 1, and push your new clips soon. Each computer picks the next free `PP-` number, so two people at the same time can get the same number.
+- New clips go straight into the shared dev database: no git step. Say in the team chat when you add a batch.
 - Collect with `--from-file … --check-only` first. Only new videos go on to stages 2–4.
 
 **Data**
