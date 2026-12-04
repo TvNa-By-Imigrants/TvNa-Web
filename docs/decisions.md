@@ -11,7 +11,16 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - Required secrets (`POSTGRES_PASSWORD`, `TVNA_ALLOWED_HOSTS`) have no fallback; Compose refuses to start without them. Template: `.env.production.example`; `.gitignore` keeps `.env.*` secrets out of git and tracks the two example files.
 - `TVNA_ALLOWED_HOSTS` (comma-separated) adds the public hostname to the Host and Origin checks; Origin must be `https://` for those hosts. Local hosts behave as before.
 
-**Not done (open):** sign-in for the review app (needs a team decision: VPN or proxy authentication, or an app login), a restricted database role for the app, a migration process, and automated backups.
+**Not done (open):** a restricted database role for the app, a migration process, and automated backups.
+
+## 2026-12-04: Public exposure at tvnaresearch.me without sign-in (accepted risk)
+
+**Decision:**
+- The review app is served publicly at `https://tvnaresearch.me` through Dokploy's proxy with `TVNA_ALLOWED_HOSTS=tvnaresearch.me`. No ports are published to the host.
+- No sign-in is added for now. Anyone with the URL can read and change review data, and trigger the pipeline and publish endpoints. This is an accepted risk; revisit before the team's data depends on it.
+- Stage 6 output goes to the `results-data` named volume (`/app/data/results`), owned by the app user via the Dockerfile, so publishing works without host permission setup.
+
+**Consequences:** a `docker cp` is needed to copy `final_dataset.json` out of the volume.
 
 ## 2026-12-04: Local Compose Postgres for development and tests
 

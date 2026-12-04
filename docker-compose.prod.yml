@@ -5,7 +5,7 @@
 #
 # Nothing is published to the host: the app is exposed on the internal network for the Dokploy proxy
 # (HTTPS and the production hostname), and the database is reachable only by the app.
-# Access control is NOT in the app yet: protect the hostname (VPN or proxy authentication) before use.
+# The review app has NO sign-in yet: anyone who can reach TVNA_ALLOWED_HOSTS can change review data.
 
 name: tvna-web-prod
 
@@ -52,7 +52,7 @@ services:
     expose:
       - '8765'
     volumes:
-      - ./data/results:/app/data/results
+      - results-data:/app/data/results
     depends_on:
       db:
         condition: service_healthy
@@ -74,3 +74,4 @@ services:
 
 volumes:
   db-data:
+  results-data:

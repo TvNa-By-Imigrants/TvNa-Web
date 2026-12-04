@@ -20,6 +20,9 @@ RUN python -m pip install --no-cache-dir -r requirements.lock.txt
 
 COPY --chown=${APP_UID}:${APP_GID} . .
 
+# Owned by the app user so the production named volume starts writable.
+RUN install -d -o "${APP_UID}" -g "${APP_GID}" /app/data/results
+
 USER ${APP_UID}:${APP_GID}
 
 EXPOSE 8765

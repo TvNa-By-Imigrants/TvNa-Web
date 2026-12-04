@@ -304,19 +304,18 @@ Each workstation gets its own persistent Compose database. It starts with the sc
 
 ### Production (VPS, Dokploy)
 
-`docker-compose.prod.yml` mirrors TvNa-Prototype's production file. Nothing is published to the host: the app is exposed on the internal network for the Dokploy proxy, and the database is reachable only by the app.
+`docker-compose.prod.yml` mirrors TvNa-Prototype's production file. Nothing is published to the host: the app is exposed on the internal network for the Dokploy proxy, and the database is reachable only by the app. The published dataset is kept in the `results-data` named volume.
 
-1. Copy `.env.production.example` to `.env.production` on the server (or enter the values in Dokploy). Fill every `REQUIRED` value; Compose refuses to start without them. Use a long random database password with letters and digits only.
-2. Set `TVNA_ALLOWED_HOSTS` to the public hostname (for example `review.example.com`). The app accepts requests only for that host and this machine's localhost.
-3. Start:
+1. In Dokploy, set Compose Path to `./docker-compose.prod.yml` and enter the variables from `.env.production.example` in Environment (or copy it to `.env.production` on the server). Fill every `REQUIRED` value; Compose refuses to start without them. Use a long random database password with letters and digits only.
+2. Set `TVNA_ALLOWED_HOSTS=tvnaresearch.me`. The app accepts Host and Origin headers for that host (over HTTPS) and for localhost.
+3. Point DNS for `tvnaresearch.me` at the VPS, then route the hostname to the `app` service on port 8765 with HTTPS (Let's Encrypt) in Dokploy. Allow inbound ports 80 and 443.
+4. Start with Dokploy's deploy, or on the server:
 
    ```sh
    docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
    ```
 
-4. Route the hostname to the `app` service on port 8765 with HTTPS in Dokploy.
-
-**Not yet in place:** the review app has no sign-in. Before the hostname is used, restrict it to the team (VPN, or authentication at the Dokploy proxy). Anyone who can reach the hostname can change review data. Also still open: a migration process for later schema changes (the SQL files run only on a new database volume), and automated backups.
+**Public with no sign-in (accepted decision):** the review app has no login, so anyone who finds `tvnaresearch.me` can read the review data and change it through the API, and can trigger the Gemini and Cloudinary pipeline screens and the publish step. Host and Origin checks do not stop this. Still open: a migration process for later schema changes (the SQL files run only on a new database volume), automated backups, and a restricted database role for the app.
 
 - Pick a clip in the sidebar and do its **Clean** step (see [Stage 5b](#stage-5b-team-review) for what each field means). Pick your name in **Cleaned by**.
 - Take different clips from your teammates; say in the team chat which ones. If the page says a clip "changed", someone else saved it: reload and check before saving again.
