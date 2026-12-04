@@ -418,3 +418,9 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 **Decision:** the 600 px minimum on each side is removed from photo checks. Other checks stay (20 MB, 5 per place, no duplicates, 1200 px JPG without EXIF).
 
 **Why:** the team could not find large photos on Google Maps, and the check blocked every small one. A small photo may look blurry on the site.
+
+## 2026-12-04: A clip stays open through all review steps
+
+**Decision:** after each step the review page shows the same clip's next step (Clean → Match → Photo → Publish). It moves to the next clip only after Publish, or when every place of the clip is rejected.
+
+**Why:** jumping to a new clip after Clean hid the Match step of the clip just cleaned.

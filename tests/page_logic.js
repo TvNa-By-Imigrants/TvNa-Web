@@ -75,4 +75,48 @@ out["a real clip id in the address opens that clip"] = run("parseHash()") === "P
 context.location.hash = "#PP-ABC";
 out["a bad clip id in the address is ignored"] = run("parseHash()") === null;
 
-console.log(JSON.stringify(out));
+// a clip whose places are all rejected: its own step, shown only under "all" and "rejected"
+context.rej = { clip_id: "PP-r", places: [P(1, "rejected"), P(2, "rejected")] };
+context.mixed = { clip_id: "PP-m", places: [P(1, "rejected"), P(2, "to_review")] };
+context.live = { clip_id: "PP-l", places: [P(1, "to_review")] };
+out["every place rejected: the clip's step is rejected"] = run("clipStep(rej)") === "rejected";
+out["one rejected and one still to clean: the clip is still clean"] = run("clipStep(mixed)") === "clean";
+out["no places: not rejected"] = run('clipStep({ clip_id: "PP-e", places: [] })') === "done";
+run("state.clips = [rej, live]; state.showDone = false");
+const shown = (f) => run(`state.filter = "${f}"; visibleClips().map((c) => c.clip_id)`);
+out["filter all shows the rejected clip too"] = same(shown("all"), ["PP-r", "PP-l"]);
+out["filter rejected shows only the rejected clip"] = same(shown("rejected"), ["PP-r"]);
+out["filter clean does not show the rejected clip"] = same(shown("clean"), ["PP-l"]);
+out["counts: rejected 1, clean 1, all 2"] = same(
+  run("(({ all, clean, rejected }) => ({ all, clean, rejected }))(stepCounts())"), { all: 2, clean: 1, rejected: 1 });
+
+// saving a Clean decision with a fake server: the clip stays open for its next place / step, and moves on only when it is rejected or done
+const fakeSave = async (groups, saveNumber, kind, others = ["PP-z"]) => {
+  const calls = [];
+  const server = { clip_id: "PP-s", places: groups.map((g, i) => P(i + 1, g)) };
+  const group = { verify: "ready", reject: "rejected" }[kind];
+  context.fake = {
+    api: async () => { server.places.find((p) => p.number === saveNumber).group = group; return { saved: true, place: { verification_status: kind } }; },
+    loadList: async () => { context.fakeClips = [JSON.parse(JSON.stringify(server)), ...others.map((id) => ({ clip_id: id, places: [P(1, "to_review")] }))]; run("state.clips = fakeClips"); },
+    openClip: async (id, again) => calls.push(["open", id, again]),
+    goClip: (id) => calls.push(["go", id]),
+  };
+  run(`api = fake.api; loadList = fake.loadList; openClip = fake.openClip; goClip = fake.goClip;
+       t = (key) => key; decision = () => ({ changes: {} }); changedFields = () => ({}); showMessage = () => {}; formChanged = () => {};
+       state.clips = []; state.filter = "all"; state.showDone = false; state.busy = false; state.flash = null;
+       state.form = { version: 1 }; state.openClip = "PP-s"; state.openPlace = { clipId: "PP-s", number: ${saveNumber} }`);
+  try { await run('save("x")'); } catch (e) { calls.push(["error", String(e)]); }
+  return calls;
+};
+const stays = (c) => same(c, [["open", "PP-s", true]]);
+const moves = (c) => same(c, [["go", "PP-z"]]);
+(async () => {
+  out["two places: verify place 1 -> stays on the clip (place 2 still to clean)"] = stays(await fakeSave(["to_review", "to_review"], 1, "verify"));
+  out["two places: verify place 2 (last) -> stays on the clip, now at match"] = stays(await fakeSave(["ready", "to_review"], 2, "verify"));
+  out["two places: verify 1, reject 2 -> stays on the clip (place 1 goes to match)"] = stays(await fakeSave(["ready", "to_review"], 2, "reject"));
+  out["two places: reject 1 -> stays on the clip (place 2 still to clean)"] = stays(await fakeSave(["to_review", "to_review"], 1, "reject"));
+  out["two places: reject 1 then reject 2 -> every place rejected, moves to the next clip"] = moves(await fakeSave(["rejected", "to_review"], 2, "reject"));
+  out["one place: reject -> moves to the next clip"] = moves(await fakeSave(["to_review"], 1, "reject"));
+  out["one place: verify -> stays on the clip (match)"] = stays(await fakeSave(["to_review"], 1, "verify"));
+  console.log(JSON.stringify(out));
+})();

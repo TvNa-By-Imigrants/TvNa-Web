@@ -284,6 +284,8 @@ button.danger { color: var(--bad); border-color: rgba(255, 90, 95, 0.4); }
 .badge-photo { background: var(--photo-bg); color: var(--photo); }
 .badge-publish { background: var(--ok-bg); color: var(--ok); }
 .badge-done { background: var(--fill); color: var(--muted); }
+.badge-rejected { background: var(--bad-bg); color: var(--bad); }
+
 
 /* sidebar: one row per clip (combined page) */
 .leg { margin: 0 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
