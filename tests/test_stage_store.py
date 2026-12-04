@@ -58,7 +58,7 @@ def full_clip():
     clip["stt"].update(tool="gemini", model="m", settings="s", transcript="hello")
     clip["extraction"] = {"method": "llm", "model": "m2", "prompt_version": "v5"}
     one = template("tvna_clip_place_template.json")
-    one.update(place_id="tvna_p_bbb", place_name="Tea Kingdom", place_name_alt=["TK"], category="cafe",
+    one.update(place_id="tvna_p_bbb", place_name="Tea Kingdom", place_name_alt=["TK"], category=["cafe", "bar"],
                area="Chamkar Mon", speaker_opinion="nice", menu_items=["tea"], completeness=0.67,
                missing_fields=["area_description"], verification_status="verified", cleaned_by="Titi",
                confidence={"place_name": "high"}, missing_reasons={"price_range": "not mentioned"},

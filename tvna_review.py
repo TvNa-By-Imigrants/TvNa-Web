@@ -1,5 +1,6 @@
 """What the team does by hand, with the same rules for the commands and the review page:
 - 5b: save a person's review of one place in a clip (only review fields; checked like stage5b_validate_clips.py);
+- 6: a saved edit also updates the place record for the fields the website shares (sync_place);
 - 5d: the photo rules (1 to 5 photos; the actions are in tvna_photos.py).
 Every message the team sees is in review/texts_en.json."""
 import functools
@@ -14,13 +15,16 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from stage5b_validate_clips import PLACEHOLDERS, check_place
+from stage5c_match_places import add_aliases
 from tvna_common import (
     BASE_DIR,
     CATEGORIES,
     IMAGE_MAX_BYTES,
     USER_AGENT,
+    category_list,
     load_json,
     match_district,
+    name_key,
     norm,
     text_or_none,
 )
@@ -158,7 +162,7 @@ def photo_problems(place: dict) -> Tuple[Optional[int], List[str]]:
 
 # --- 5b: a person's review of one place in a clip file ---
 
-REVIEW_TEXT = ["place_name", "sub_category", "price_range", "area_description", "google_maps_url", "opening_hours",
+REVIEW_TEXT = ["place_name", "price_range", "area_description", "google_maps_url", "opening_hours",
                "speaker_opinion", "cleaned_by", "cleaner_note", "notes"]
 REVIEW_LISTS = {"place_name_alt": [], "menu_items": None}  # the value saved when the list is empty (as the template)
 PERSON_STATUSES = ["verified", "needs_review", "rejected"]  # auto_added is stage 4's label only
@@ -184,6 +188,19 @@ def as_text_or_none(value) -> Optional[str]:
     return None if value is None or value.lower() in PLACEHOLDERS else value
 
 
+def clean_categories(value) -> Optional[List[str]]:
+    """A category list from a list or one old text: blanks, placeholders and repeats dropped, each from CATEGORIES;
+    empty -> null."""
+    items = category_list(value)
+    if not all(isinstance(v, str) for v in items):
+        raise ReviewError(text("review.bad_category", value=show(value)))
+    kept = list(dict.fromkeys(filter(None, map(as_text_or_none, items))))
+    for item in kept:
+        if item not in CATEGORIES:
+            raise ReviewError(text("review.bad_category", value=show(item)))
+    return kept or None
+
+
 def clean_review_value(key: str, value, areas: List[dict]):
     """The value as it is saved: text trimmed, empty -> null, lists without blanks or repeats, choices checked."""
     if key in REVIEW_TEXT:
@@ -206,9 +223,7 @@ def clean_review_value(key: str, value, areas: List[dict]):
             raise ReviewError(text("review.bad_area", value=show(value)))
         return district
     if key == "category":
-        if choice is not None and choice not in CATEGORIES:
-            raise ReviewError(text("review.bad_category", value=show(value)))
-        return choice
+        return clean_categories(value)
     if key == "verification_status":
         if choice not in PERSON_STATUSES:
             raise ReviewError(text("review.bad_status", value=show(value), statuses=", ".join(PERSON_STATUSES)))
@@ -246,3 +261,29 @@ def save_review(store, clip: dict, number: int, changes: dict, areas: List[dict]
     places[number - 1] = new
     store.save(clip)
     return {"version": clip_version(clip), "place": new, "problems": problems, "saved": True}
+
+
+# --- 6: the fields the website takes from the place record, not from the clip ---
+
+def sync_place(server, place_id: str, place: dict) -> bool:
+    """Copy place_name, google_maps_url and area from a saved clip place onto its place record, so an edit made in
+    a published clip reaches the website (stage 6 reads them from the place). A changed name keeps the old one in
+    aliases, so matching still works. Nothing is written when none of the three changed. Returns True when saved."""
+    entry = server.places.get(place_id)
+    if not isinstance(entry, dict):
+        return False
+    changed = False
+    name, old = text_or_none(place.get("place_name")), text_or_none(entry.get("place_name"))
+    if name and name != old:
+        if old and name_key(old) != name_key(name):
+            add_aliases(entry, [old])
+        entry["place_name"] = name
+        changed = True
+    for key in ("google_maps_url", "area"):
+        value = text_or_none(place.get(key))
+        if value != entry.get(key):
+            entry[key] = value
+            changed = True
+    if changed:
+        server.places.save(entry)
+    return changed

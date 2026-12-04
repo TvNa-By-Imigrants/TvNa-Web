@@ -120,8 +120,8 @@ write_places([
 clip("PP-001", [place(place_id="tvna_p_0001", area=["tuol kouk", "Toul Kork"], price_range="$1-3"),
                 place(place_id="tvna_p_0001", speaker_opinion="")])
 clip("PP-002", [place(place_id="tvna_p_0001", speaker_opinion=None)], creator="")
-clip("PP-003", [place(place_id="tvna_p_0002", place_name="Brown Coffee", speaker_opinion=MISSING)], creator=None)
-clip("PP-004", [place(place_id="tvna_p_0003", place_name="Luv selfie booth", speaker_opinion="")], creator=MISSING)
+clip("PP-003", [place(place_id="tvna_p_0002", place_name="Brown Coffee", speaker_opinion=MISSING, category=None)], creator=None)
+clip("PP-004", [place(place_id="tvna_p_0003", place_name="Luv selfie booth", speaker_opinion="", category=["cafe", "bar", "cafe"])], creator=MISSING)
 clip("PP-005", [place(place_id=None), place(place_id=""), place(place_id=MISSING), place(place_id="tvna_p_9999"),
                 place(place_id="tvna_p_0002", verification_status="rejected")])
 # fields and source: null / "" / missing (stage 4 or stage 1 not run yet)
@@ -163,6 +163,10 @@ check("9 lists: values from every clip, no repeats; area is one real district, n
       r1.get("price_range") == ["$1-3"] and r1.get("category") == ["cafe"] and r1.get("area") == "Tuol Kouk"
       and r2.get("area", "x") is None and r3.get("area", "x") is None
       and "area 'Toul Kork' is not a district" in out and "more than one district" not in out, (r1, r2, r3, out))
+
+check("9 category: old text = one item, a list is merged without repeats, null -> []",
+      r1.get("category") == ["cafe"] and r3.get("category") == ["cafe", "bar"] and r2.get("category") == [],
+      (r1.get("category"), r2.get("category"), r3.get("category")))
 
 # D. one name per place on the website
 template = load(PIPE / "templates/tvna_final_dataset_template.json")[0]
@@ -486,6 +490,28 @@ check("C5 database error: says so, exit 1, file not changed, no crash",
       and OUT.read_bytes() == raw_out, out)
 check("C6 no stage 6 command asks for a file path or --places-dir any more",
       "--places-dir" not in s6.__doc__ and "data/clips" not in s6.__doc__ and "*.json" not in s6.__doc__)
+
+# E. build_records: the join on its own, so the review page can preview it without writing the dataset
+for f in CLIPS.glob("*.json"):
+    f.unlink()
+write_places([{"place_id": "tvna_p_0001", "place_name": "Tea Kingdom", "area": "Chamkar Mon"},
+              {"place_id": "tvna_p_0002", "place_name": "Brown Coffee", "area": None, "photos": []}])
+clip("PP-961", [place(place_id="tvna_p_0001", price_range="$1-3"),
+                place(place_id="tvna_p_0002", place_name="Brown Coffee")])
+code, out = run()
+data = load(OUT) if OUT.exists() else []
+clips = FakeClipStore().all()
+places = {e["place_id"]: e for e in FakePlaceStore(None).all()}
+areas = s6.load_areas(PIPE / "data/reference/areas.json")
+before = OUT.read_bytes() if OUT.exists() else b""
+records, warnings, no_photo = s6.build_records(clips, places, areas)
+check("E1 build_records gives the same records build wrote, and writes nothing",
+      code == 0 and records == data and OUT.read_bytes() == before, (records, data))
+check("E2 build_records twice: same records, warnings and no_photo",
+      s6.build_records(clips, places, areas) == (records, warnings, no_photo))
+check("E3 build_records reports the photo-less places separately; build adds the summary line",
+      "tvna_p_0002" in no_photo and "1 verified place left out for photos (above)" in out
+      and not any("left out for photos (above)" in w for w in warnings), (no_photo, warnings, out))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

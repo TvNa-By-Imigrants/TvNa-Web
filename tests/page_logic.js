@@ -42,6 +42,10 @@ out["one place published, the other not matched: the clip is at match, and only 
   run("clipStep(clipHalf2)") === "match" && same(run("placesAt(clipHalf2, 'match').map(p => p.number)"), [2]);
 context.clipD = { clip_id: "PP-d", places: [P(1, "rejected"), P(2, "ready", { place_id: ID, photo_count: 1, published: true })] };
 out["every place published or rejected: the clip is done"] = run("clipStep(clipD)") === "done";
+out["a done clip opens the edit form only when Show done is on"] =
+  run("state.showDone = false; editMode(clipD)") === false
+  && run("state.showDone = true; editMode(clipD)") === true
+  && run("state.showDone = true; editMode(clipA)") === false;
 out["a place with place_id 'new' still waits for match"] = run(`placeStep(P(1, "ready", { place_id: "new" }))`) === "match";
 out["a clip stage 4 has not run on (no places list): step is clean"] = run("clipStep({ clip_id: 'PP-e', places: null })") === "clean";
 
@@ -90,6 +94,16 @@ out["filter clean does not show the rejected clip"] = same(shown("clean"), ["PP-
 out["counts: rejected 1, clean 1, all 2"] = same(
   run("(({ all, clean, rejected }) => ({ all, clean, rejected }))(stepCounts())"), { all: 2, clean: 1, rejected: 1 });
 
+// the new form fields: an empty list is null (not []), menu lines are trimmed, categories keep their order
+out["empty menu -> null; menu lines trimmed"] =
+  same(run('listOrNull("")'), null) && same(run('listOrNull(" milk tea \\n\\n cake ")'), ["milk tea", "cake"]);
+out["no category ticked -> null; ticked categories kept in order"] =
+  same(run("categoryOrNull([])"), null) && same(run('categoryOrNull(["cafe", "bar"])'), ["cafe", "bar"]);
+run('state.initial = { place_name: "A", category: null, menu_items: null, price_range: null }; '
+  + 'formValues = () => ({ place_name: "A", category: ["cafe"], menu_items: ["milk tea", "cake"], price_range: null })');
+out["changedFields sends only the changed new fields (category list, menu lines; empty stays out)"] =
+  same(run("changedFields()"), { category: ["cafe"], menu_items: ["milk tea", "cake"] });
+
 // saving a Clean decision with a fake server: the clip stays open for its next place / step, and moves on only when it is rejected or done
 const fakeSave = async (groups, saveNumber, kind, others = ["PP-z"]) => {
   const calls = [];
@@ -118,5 +132,71 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   out["two places: reject 1 then reject 2 -> every place rejected, moves to the next clip"] = moves(await fakeSave(["rejected", "to_review"], 2, "reject"));
   out["one place: reject -> moves to the next clip"] = moves(await fakeSave(["to_review"], 1, "reject"));
   out["one place: verify -> stays on the clip (match)"] = stays(await fakeSave(["to_review"], 1, "verify"));
+
+  // edit mode publishSaved / saveAndPublish: retry on failure or left-out, reload on 409 save
+  const runPublish = async (publishOk, clipPublished) => {
+    const msgs = [];
+    context.fakePub = {
+      api: async () => ({ ok: publishOk, error: publishOk ? null : "boom" }),
+      loadList: async () => { context.pubClips = [{ clip_id: "PP-p", places: [P(1, "ready", { place_id: ID, photo_count: 1, published: clipPublished })] }]; run("state.clips = pubClips"); },
+      editMessage: (text, kind, retry) => msgs.push([text, kind, retry]),
+    };
+    run(`api = fakePub.api; loadList = fakePub.loadList; editMessage = fakePub.editMessage;
+         state.openClip = "PP-p"; state.flash = null;`);
+    const ok = await run("publishSaved()");
+    return { ok, msgs, flash: run("state.flash") };
+  };
+  const pubOk = await runPublish(true, true);
+  out["publishSaved: rebuilt and published -> true, flash set"] = pubOk.ok === true && pubOk.flash && pubOk.flash.text === "page.saved_published";
+  const pubFail = await runPublish(false, true);
+  out["publishSaved: build fails -> false, retry shown, no flash"] = pubFail.ok === false && same(pubFail.msgs, [["page.publish_not_rebuilt", "error", true]]) && pubFail.flash === null;
+  const pubLeft = await runPublish(true, false);
+  out["publishSaved: clip left out -> false, retry shown, no flash"] = pubLeft.ok === false && same(pubLeft.msgs, [["page.publish_not_rebuilt", "error", true]]) && pubLeft.flash === null;
+
+  const shown409 = [];
+  const edit409 = [];
+  context.fake409 = {
+    api: async () => { const e = new Error("changed"); e.status = 409; throw e; },
+    showMessage: (text, kind, reload) => shown409.push([text, kind, reload]),
+    editMessage: (text, kind, retry) => edit409.push([text, kind, retry]),
+  };
+  run(`api = fake409.api; showMessage = fake409.showMessage; editMessage = fake409.editMessage;
+       state.busy = false; state.openClip = "PP-p"; state.openPlace = { clipId: "PP-p", number: 1 }; state.clipData = { version: "v1" };`);
+  await run("saveAndPublish()");
+  out["saveAndPublish: 409 on save shows Reload button, not Retry publish"] =
+    same(shown409, [["page.not_saved", "error", true]]) && same(edit409.map((m) => m[0]), ["page.saving"]);
+
+  // reopenPlace (Publish -> Edit -> Clean) clears state.busy before opening Clean so Verify is enabled, and Verify returns to Publish
+  let reopenBusy = null;
+  context.fakeReopen = {
+    api: async () => ({ saved: true, version: "v2" }),
+    loadList: async () => {},
+    openClip: async () => { reopenBusy = run("state.busy"); },
+  };
+  run(`api = fakeReopen.api; loadList = fakeReopen.loadList; openClip = fakeReopen.openClip;
+       state.busy = false; state.openClip = "PP-p"; state.clipData = { version: "v1" };`);
+  await run(`reopenPlace(1, { hidden: false, textContent: "" })`);
+  out["reopenPlace: clears state.busy before openClip so Verify is enabled"] = reopenBusy === false;
+
+  const returnCalls = [];
+  const serverReopened = { clip_id: "PP-p", places: [P(1, "to_review", { place_id: ID, photo_count: 1 })] };
+  context.fakeBack = {
+    api: async () => { serverReopened.places[0].group = "ready"; return { saved: true, place: { verification_status: "verified" } }; },
+    loadList: async () => { context.backClips = [JSON.parse(JSON.stringify(serverReopened))]; run("state.clips = backClips"); },
+    openClip: async (id, again) => returnCalls.push(["open", id, again]),
+  };
+  run(`api = fakeBack.api; loadList = fakeBack.loadList; openClip = fakeBack.openClip;
+       decision = () => ({ changes: { verification_status: "verified" } }); changedFields = () => ({});
+       showMessage = () => {}; formChanged = () => {};
+       state.busy = false; state.form = { version: "v2" }; state.openClip = "PP-p"; state.openPlace = { clipId: "PP-p", number: 1 };`);
+  await run(`save("verify")`);
+  out["reopened place verified again -> stays on clip and returns to publish"] =
+    same(returnCalls, [["open", "PP-p", true]]) && run(`clipStep(state.clips[0])`) === "publish";
+
+  // looking back: only places that already passed the step, never rejected ones
+  context.clipV = { clip_id: "PP-v", places: [P(1, "ready", { place_id: ID }), P(2, "ready"), P(3, "rejected"), P(4, "to_review")] };
+  out["look back at clean: places past it (1 and 2), not the rejected one"] = same(run("placesPast(clipV, 'clean').map(p => p.number)"), [1, 2]);
+  out["look back at match: only place 1 is past it"] = same(run("placesPast(clipV, 'match').map(p => p.number)"), [1]);
+
   console.log(JSON.stringify(out));
 })();

@@ -58,11 +58,11 @@ def save(stored, number, changes):
 
 # 1. text fields: trimmed, empty or only spaces -> null
 p = clip_file()
-res, err = save(p, 1, {"place_name": "  Hanjan Coffee  ", "sub_category": "", "price_range": "   ",
+res, err = save(p, 1, {"place_name": "  Hanjan Coffee  ", "price_range": "   ",
                        "cleaner_note": "Checked the menu", "notes": None})
 e = load(p)["fields"][0]
 check("1 text: trimmed; \"\" / spaces / null -> null", not err and res["saved"] and e["place_name"] == "Hanjan Coffee"
-      and e["sub_category"] is None and e["price_range"] is None and e["cleaner_note"] == "Checked the menu"
+      and "sub_category" not in e and e["price_range"] is None and e["cleaner_note"] == "Checked the menu"
       and e["notes"] is None, (err, e))
 check("1 the answer has the new version of the file and the saved place",
       res and res["version"] == version(p) and res["place"] == e, res)
@@ -84,8 +84,19 @@ check("2 lists sent as null: the same empty values", not err and e["place_name_a
 # 3. choices
 res, err = save(p, 1, {"area": " chamkar mon ", "category": "cafe"})
 e = load(p)["fields"][0]
-check("3 district written another way -> the exact name from areas.json; category from the list",
-      not err and e["area"] == "Chamkar Mon" and e["category"] == "cafe", (err, e))
+check("3 district written another way -> the exact name from areas.json; one old text -> a one-item list",
+      not err and e["area"] == "Chamkar Mon" and e["category"] == ["cafe"], (err, e))
+res, err = save(p, 1, {"category": [" cafe ", "bar", "cafe", "", "N/A"]})
+check("3 category list: trimmed, repeats and blanks dropped",
+      not err and load(p)["fields"][0]["category"] == ["cafe", "bar"], err)
+raw = p.read_bytes()
+res, err = save(p, 1, {"category": ["cafe", "bar"]})
+check("3 the same category list again: nothing written", not err and res["saved"] is False and p.read_bytes() == raw, err)
+for bad in (["cafe", "coffee"], [5], "coffee"):
+    res, err = save(p, 1, {"category": bad})
+    check(f"3 category {bad}: refused, nothing saved", "is not in the category list" in err and p.read_bytes() == raw, err)
+res, err = save(p, 1, {"sub_category": "tea"})
+check("3 sub_category is gone: can't be changed", "can't be changed here" in err and p.read_bytes() == raw, err)
 khmer = next(a for a in AREAS if a["district"] == "Tuol Kouk")["district_km"]
 res, err = save(p, 1, {"area": khmer})
 check("3 a Khmer district name -> the English name", not err and load(p)["fields"][0]["area"] == "Tuol Kouk", err)
@@ -169,11 +180,11 @@ check("R the same values typed another way (spaces, capitals, a repeat): nothing
       not err3 and res3["saved"] is False and p.read_bytes() == raw, (err3, res3))
 # G. fixes from the code review
 p = clip_file("PP-020")
-res, err = save(p, 1, {"place_name": "N/A", "sub_category": " nothing ", "notes": "Unknown",
+res, err = save(p, 1, {"place_name": "N/A", "notes": "Unknown",
                        "place_name_alt": ["n/a", "Hanjang", "-"], "area": "none", "category": "N/A"})
 e = load(p)["fields"][0]
 check('G1 placeholders ("N/A", "nothing", "Unknown", "-", "none") -> null, never saved as text',
-      not err and e["place_name"] is None and e["sub_category"] is None and e["notes"] is None
+      not err and e["place_name"] is None and e["notes"] is None
       and e["place_name_alt"] == ["Hanjang"] and e["area"] is None and e["category"] is None, (err, e))
 for status in ["auto_added"]:
     raw = p.read_bytes()
@@ -189,18 +200,18 @@ res, err = save(p, 1, {"verification_status": "auto_added", "area": "BKK2"})
 check("G3 a changed value is still checked", "is not a status" in err or "is not one of the 14" in err, err)
 q = place()
 del q["notes"], q["cleaner_note"], q["price_range"]
-q["sub_category"] = ""
+q["opening_hours"] = ""
 p = clip_file("PP-022", places=[q])
 raw = p.read_bytes()
 res, err = save(p, 1, {"notes": None, "cleaner_note": "", "price_range": "  "})
 check('G4 missing keys sent as null / "" / spaces: nothing written (missing = null)',
       not err and res["saved"] is False and p.read_bytes() == raw and "notes" not in load(p)["fields"][0], (err, res))
-res, err = save(p, 1, {"sub_category": ""})
+res, err = save(p, 1, {"opening_hours": ""})
 check('G4 "" already in the file, sent back as "": kept as it is, nothing written', not err and res["saved"] is False
       and p.read_bytes() == raw, (err, res))
-res, err = save(p, 1, {"sub_category": None})
+res, err = save(p, 1, {"opening_hours": None})
 check('G4 "" in the file, changed to null: saved as null (fixes the file)', not err and res["saved"]
-      and load(p)["fields"][0]["sub_category"] is None, (err, res))
+      and load(p)["fields"][0]["opening_hours"] is None, (err, res))
 q = place(verification_status="verified", area="Prampi Makara", cleaned_by="Dara",
           google_maps_url="https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8", missing_fields=["area", "x"])
 p = clip_file("PP-023", places=[q])

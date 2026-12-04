@@ -54,13 +54,13 @@ from tvna_common import (
 
 # First model, then the backup when it is busy. extraction.model records the one(s) that did the work.
 MODELS = ["gemini-3.6-flash", "gemini-3.8-flash"]
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
 # A normal TikTok fits in one part, so Gemini sees the whole video at once.
 # Longer ones are sent in parts; each part repeats the last 10 sentences of the one before.
 PART_SIZE = 60
 PART_STEP = 50
 # When the same place shows up again in a later part:
-FILL_IF_EMPTY = ["category", "sub_category", "price_range", "area", "opening_hours", "speaker_opinion", "notes"]
+FILL_IF_EMPTY = ["category", "price_range", "area", "opening_hours", "speaker_opinion", "notes"]
 COMBINE = ["place_name_alt", "menu_items"]
 # A "name" that is only @accounts or #hashtags: the prompt forbids it; the code catches slips.
 TAG_ONLY = re.compile(r"(?:[@#]\S+\s*)+")
@@ -83,8 +83,7 @@ FIELDS (per place):
 - place_name: the place's English name if one is said or written, otherwise its Khmer name. If the caption writes that name, use the caption's spelling (the transcript may mishear it).
 - place_name_alt: list of every OTHER name for the same place that is said in the transcript or written in the caption: the Khmer name, the English name, and the spoken spelling when it differs from the caption's. Example: caption "Moonlight Noodle House", transcript "Moon Night Noodle House" -> place_name "Moonlight Noodle House", place_name_alt ["Moon Night Noodle House"]. Only names that are actually said or written. Never a hashtag written as one word (like #luvselfiebooth) or an @account. Empty list [] if there are none.
 - name_source: where place_name comes from: "spoken" (said in the video; the caption does not write it), "caption" (written in the caption but not said, or said differently), or "both" (said and written the same way).
-- category: one of {CATEGORIES}.
-- sub_category: a short detail such as "Vietnamese", or null if not stated.
+- category: a list of one or more of {CATEGORIES}, the best match first (for example ["cafe", "bar"]). Null if none fits.
 - price_range: only if a price is stated for THIS place or its items, in the transcript or the caption. Write it as given, for example "$5-10" or "10,000 riel". Otherwise null.
 - area: list of the districts from {DISTRICTS} that the transcript or the caption names for THIS place (also in Khmer, e.g. ចំការមន = Chamkar Mon). A place can have several branches, so list every district named for it. If a neighborhood or other area is named (for example BKK1 or Toul Tom Poung), do NOT put it here. Null if no district is named.
 - area_description: any wording about where the place is (district, neighborhood, street, landmark), as said or written (for example the caption's "📍 Toul Kork"), or null. Fill it even when area is also filled.
@@ -101,7 +100,7 @@ FIELDS (per place):
 - segment_ids: ids of the transcript segments that talk about this place. Never give an id for something only the caption says. Empty list [] if no segment talks about it (only the caption names it).
 - confidence: for place_name, category, price_range and area, give "high", "medium", "low", or null if the value is null.
     high = clearly said or written; medium = implied or spelling uncertain; low = unclear.
-- missing_reasons: for each null field (price_range, area, sub_category, opening_hours, area_description, speaker_opinion, menu_items), provide a short reason such as "not mentioned" or "no price tied to this place".
+- missing_reasons: for each null field (price_range, area, opening_hours, area_description, speaker_opinion, menu_items), provide a short reason such as "not mentioned" or "no price tied to this place".
 
 DO NOT:
 - Make a record for anything the video does not show or visit: sponsors, tagged @accounts, the creator's own channel, delivery apps (e.g. MotoKew, GrabFood), or hashtags of other places or general topics (#phnompenh, #fyp). A hashtag or an @account alone is never a place.
@@ -123,7 +122,6 @@ class FieldConfidence(BaseModel):
 class MissingReasons(BaseModel):
     price_range: Optional[str] = None
     area: Optional[str] = None
-    sub_category: Optional[str] = None
     opening_hours: Optional[str] = None
     area_description: Optional[str] = None
     speaker_opinion: Optional[str] = None
@@ -134,8 +132,7 @@ class PlaceItem(BaseModel):
     place_name: Optional[str] = None
     place_name_alt: List[str] = []
     name_source: Optional[Literal["spoken", "caption", "both"]] = None
-    category: Optional[Literal[tuple(CATEGORIES)]] = None
-    sub_category: Optional[str] = None
+    category: Optional[List[Literal[tuple(CATEGORIES)]]] = None
     price_range: Optional[str] = None
     area: Optional[List[str]] = None
     area_description: Optional[str] = None
@@ -304,8 +301,7 @@ def build_record(p, window, caption=None):
         "place_id": None,
         "place_name": p.get("place_name"),
         "place_name_alt": clean_names(p.get("place_name_alt"), p.get("place_name")),
-        "category": p.get("category"),
-        "sub_category": p.get("sub_category"),
+        "category": list(dict.fromkeys(p.get("category") or [])) or None,
         "price_range": p.get("price_range"),
         "area": area[0] if area else None,
         "area_description": area_description,
@@ -442,7 +438,7 @@ def extract_clip(client, store: DbStore, clip_id: str, models: List[str], force:
         also = f"; also called {', '.join(r['place_name_alt'])}" if r["place_name_alt"] else ""
         source = (", only a tag, not a place name" if "name_is_tag" in r["flags"]
                   else ", name from caption" if "name_from_caption" in r["flags"] else "")
-        print(f"  - {r['place_name'] or '(no name)'} ({r['category'] or 'no category'}): "
+        print(f"  - {r['place_name'] or '(no name)'} ({', '.join(r['category']) if r['category'] else 'no category'}): "
               f"{r['verification_status']}{source}{also}")
     return "made"
 

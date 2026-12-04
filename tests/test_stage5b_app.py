@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -343,11 +344,11 @@ check("12 the pages load no script or style from another site, and have none inl
 
 # 3. save
 ver = version(P2)
-status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "sub_category": ""}, ver)
+status, ans, _ = save("PP-002", 1, {"area": " chamkar mon ", "cleaned_by": NAME, "category": ["cafe", " cafe "]}, ver)
 saved = json.loads(P2.read_text())["fields"][0]
 check("3 save: 200, cleaned values saved, the new version and the place sent back",
       status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
-      and saved["sub_category"] is None and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
+      and saved["category"] == ["cafe"] and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
 check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
       ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
 raw = P2.read_bytes()
@@ -462,6 +463,107 @@ status, ans, _ = call("/api/publish", {"x": 1}, method="GET")
 check("3d GET /api/publish: 405", status == 405, (status, ans))
 status, ans, _ = call("/api/publish", raw=b"[1]")
 check("3d publish with a body that is not {...}: 400", status == 400, (status, ans))
+
+# 3e. preview (Step 2): the records stage 6 would build for one clip, read-only
+raw_dataset = DATASET.read_bytes()
+status, ans, _ = call("/api/clips/PP-011/preview")
+check("3e preview: 200, only this clip's publishable place, with its place number",
+      status == 200 and [p["place_id"] for p in ans["places"]] == ["tvna_p_0004"]
+      and ans["places"][0]["numbers"] == [1] and ans["places"][0]["place_name"] == "Ha"
+      and ans["places"][0]["area"] == "Chamkar Mon" and ans["places"][0]["category"] == ["restaurant"],
+      (status, ans))
+check("3e preview: warnings about this clip's places (no photo, no place in the DB)",
+      any("tvna_p_0002" in w and "no photo yet" in w for w in ans["warnings"])
+      and any("tvna_p_0404" in w and "no place in the database" in w for w in ans["warnings"]), ans.get("warnings"))
+check("3e preview: the dataset file is not written", DATASET.read_bytes() == raw_dataset)
+for clip_id, code, wanted in [("PP-002", 200, None), ("PP-ABC", 404, "not a clip id"),
+                              ("PP-099", 404, "There is no clip PP-099"), ("PP-006", 404, "There is no clip PP-006"),
+                              ("PP-003", 422, "has no places yet")]:
+    status, ans, _ = call(f"/api/clips/{clip_id}/preview")
+    check(f"3e preview {clip_id}: {code}" + ("" if wanted is None else f" ({wanted})"),
+          status == code and (wanted is None or wanted in ans["error"]), (status, ans))
+status, ans, _ = call("/api/clips/PP-002/preview")
+check("3e preview: a clip with no publishable place -> 200 and an empty list",
+      status == 200 and ans["places"] == [] and ans["warnings"] == [], (status, ans))
+status, ans, _ = call("/api/clips/PP-011/preview", {}, method="POST")
+check("3e POST preview: 405", status == 405, (status, ans))
+
+# 3e. save + sync: an edit of a published place also updates the place record
+place_entry("tvna_p_0020", "Sync Place", maps="https://maps.app.goo.gl/sync", photos=[PHOTO])
+P14 = clip_file("PP-014", [place(place_name="Sync Place", verification_status="verified", cleaned_by="Titi",
+                                 area="Chamkar Mon", google_maps_url="https://maps.app.goo.gl/sync",
+                                 place_id="tvna_p_0020")])
+status, ans, _ = save("PP-014", 1, {"place_name": "Sync Place Renamed"}, version(P14))
+after = PLACES.get("tvna_p_0020") or {}
+check("3e save+sync: the clip is saved, the place name updated, the old name kept as an alias",
+      status == 200 and ans["saved"]
+      and json.loads(P14.read_text())["fields"][0]["place_name"] == "Sync Place Renamed"
+      and after.get("place_name") == "Sync Place Renamed" and "Sync Place" in after.get("aliases", []),
+      (status, ans, after))
+raw_places = PLACES.snapshot()
+status, ans, _ = save("PP-014", 1, {"place_name": "Sync Place Renamed"}, version(P14))
+check("3e saving the same again: no clip write and no place write",
+      status == 200 and ans["saved"] is False and PLACES.snapshot() == raw_places, (status, ans))
+
+P15 = clip_file("PP-015", [place(place_name="Hanjang Coffee & Eatery", verification_status="needs_review",
+                                 place_id="tvna_p_0001", area="Chamkar Mon",
+                                 google_maps_url="https://maps.app.goo.gl/abc")])
+before = PLACES.get("tvna_p_0001")
+status, ans, _ = save("PP-015", 1, {"place_name": "Not Synced"}, version(P15))
+check("3e a place that is not verified: the clip saves, the place record is not touched",
+      status == 200 and ans["saved"] and PLACES.get("tvna_p_0001") == before, (status, ans))
+
+P16 = clip_file("PP-016", [place(place_name="New Spot", verification_status="verified", cleaned_by="Titi",
+                                 area="Chamkar Mon", google_maps_url="https://maps.app.goo.gl/new",
+                                 place_id="new")])
+before = PLACES.snapshot()
+status, ans, _ = save("PP-016", 1, {"place_name": "New Spot Renamed"}, version(P16))
+check("3e a place without a real place_id: the clip saves, no place is touched",
+      status == 200 and ans["saved"] and PLACES.snapshot() == before, (status, ans))
+
+# 3e. sync_place on its own: every field filled / null / "" / missing key (skip if done)
+SYNC = types.SimpleNamespace(places=FakePlaceStore())
+SYNC.places.save({"place_id": "tvna_p_0030", "place_name": "Skip Test", "aliases": [], "area": None,
+                  "google_maps_url": None, "photos": [PHOTO]})
+saves = []
+real_place_save = SYNC.places.save
+SYNC.places.save = lambda entry: (saves.append(entry["place_id"]), real_place_save(entry))
+for label, extra in [("null", {"google_maps_url": None, "area": None}),
+                     ("empty", {"google_maps_url": "", "area": ""}), ("missing keys", {})]:
+    saves.clear()
+    check(f"3e sync skip if done ({label}): no place write",
+          tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test", **extra}) is False and saves == [], saves)
+for label, place_value in [("null", {"place_name": None}), ("empty", {"place_name": ""}), ("missing", {})]:
+    saves.clear()
+    check(f"3e sync with a {label} name: no place write",
+          tr.sync_place(SYNC, "tvna_p_0030", {**place_value, "google_maps_url": None, "area": None}) is False
+          and saves == [], saves)
+saves.clear()
+check("3e sync writes a changed name, link and district; the old name becomes an alias",
+      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test 2", "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "area": "Daun Penh"}) is True
+      and saves == ["tvna_p_0030"]
+      and SYNC.places.get("tvna_p_0030")["place_name"] == "Skip Test 2"
+      and "Skip Test" in SYNC.places.get("tvna_p_0030")["aliases"]
+      and SYNC.places.get("tvna_p_0030")["area"] == "Daun Penh"
+      and SYNC.places.get("tvna_p_0030")["google_maps_url"] == "https://maps.app.goo.gl/new",
+      SYNC.places.get("tvna_p_0030"))
+saves.clear()
+check("3e sync again with the same values: no place write",
+      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test 2",
+                                         "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "area": "Daun Penh"}) is False and saves == [])
+saves.clear()
+check("3e sync with a case-only name change updates place_name without adding an alias",
+      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "skip test 2",
+                                         "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "area": "Daun Penh"}) is True
+      and SYNC.places.get("tvna_p_0030")["place_name"] == "skip test 2"
+      and "Skip Test 2" not in SYNC.places.get("tvna_p_0030")["aliases"],
+      SYNC.places.get("tvna_p_0030"))
+saves.clear()
+check("3e sync for a place that is not in the database: nothing written",
+      tr.sync_place(SYNC, "tvna_p_9999", {"place_name": "Ghost"}) is False and saves == [])
 
 # 4. two people saving the same place at the same moment
 real_save = CLIPS.save

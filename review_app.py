@@ -7,7 +7,9 @@ API:
     GET  /api/clips                              every clip: id, caption start, its places with group, photo count,
                                                  published and problem count
     GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
+    GET  /api/clips/PP-002/preview               the records stage 6 would publish for this clip (read-only)
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
+                                                 (also updates the place record for name, Maps link and district)
     POST /api/clips/PP-002/places/1/place-id     {"version": "...", "place_id": "tvna_p_0001" | "new"}
     POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place + its id, written into the clip
     POST /api/match                              {"clip_ids": ["PP-002", ...] | null, "apply": bool} -> match report
@@ -41,6 +43,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import psycopg
 
 import stage5c_match_places as s5c
+import stage6_build_final_dataset as s6
 import tvna_photos
 import tvna_review as tr
 from db.store import clip_store, place_store
@@ -175,6 +178,27 @@ def read_one(server, body, clip_id: str) -> dict:
     return {"clip": clip, "version": tr.clip_version(clip), "places": places, "segments": segments(clip)}
 
 
+def preview_clip(server, body, clip_id: str) -> dict:
+    """GET /api/clips/PP-002/preview: what stage 6 would put on the website for this clip's places, read-only.
+    Builds from every non-duplicate clip and every place, so a place named in several clips has the right mentions.
+    Each record carries `numbers` (the clip's place numbers), so the page can send one back to Clean."""
+    clip = clip_of(server, clip_id)
+    # A clip file the page can still read may hold a field that is not {...}; stage 6 never sees those, so skip them.
+    clips = [{**c, "fields": [f for f in (c.get("fields") or []) if isinstance(f, dict)]}
+             for c in server.clips.all() if not c.get("duplicate_of")]
+    places = {e["place_id"]: e for e in server.places.all()}
+    records, warnings, _ = s6.build_records(clips, places, server.areas)
+    numbers = {}
+    for number, place in enumerate(clip["fields"], 1):
+        place_id = real_place_id(place.get("place_id")) if isinstance(place, dict) else None
+        if place_id:
+            numbers.setdefault(place_id, []).append(number)
+    preview = [{"numbers": numbers[r["place_id"]], **r} for r in records if r["place_id"] in numbers]
+    return {"clip_id": clip_id, "places": preview,
+            "warnings": [w for w in warnings
+                         if any(re.search(rf"\b{re.escape(place_id)}\b", w) for place_id in numbers)]}
+
+
 def segments(clip: dict) -> list:
     """The transcript in the numbered sentences stage 4 gave Gemini, so segment_ids can be shown."""
     stt = clip.get("stt")
@@ -196,6 +220,9 @@ def save_one(server, body, clip_id: str, number: str) -> dict:
             result = tr.save_review(server.clips, clip, int(number), request["changes"], server.areas)
         except tr.ReviewError as e:
             raise ApiError(400, "api.as_is", message=str(e)) from None
+        place, place_id = result["place"], real_place_id(result["place"].get("place_id"))
+        if result["saved"] and place_id and is_verified(place):
+            tr.sync_place(server, place_id, place)   # an edit of a published place also updates the place record
     info = place_status(result["place"], server.areas)
     return {**result, "group": info["group"], "next_step": info["next_step"]}
 
@@ -540,6 +567,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/new-place"), new_place),
+    ("GET", re.compile(r"/api/clips/([^/]+)/preview"), preview_clip),
     ("GET", re.compile(r"/api/clips/([^/]+)"), read_one),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})"), save_one),
     ("POST", re.compile(r"/api/match"), run_match),

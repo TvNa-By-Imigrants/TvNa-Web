@@ -44,6 +44,7 @@ from tvna_common import (  # noqa: E402
     ENV_FILE,
     PLACES_DIR,
     as_list,
+    category_list,
     connect_db,
     database_url,
     load_json,
@@ -202,8 +203,7 @@ def field_rows(clip: dict) -> list:
             text_or_none(field.get("place_id")),
             text_or_none(field.get("place_name")),
             texts(field.get("place_name_alt")),
-            text_or_none(field.get("category")),
-            text_or_none(field.get("sub_category")),
+            texts(category_list(field.get("category"))),
             text_or_none(field.get("price_range")),
             text_or_none(field.get("area")),
             text_or_none(field.get("area_description")),
@@ -314,20 +314,19 @@ ON CONFLICT (clip_id) DO UPDATE SET
 
 FIELDS_SQL = """
 INSERT INTO tvna.clip_fields (
-    clip_id, position, place_id, place_name, place_name_alt, category, sub_category,
+    clip_id, position, place_id, place_name, place_name_alt, category,
     price_range, area, area_description, google_maps_url, opening_hours, speaker_opinion,
     menu_items, completeness, missing_fields, verification_status, cleaned_by, cleaner_note,
     notes, confidence, missing_reasons, evidence_text, segment_ids, flags
 ) VALUES (
-    %s, %s, %s, %s, %s::text[], %s, %s, %s, %s, %s, %s, %s, %s,
-    %s::text[], %s, %s::text[], %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::int[], %s::text[]
+    %s, %s, %s, %s, %s::text[], %s::text[], %s, %s, %s, %s, %s, %s, %s::text[],
+    %s, %s::text[], %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::int[], %s::text[]
 )
 ON CONFLICT (clip_id, position) DO UPDATE SET
     place_id = EXCLUDED.place_id,
     place_name = EXCLUDED.place_name,
     place_name_alt = EXCLUDED.place_name_alt,
     category = EXCLUDED.category,
-    sub_category = EXCLUDED.sub_category,
     price_range = EXCLUDED.price_range,
     area = EXCLUDED.area,
     area_description = EXCLUDED.area_description,

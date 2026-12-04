@@ -131,7 +131,9 @@ def main():
     build(clips, places, areas, args.output)
 
 
-def build(clips, places, areas, output):
+def build_records(clips, places, areas):
+    """Join the clips to the places: (records, warnings, no_photo). Writes nothing, so the review page can show
+    what stage 6 would publish. `records` is sorted by place_id; `no_photo` holds the place_ids left out for photos."""
     records, warnings = {}, []
     no_place_id, no_photo = 0, set()
 
@@ -214,7 +216,11 @@ def build(clips, places, areas, output):
             if len(rec[key]) > 1:
                 warnings.append(f"{rec['place_id']}: clips disagree on {key}: {rec[key]}")
 
-    result = sorted(records.values(), key=lambda r: r["place_id"])
+    return sorted(records.values(), key=lambda r: r["place_id"]), warnings, no_photo
+
+
+def build(clips, places, areas, output):
+    result, warnings, no_photo = build_records(clips, places, areas)
     if no_photo:
         warnings.append(f"{len(no_photo)} verified place{'s' if len(no_photo) > 1 else ''} left out for photos (above)")
     if not result and no_photo:

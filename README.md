@@ -97,7 +97,7 @@ The place in `fields` right after stage 4 (real values, some fields left out). *
 }
 ```
 
-Read it like this: `missing_fields` says the **district** is missing; `flags` says the name **comes from the caption** (check it); `google_maps_url` is always empty after stage 4 (the team finds it). [Stage 5b](#stage-5b-team-review) explains every one.
+Read it like this: `missing_fields` says the **district** is missing; `flags` says the name **comes from the caption** (check it); `google_maps_url` is always empty after stage 4 (the team finds it). `category` is a list from the fixed category list (Gemini picks, best match first; none = `null`). [Stage 5b](#stage-5b-team-review) explains every one.
 
 ---
 
@@ -217,7 +217,7 @@ _Last updated: 2026-12-03_
 | R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `review_app.py` + `review/` | ✅ |
 | B. Dev database mirror (schema + import) | `db/migrations/001_initial.sql`, `db/import_dev.py` | ✅ B0–B2 (B3/B4 next) |
 
-**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `stage5c_match_places.py [clip ids]` matches many clips at once.
+**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `stage5c_match_places.py [clip ids]` matches many clips at once. At **Publish** the page first shows a preview card for each place (what the website will get), with an **Edit** button that sends it back to Clean. A published clip can be edited too: turn on **Show done**, open it, change a field and click **Save and publish** (it rebuilds the website on save).
 
 **Coming next:**
 1. Dev database (Track B): B0–B2 done (connect, schema, import). Next is B3: the review page reads from the dev DB behind a flag, falling back to the JSON files.
@@ -381,7 +381,7 @@ TvNa-Web/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
 ├── db/                           ← dev Postgres mirror (Track B)
-│   ├── migrations/001_initial.sql ← B1: the six tvna tables (new changes = new numbered file)
+│   ├── migrations/               ← B1: the six tvna tables in 001 (new changes = new numbered file, e.g. 004 category list)
 │   └── import_dev.py             ← B2: JSON files → dev DB (safe to run twice)
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
@@ -573,15 +573,14 @@ Fields marked `*` must be filled before you can click Verify.
 1. **Name** `*`: type the right spelling, or click **Use "…"** on a better name. The old spelling is kept as another name, so we can match it later.
 2. **Google Maps link** `*`: search the place on Google Maps. Check the name, photos and address. Click Share and paste the link.
 3. **District** `*`: find it in the Maps address. Use the same spelling as the list on the page. A neighbourhood like "BKK1" or "Toul Tompoung" is not a district. One district per place for now.
-4. **Other fields** (type, price, opinion…): fill them only if the video or caption says it. If you don't know, leave it empty.
+4. **Other fields** (type, price, opinion…): fill them only if the video or caption says it. If you don't know, leave it empty. **Category:** tick every one that fits (none ticked = empty). The menu takes one item per line; nothing typed = empty.
 5. **Other names:** add every name you hear, read or see for this place (Khmer, English, the shop sign, another spelling). The computer cannot tell that a Khmer name and an English name are the same shop, so these names and the Maps link are how we connect them.
 6. **Same place?** If the page shows a similar place we already have, check it is the same shop. Then click **Use its Maps link**. A wrong link joins your clip to the wrong place.
 7. **Your name** `*` (pick it first) and a short note, for example "district from Google Maps".
 8. **Decide:**
    - **Verify:** everything with `*` is filled and you checked it. If the button is grey, a `*` field is still empty.
-   - **Hold back:** you could not find the place yet. Write what you tried in the note. It stays out of the website for now.
    - **Reject:** not a place, not in Phnom Penh, or wrong. You must write why.
-   - **Save:** keep your work and decide later.
+   - **Save and next:** keep your work and decide later. If you could not find the place yet, write what you tried in the note. It stays out of the website for now.
 
 If the page says the clip "changed since you opened it", someone else saved it. Click **Reload this clip** and do your change again.
 
@@ -655,6 +654,8 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 
 Only `verified` places with a `place_id` **and at least 1 photo** are published (no photo yet → a warning with the 5d command; a mistake in the photo list → a warning pointing to `stage5d_check_photos.py`). If **every** verified place still needs a photo, it stops and keeps the old file (no empty website file). A video link or cover that isn't an `https://` link is published as `null` with a warning. It warns about the rest, when clips disagree (e.g. two price ranges), and about a value that isn't text (a number typed by hand is published as text, e.g. `"5"`). It rebuilds the file from scratch each time. No places in the DB yet → it says to run 5c first.
 
+**On the review page:** the Publish step shows the preview before you build, and an edit of a published place rebuilds the file on save (see [The team's flow](#the-teams-flow)). The preview is read-only and uses every clip, so its records and warnings match the build.
+
 > **Website team:** since 2026-11-18 the file is at **`data/results/final_dataset.json`** (it was `data/final_dataset.json`). It has **no `place_name_alt`** (since 2026-11-17). Use `place_name`. `area` is **one district as text** (e.g. `"Chamkar Mon"`) or `null`, not a list, in every file (since 2026-11-18). New on 2026-11-28: `photos` (`[{url, source, credit}]`, 1–5, the first is the main one) and, in each mention, `video_url` and `cover_url` (or `null`); a place with no photo yet is not in the file. Fields: `templates/tvna_final_dataset_template.json`.
 
 ---
@@ -668,10 +669,11 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 Everything after stage 4 is done on the review page, one clip at a time, in this order. Clips, places and photos live in the shared dev database and Cloudinary: **no git step** for them.
 
 1. **Split the clips:** agree in the team chat who takes which clips (use the sidebar filters). Two people on one clip: the second save gets a "changed" message, so reload and check.
-2. **Clean (5b):** verify, hold back or reject each place (see [Stage 5b](#stage-5b-team-review)).
+2. **Clean (5b):** verify, reject or save each place (see [Stage 5b](#stage-5b-team-review)).
 3. **Match (5c):** give each verified place a place id: pick the same place from the place files, or make a **New place**. Say in the team chat before you start; **one person at a time** (see [How `place_id` works](#how-place_id-works)).
 4. **Photo (5d):** add 1 to 5 photos for each new place, with a source and a credit. A verified place with no photo is left out until it gets one.
-5. **Publish (6):** builds the whole website dataset and writes `data/results/final_dataset.json`. One person at a time, after everyone is done. Safe to run again.
+5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the whole website dataset and write `data/results/final_dataset.json`. One person at a time, after everyone is done. Safe to run again.
+6. **Fix a published place:** turn on **Show done**, open the clip and pick the place. Change the field and click **Save and publish**; the website is rebuilt (up to 3 minutes). Name, district and Maps link also update the place record (the old name is kept as another name). If the rebuild fails, the page says so and offers **Retry publish**; your edit is already saved.
 
 The terminal commands in [How to run](#how-to-run) do the same steps for many clips at once.
 

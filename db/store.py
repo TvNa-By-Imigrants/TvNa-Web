@@ -33,7 +33,7 @@ CLIP_COLUMNS = (
     "extraction_method", "extraction_model", "extraction_prompt_version", "duplicate_of", "notes",
 )
 FIELD_COLUMNS = (
-    "clip_id", "position", "place_id", "place_name", "place_name_alt", "category", "sub_category",
+    "clip_id", "position", "place_id", "place_name", "place_name_alt", "category",
     "price_range", "area", "area_description", "google_maps_url", "opening_hours", "speaker_opinion",
     "menu_items", "completeness", "missing_fields", "verification_status", "cleaned_by", "cleaner_note",
     "notes", "confidence", "missing_reasons", "evidence_text", "segment_ids", "flags",
@@ -52,8 +52,7 @@ def field_from_row(row: dict) -> dict:
         "place_id": row["place_id"],
         "place_name": row["place_name"],
         "place_name_alt": list(row["place_name_alt"] or []),
-        "category": row["category"],
-        "sub_category": row["sub_category"],
+        "category": list(row["category"]) or None,
         "price_range": row["price_range"],
         "area": row["area"],
         "area_description": row["area_description"],
