@@ -197,11 +197,22 @@ function renderHead(clipId, step, shown = step) {
 
 // Looking back at a step the clip already passed: a read-only list and a way back.
 function passedBody(summary, shown) {
-  const rows = placesPast(summary, shown);
+  const error = el("p", { class: "error", role: "alert", hidden: true });
+  const action = (p) => {
+    if (shown === "clean" && !p.published) {
+      return el("button", { type: "button", class: "small", text: t("page.reopen"), onclick: () => reopenPlace(p.number, error) });
+    }
+    if (shown === "photo" && realId(p.place_id)) {
+      return el("button", { type: "button", class: "small", text: t("page.photo_manage"), onclick: () => openPhotoModal(p.place_id) });
+    }
+    return null;
+  };
   return el("div", {},
     el("p", { class: "hint", text: t("page.step_passed") }),
-    el("ul", { class: "mini-places" }, ...rows.map((p) => el("li", {},
-      el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")}${realId(p.place_id) ? ` · ${p.place_id}` : ""}` })))),
+    el("ul", { class: "mini-places" }, ...placesPast(summary, shown).map((p) => el("li", {},
+      el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")}${realId(p.place_id) ? ` · ${p.place_id}` : ""}` }),
+      action(p)))),
+    error,
     el("div", { class: "actions" }, el("button", { type: "button", text: t("page.step_back_current"), onclick: () => showStep(null) })));
 }
 
