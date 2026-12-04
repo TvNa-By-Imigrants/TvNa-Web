@@ -5,13 +5,15 @@
 
 const STEP_ORDER = ["clean", "match", "photo", "publish"];
 const FILTERS = ["all", "clean", "match", "photo", "publish", "rejected"];
-const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "cleaner_note"];
+const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", "category", "area_description",
+  "price_range", "opening_hours", "menu_items", "speaker_opinion", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
 
 const state = {
   choices: null, clips: [], filter: "all", showDone: false,
   openClip: null, openPlace: null, clipData: null, form: null, initial: null, busy: false, flash: null,
+  editPhotos: null,   // the place whose photos were opened from the edit view (its count, to notice a change)
 };
 
 // --- a clip's / place's current step ---
@@ -40,6 +42,11 @@ function clipStep(clip) {
 
 function placesAt(clip, step) {
   return (clip.places || []).filter((p) => placeStep(p) === step);
+}
+
+// A published clip can be edited, but only while "Show done" is on (otherwise done clips stay hidden).
+function editMode(summary) {
+  return Boolean(summary) && clipStep(summary) === "done" && state.showDone;
 }
 
 function clipHasProblem(clip) {
@@ -177,6 +184,7 @@ function renderDetail(focus = false) {
     : step === "match" ? matchBody(summary)
     : step === "photo" ? photoBody(summary)
     : step === "publish" ? publishBody(summary)
+    : editMode(summary) ? editBody(summary)
     : el("p", { class: "ok", text: t("page.clip_done") });
   detail.replaceChildren(renderHead(state.openClip, step), body);
   if (state.flash) { showMessage(state.flash.text, state.flash.kind); state.flash = null; }
@@ -251,6 +259,18 @@ function cleanBody(summary) {
 
 function lines(value) { return value.split("\n").map((l) => l.trim()).filter(Boolean); }
 
+// A list field typed one item per line; nothing typed = null (the team rule), not [].
+function listOrNull(text) {
+  const items = lines(text);
+  return items.length ? items : null;
+}
+
+// The ticked categories; none ticked = null.
+function categoryOrNull(values) {
+  const kept = values.filter((v) => typeof v === "string" && v);
+  return kept.length ? kept : null;
+}
+
 function section(title, ...kids) { return el("section", { class: "block" }, el("h3", { text: title }), ...kids); }
 
 function transcript(segments, used) {
@@ -317,12 +337,42 @@ function reviewerSelect(cleanedBy) {
   return selectOf("f-reviewer", [["", t("page.reviewer_pick")], ...names.map((n) => [n, n])], names.includes(value) ? value : "");
 }
 
+// A drop-down of tick boxes for the category list (none ticked = null). The current values stay first, so a save
+// with no change does not reorder them.
+function categoryPicker(value) {
+  const list = Array.isArray(value) ? value : typeof value === "string" && value ? [value] : [];
+  const picked = [...new Set(list.filter((v) => typeof v === "string" && v))];
+  const known = state.choices.categories;
+  const order = [...picked, ...known.filter((c) => !picked.includes(c))];
+  const summary = (details) => {
+    const n = details.querySelectorAll("input:checked").length;
+    const text = details.querySelector("summary");
+    if (text) text.textContent = n ? t("page.category_count", { count: n }) : t("page.category_none");
+  };
+  return el("details", { id: "f-category", class: "pick", onchange: (e) => summary(e.currentTarget) },
+    el("summary", { text: picked.length ? t("page.category_count", { count: picked.length }) : t("page.category_none") }),
+    el("div", { class: "ticks" }, ...order.map((c) =>
+      el("label", { class: "tick" }, el("input", { type: "checkbox", value: c, checked: picked.includes(c) }), c))));
+}
+
+function categoriesValue() {
+  const box = $("f-category");
+  if (!box) return null;
+  return categoryOrNull([...box.querySelectorAll("input:checked")].map((input) => input.value));
+}
+
 function formValues() {
   return {
     place_name: textOrNull($("f-name").value),
     place_name_alt: lines($("f-alt").value),
     area: textOrNull($("f-area").value),
     google_maps_url: textOrNull($("f-maps").value),
+    category: categoriesValue(),
+    area_description: textOrNull($("f-desc").value),
+    price_range: textOrNull($("f-price").value),
+    opening_hours: textOrNull($("f-hours").value),
+    menu_items: listOrNull($("f-menu").value),
+    speaker_opinion: textOrNull($("f-opinion").value),
     cleaner_note: textOrNull($("f-note").value),
   };
 }
@@ -357,10 +407,14 @@ function formChanged() {
   renderSwaps();
   const name = textOrNull($("f-name").value);
   const maps = $("f-maps-search");
-  maps.href = name ? MAPS_SEARCH + encodeURIComponent(name) : "#";
-  maps.setAttribute("aria-disabled", String(!name));
-  $("b-verify").disabled = state.busy || !readyToVerify();
-  $("verify-hint").hidden = readyToVerify();
+  if (maps) {
+    maps.href = name ? MAPS_SEARCH + encodeURIComponent(name) : "#";
+    maps.setAttribute("aria-disabled", String(!name));
+  }
+  if ($("b-verify")) {   // the edit form has no Verify button or reviewer rules
+    $("b-verify").disabled = state.busy || !readyToVerify();
+    $("verify-hint").hidden = readyToVerify();
+  }
 }
 
 function sameCard(found) {
@@ -396,41 +450,60 @@ async function searchSame() {
   }
 }
 
-function placeForm(place) {
+function placeForm(place, mode = "clean") {
+  const edit = mode === "edit";
   const form = el("form", { class: "form", novalidate: true, onsubmit: (e) => e.preventDefault() },
     el("div", { class: "form-head" },
-      el("h3", { text: t("page.form_heading") }),
-      el("span", { class: "hint req", text: t("page.required") })),
+      el("h3", { text: t(edit ? "page.edit_heading" : "page.form_heading") }),
+      edit ? null : el("span", { class: "hint req", text: t("page.required") })),
     field("f-name", "page.place_name", el("input", { id: "f-name", type: "text", autocomplete: "off",
-      value: place.place_name ?? "" }), { required: true }),
+      value: place.place_name ?? "" }), { required: !edit }),
     el("div", { id: "f-swaps", class: "row" }),
     field("f-alt", "page.place_name_alt", el("textarea", { id: "f-alt", rows: "2" }), { placeholderKey: "page.place_name_alt_hint" }),
     field("f-maps", "page.maps", el("input", { id: "f-maps", type: "url", inputmode: "url", autocomplete: "off",
-      value: place.google_maps_url ?? "" }), { required: true, placeholderKey: "page.maps_hint",
+      value: place.google_maps_url ?? "" }), { required: !edit, placeholderKey: "page.maps_hint",
       aside: el("a", { id: "f-maps-search", class: "aside-link", target: "_blank", rel: "noopener noreferrer",
         text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } }) }),
-    el("section", { class: "same-box" },
+    edit ? null : el("section", { class: "same-box" },
       el("div", { class: "label-row" },
         el("h4", { text: t("page.same_heading") }),
         el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
       el("div", { id: "same-results" })),
     el("div", { class: "pair" },
-      field("f-area", "page.area", areaSelect(place.area), { required: true }),
-      field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
-    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: true, placeholderKey: "page.note_hint" }),
+      field("f-area", "page.area", areaSelect(place.area), { required: !edit }),
+      edit ? null : field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
+    field("f-category", "page.category", categoryPicker(place.category)),
+    field("f-desc", "page.area_description", el("textarea", { id: "f-desc", rows: "2" }), { placeholderKey: "page.area_description_hint" }),
+    el("div", { class: "pair" },
+      field("f-price", "page.price_range", el("input", { id: "f-price", type: "text", autocomplete: "off" }),
+        { placeholderKey: "page.price_range_hint" }),
+      field("f-hours", "page.opening_hours", el("input", { id: "f-hours", type: "text", autocomplete: "off" }),
+        { placeholderKey: "page.opening_hours_hint" })),
+    field("f-menu", "page.menu_items", el("textarea", { id: "f-menu", rows: "3" }), { placeholderKey: "page.menu_items_hint" }),
+    field("f-opinion", "page.speaker_opinion", el("textarea", { id: "f-opinion", rows: "2" }), { placeholderKey: "page.speaker_opinion_hint" }),
+    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: !edit, placeholderKey: "page.note_hint" }),
     el("div", { class: "form-foot" },
-      el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
-      el("div", { class: "actions" },
-        el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
-        el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
-        el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
-        el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })),
+      edit ? null : el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
+      el("div", { class: "actions" }, ...(edit
+        ? [el("button", { id: "b-save-publish", type: "button", class: "primary", text: t("page.save_publish"),
+          onclick: saveAndPublish })]
+        : [el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
+          el("button", { type: "button", text: t("page.hold"), onclick: () => save("hold") }),
+          el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
+          el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })])),
       el("div", { id: "message", class: "message", role: "status" })));
   form.querySelector("#f-alt").value = (Array.isArray(place.place_name_alt) ? place.place_name_alt : [])
     .filter((n) => typeof n === "string").join("\n");
+  form.querySelector("#f-desc").value = typeof place.area_description === "string" ? place.area_description : "";
+  form.querySelector("#f-price").value = typeof place.price_range === "string" ? place.price_range : "";
+  form.querySelector("#f-hours").value = typeof place.opening_hours === "string" ? place.opening_hours : "";
+  form.querySelector("#f-menu").value = (Array.isArray(place.menu_items) ? place.menu_items : [])
+    .filter((n) => typeof n === "string").join("\n");
+  form.querySelector("#f-opinion").value = typeof place.speaker_opinion === "string" ? place.speaker_opinion : "";
   form.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
   form.addEventListener("input", formChanged);
-  form.querySelector("#f-reviewer").addEventListener("change", (e) => remember(STORE.name, e.target.value));
+  const reviewer = form.querySelector("#f-reviewer");
+  if (reviewer) reviewer.addEventListener("change", (e) => remember(STORE.name, e.target.value));
   return form;
 }
 
@@ -476,6 +549,7 @@ async function save(kind) {
     const done = { clip_id: open.clipId, number: open.number, status: answer.place.verification_status };
     state.flash = { text: answer.saved ? t("page.saved", done) : t("page.not_changed", done), kind: "ok" };
     await loadList();
+    state.busy = false;                                // the next step's buttons are drawn enabled
     const summary = summaryOf(open.clipId);
     const step = summary ? clipStep(summary) : null;
     if (step === "clean" || step === "match" || step === "photo" || step === "publish") {
@@ -491,6 +565,133 @@ async function save(kind) {
     state.busy = false;
     formChanged();
   }
+}
+
+// --- editing a published clip (Show done on): save, then rebuild the website ---
+
+function publishedPlaces(summary) {
+  return (summary.places || []).filter((p) => placeStep(p) === "done" && p.published);
+}
+
+function activeEditPlace(summary) {
+  const done = publishedPlaces(summary).map((p) => p.number);
+  if (state.openPlace && state.openPlace.clipId === state.openClip && done.includes(state.openPlace.number)) {
+    return state.openPlace.number;
+  }
+  return done[0] ?? null;
+}
+
+function editMessage(text, kind = "", retry = false) {
+  const box = $("message");
+  if (!box) return;
+  box.className = `message ${kind}`;
+  box.replaceChildren(el("span", { text }),
+    ...(retry ? [el("button", { type: "button", class: "small", text: t("page.retry_publish"), onclick: retryPublish })] : []));
+}
+
+// The build can take up to 180 s; a 409 "busy" or a slow build is shown with a Retry button.
+async function publishSaved() {
+  try {
+    const answer = await api("/api/publish", {});
+    if (!answer.ok) {
+      editMessage(t("page.publish_not_rebuilt", { reason: answer.error || "" }), "error", true);
+      return false;
+    }
+    state.flash = { text: t("page.saved_published"), kind: "ok" };
+    await loadList();
+    return true;
+  } catch (e) {
+    editMessage(t("page.publish_not_rebuilt", { reason: e.message }), "error", true);
+    return false;
+  }
+}
+
+async function saveAndPublish() {
+  if (state.busy || !state.openPlace) return;
+  const open = state.openPlace;
+  state.busy = true;
+  const button = $("b-save-publish");
+  if (button) button.disabled = true;
+  editMessage(t("page.saving"));
+  let published = false;
+  try {
+    const answer = await api(`/api/clips/${open.clipId}/places/${open.number}`,
+      { version: state.clipData.version, changes: changedFields() });
+    state.clipData.version = answer.version;
+    state.initial = formValues();        // what is saved now: the next save sends only real changes
+    editMessage(t("page.publishing"));
+    published = await publishSaved();
+  } catch (e) {
+    editMessage(t("page.not_saved", { reason: e.message }), "error", e.status === 409);
+  } finally {
+    state.busy = false;
+    if (button) button.disabled = false;
+    formChanged();
+  }
+  if (published) await openClip(open.clipId, true);
+}
+
+async function retryPublish() {
+  if (state.busy) return;
+  state.busy = true;
+  const button = $("b-save-publish");
+  if (button) button.disabled = true;
+  editMessage(t("page.publishing"));
+  let published = false;
+  try { published = await publishSaved(); }
+  finally {
+    state.busy = false;
+    if (button) button.disabled = false;
+    formChanged();
+  }
+  if (published) await openClip(state.openClip, true);
+}
+
+async function publishAfterPhotos() {
+  if (state.busy) return;
+  state.busy = true;
+  editMessage(t("page.publishing"));
+  let published = false;
+  try { published = await publishSaved(); }
+  finally { state.busy = false; }
+  if (published) await openClip(state.openClip, true);
+}
+
+function openEditPhotos(placeId) {
+  if (!placeId) return;
+  const place = (summaryOf(state.openClip)?.places || []).find((p) => p.place_id === placeId);
+  state.editPhotos = { placeId, count: place ? place.photo_count : null };
+  openPhotoModal(placeId);
+}
+
+function editBody(summary) {
+  if (!summary || summary.error) return el("p", { class: "error", text: (summary && summary.error) || t("page.pick") });
+  if (!Array.isArray(summary.places)) return el("p", { class: "notice", text: t("page.not_stage4") });
+  const done = publishedPlaces(summary);
+  if (!done.length) return el("p", { class: "ok", text: t("page.clip_done") });
+  const active = activeEditPlace(summary);
+  state.openPlace = { clipId: state.openClip, number: active };
+  const list = el("ul", { class: "mini-places" }, ...done.map((p) => el("li", {},
+    el("a", { class: "place-link", href: `#${state.openClip}`, "aria-current": p.number === active ? "true" : null,
+      onclick: (e) => { e.preventDefault(); state.openPlace = { clipId: state.openClip, number: p.number }; renderDetail(); },
+      text: `${p.number}. ${p.place_name || t("page.no_name")}` }),
+    el("span", { class: "hint", text: p.place_id }))));
+  const place = state.clipData.clip.fields[active - 1];
+  const info = state.clipData.places[active - 1] || { problems: [] };
+  if (!place || typeof place !== "object") {
+    return el("div", {}, list, el("p", { class: "error",
+      text: t("review.no_place", { number: active, count: state.clipData.clip.fields.length }) }));
+  }
+  state.form = state.clipData;
+  const side = el("div", { class: "source" },
+    section(t("page.published_edit"), el("p", { class: "notice", text: t("page.edit_hint") })),
+    el("div", { class: "row" }, el("button", { type: "button", class: "small", text: t("page.manage_photos"),
+      onclick: () => openEditPhotos(info.place_id) })),
+    section(t("page.problems"), problemList(info.problems)));
+  // The form ids exist only once this tree is attached to the page, so read them after the detail is rendered.
+  queueMicrotask(() => { if (!$("f-name")) return; state.initial = formValues(); formChanged(); });
+  return el("div", {}, el("p", { class: "notice", text: t("page.edit_todo", { count: done.length }) }), list,
+    el("div", { class: "columns" }, side, placeForm(place, "edit")));
 }
 
 // --- the Match step (5c): give each verified place a place_id ---
@@ -554,6 +755,7 @@ async function matchSave(suffix, body) {
     const answer = await api(`/api/clips/${open.clipId}/places/${open.number}/${suffix}`, { version: state.clipData.version, ...body });
     state.flash = { text: t("page.match_saved", { clip_id: open.clipId, number: open.number, place_id: answer.place_id }), kind: "ok" };
     await loadList();
+    state.busy = false;                  // the next step's buttons are drawn enabled
     await openClip(open.clipId, true);   // reopen: the clip moves itself to its next step (another match, or Photo)
   } catch (e) {
     state.busy = false;
@@ -607,10 +809,22 @@ function photoBody(summary) {
 }
 
 // Called by the photo window when it closes: the clip may now have enough photos to publish.
-async function onPhotosChanged() {
+async function onPhotosChanged(placeId) {
   if (!state.openClip) return;
+  const watch = state.editPhotos;
+  state.editPhotos = null;
   await loadList();
-  if (state.openClip) await openClip(state.openClip, true);
+  if (!state.openClip) return;
+  if (watch && watch.placeId === placeId) {
+    // Photos of a published place: a change needs a rebuild of the website (same as Save and publish).
+    const now = (summaryOf(state.openClip)?.places || []).find((p) => p.place_id === placeId);
+    if (now && now.photo_count !== watch.count) {
+      await openClip(state.openClip, true);
+      await publishAfterPhotos();
+      return;
+    }
+  }
+  await openClip(state.openClip, true);
 }
 
 // --- the Publish step (6): build the whole website dataset ---
@@ -622,13 +836,61 @@ function publishMessage(text, kind = "") {
   box.replaceChildren(el("span", { text }));
 }
 
+function previewCard(item, error) {
+  const name = item.place_name || t("page.no_name");
+  const photo = Array.isArray(item.photos) && item.photos[0] && typeof item.photos[0].url === "string" ? item.photos[0].url : null;
+  const link = typeof item.google_maps_url === "string" && item.google_maps_url.startsWith("https://") ? item.google_maps_url : null;
+  const opinion = (Array.isArray(item.mentions) ? item.mentions : [])
+    .filter((m) => m && m.clip_id === state.openClip && m.speaker_opinion).map((m) => m.speaker_opinion).join("; ");
+  const joined = (values) => (Array.isArray(values) && values.length ? values.join(" · ") : null);
+  return el("article", { class: "preview-card" },
+    photo ? el("img", { class: "preview-photo", src: photo, alt: name, loading: "lazy" })
+      : el("div", { class: "preview-photo empty", text: t("page.preview_no_photo") }),
+    el("div", { class: "preview-body" },
+      el("div", { class: "preview-head" }, el("h4", { text: name }), el("span", { class: "hint", text: item.place_id })),
+      item.area ? el("p", { class: "hint", text: item.area }) : null,
+      link ? el("p", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.preview_maps") })) : null,
+      joined(item.category) ? el("p", {}, el("strong", { text: `${t("page.category")}: ` }), joined(item.category)) : null,
+      joined(item.price_range) ? el("p", {}, el("strong", { text: `${t("page.price_range")}: ` }), joined(item.price_range)) : null,
+      joined(item.opening_hours) ? el("p", {}, el("strong", { text: `${t("page.opening_hours")}: ` }), joined(item.opening_hours)) : null,
+      joined(item.menu_items) ? el("div", {}, el("strong", { text: t("page.menu_items") }),
+        el("ul", { class: "problems" }, ...item.menu_items.map((line) => el("li", { text: line })))) : null,
+      opinion ? el("p", {}, el("strong", { text: `${t("page.speaker_opinion")}: ` }), opinion) : null,
+      el("button", { type: "button", class: "small", text: t("page.preview_edit"),
+        onclick: () => reopenPlace(item.numbers[0], error) })));
+}
+
+// Read-only preview of what stage 6 would publish for this clip; a failure does not block Publish.
+async function loadPreview(error) {
+  const box = $("publish-preview");
+  if (!box) return;
+  box.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
+  try {
+    const answer = await api(`/api/clips/${state.openClip}/preview`);
+    const cards = answer.places.map((item) => previewCard(item, error));
+    box.replaceChildren(...(cards.length ? cards : [el("p", { class: "empty", text: t("page.preview_empty") })]),
+      ...(answer.warnings.length ? [el("div", { class: "preview-warnings" },
+        el("h4", { text: t("page.preview_warnings") }),
+        el("ul", { class: "problems" }, ...answer.warnings.map((w) => el("li", { text: w }))))] : []));
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "error", text: t("page.preview_failed", { reason: e.message }) }));
+  }
+}
+
 function publishBody(summary) {
   const todo = placesAt(summary, "publish");
+  const error = el("p", { class: "error", role: "alert", hidden: true });
+  queueMicrotask(() => { if ($("publish-preview")) loadPreview(error); });
   return el("div", {},
     el("p", { class: "notice", text: t("page.publish_todo", { count: todo.length }) }),
     el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
       el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")} · ${p.place_id}` }),
       el("span", { class: "badge badge-publish", text: t("page.step_ready") })))),
+    el("section", { class: "preview" },
+      el("h3", { text: t("page.preview_heading") }),
+      el("p", { class: "hint", text: t("page.preview_hint") }),
+      el("div", { id: "publish-preview" }),
+      error),
     el("p", { class: "hint", text: t("page.publish_hint") }),
     el("div", { class: "row" },
       el("button", { type: "button", class: "primary", id: "b-publish", disabled: state.busy,

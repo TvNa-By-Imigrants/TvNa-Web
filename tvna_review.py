@@ -1,5 +1,6 @@
 """What the team does by hand, with the same rules for the commands and the review page:
 - 5b: save a person's review of one place in a clip (only review fields; checked like stage5b_validate_clips.py);
+- 6: a saved edit also updates the place record for the fields the website shares (sync_place);
 - 5d: the photo rules (1 to 5 photos; the actions are in tvna_photos.py).
 Every message the team sees is in review/texts_en.json."""
 import functools
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from stage5b_validate_clips import PLACEHOLDERS, check_place
+from stage5c_match_places import add_aliases
 from tvna_common import (
     BASE_DIR,
     CATEGORIES,
@@ -22,6 +24,7 @@ from tvna_common import (
     category_list,
     load_json,
     match_district,
+    name_key,
     norm,
     text_or_none,
 )
@@ -258,3 +261,29 @@ def save_review(store, clip: dict, number: int, changes: dict, areas: List[dict]
     places[number - 1] = new
     store.save(clip)
     return {"version": clip_version(clip), "place": new, "problems": problems, "saved": True}
+
+
+# --- 6: the fields the website takes from the place record, not from the clip ---
+
+def sync_place(server, place_id: str, place: dict) -> bool:
+    """Copy place_name, google_maps_url and area from a saved clip place onto its place record, so an edit made in
+    a published clip reaches the website (stage 6 reads them from the place). A changed name keeps the old one in
+    aliases, so matching still works. Nothing is written when none of the three changed. Returns True when saved."""
+    entry = server.places.get(place_id)
+    if not isinstance(entry, dict):
+        return False
+    changed = False
+    name, old = text_or_none(place.get("place_name")), text_or_none(entry.get("place_name"))
+    if name and name != old:
+        if old and name_key(old) != name_key(name):
+            add_aliases(entry, [old])
+        entry["place_name"] = name
+        changed = True
+    for key in ("google_maps_url", "area"):
+        value = text_or_none(place.get(key))
+        if value != entry.get(key):
+            entry[key] = value
+            changed = True
+    if changed:
+        server.places.save(entry)
+    return changed

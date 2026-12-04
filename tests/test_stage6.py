@@ -491,6 +491,28 @@ check("C5 database error: says so, exit 1, file not changed, no crash",
 check("C6 no stage 6 command asks for a file path or --places-dir any more",
       "--places-dir" not in s6.__doc__ and "data/clips" not in s6.__doc__ and "*.json" not in s6.__doc__)
 
+# E. build_records: the join on its own, so the review page can preview it without writing the dataset
+for f in CLIPS.glob("*.json"):
+    f.unlink()
+write_places([{"place_id": "tvna_p_0001", "place_name": "Tea Kingdom", "area": "Chamkar Mon"},
+              {"place_id": "tvna_p_0002", "place_name": "Brown Coffee", "area": None, "photos": []}])
+clip("PP-961", [place(place_id="tvna_p_0001", price_range="$1-3"),
+                place(place_id="tvna_p_0002", place_name="Brown Coffee")])
+code, out = run()
+data = load(OUT) if OUT.exists() else []
+clips = FakeClipStore().all()
+places = {e["place_id"]: e for e in FakePlaceStore(None).all()}
+areas = s6.load_areas(PIPE / "data/reference/areas.json")
+before = OUT.read_bytes() if OUT.exists() else b""
+records, warnings, no_photo = s6.build_records(clips, places, areas)
+check("E1 build_records gives the same records build wrote, and writes nothing",
+      code == 0 and records == data and OUT.read_bytes() == before, (records, data))
+check("E2 build_records twice: same records, warnings and no_photo",
+      s6.build_records(clips, places, areas) == (records, warnings, no_photo))
+check("E3 build_records reports the photo-less places separately; build adds the summary line",
+      "tvna_p_0002" in no_photo and "1 verified place left out for photos (above)" in out
+      and not any("left out for photos (above)" in w for w in warnings), (no_photo, warnings, out))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)
 sys.exit(0 if all(results) else 1)

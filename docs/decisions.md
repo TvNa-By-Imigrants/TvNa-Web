@@ -425,6 +425,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 **Why:** jumping to a new clip after Clean hid the Match step of the clip just cleaned.
 
+## 2026-12-04: Publish preview and editing a published clip
+
+**Decision:** the Publish step first shows a read-only card per place (photo, name, district, Maps link, category, price, hours, menu, opinion, build warnings), built by the same join as stage 6 (`build_records` in `stage6_build_final_dataset.py`). **Edit** sends a place back to Clean (`needs_review`). A published clip can be edited in place (Show done on) with one **Save and publish** button: it saves only the changed fields, then rebuilds the dataset. A saved edit of a verified place with a real `place_id` also copies `place_name`, `google_maps_url` and `area` onto the place record (`tvna_review.sync_place`), keeping the old name in `aliases`. A failed rebuild shows "Saved, but the website was not rebuilt" with Retry; the edit is never lost.
+
+**Why:** the team could not see what the website would get before building, and fixing a published name or district meant editing the place file by hand.
+
 ## 2026-12-04: Clip category is a list; sub_category removed
 
 **Decision:** a clip place's `category` is a list of values from the fixed category list (Gemini picks, best match first). Nothing fits = `null`. An old single text is read as a list of one. `sub_category` is removed everywhere. In the dev database `clip_fields.category` becomes `text[]` (migration `004_category_list.sql`). `data/gemini_answers/` is not edited.

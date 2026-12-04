@@ -42,6 +42,10 @@ out["one place published, the other not matched: the clip is at match, and only 
   run("clipStep(clipHalf2)") === "match" && same(run("placesAt(clipHalf2, 'match').map(p => p.number)"), [2]);
 context.clipD = { clip_id: "PP-d", places: [P(1, "rejected"), P(2, "ready", { place_id: ID, photo_count: 1, published: true })] };
 out["every place published or rejected: the clip is done"] = run("clipStep(clipD)") === "done";
+out["a done clip opens the edit form only when Show done is on"] =
+  run("state.showDone = false; editMode(clipD)") === false
+  && run("state.showDone = true; editMode(clipD)") === true
+  && run("state.showDone = true; editMode(clipA)") === false;
 out["a place with place_id 'new' still waits for match"] = run(`placeStep(P(1, "ready", { place_id: "new" }))`) === "match";
 out["a clip stage 4 has not run on (no places list): step is clean"] = run("clipStep({ clip_id: 'PP-e', places: null })") === "clean";
 
@@ -89,6 +93,16 @@ out["filter rejected shows only the rejected clip"] = same(shown("rejected"), ["
 out["filter clean does not show the rejected clip"] = same(shown("clean"), ["PP-l"]);
 out["counts: rejected 1, clean 1, all 2"] = same(
   run("(({ all, clean, rejected }) => ({ all, clean, rejected }))(stepCounts())"), { all: 2, clean: 1, rejected: 1 });
+
+// the new form fields: an empty list is null (not []), menu lines are trimmed, categories keep their order
+out["empty menu -> null; menu lines trimmed"] =
+  same(run('listOrNull("")'), null) && same(run('listOrNull(" milk tea \\n\\n cake ")'), ["milk tea", "cake"]);
+out["no category ticked -> null; ticked categories kept in order"] =
+  same(run("categoryOrNull([])"), null) && same(run('categoryOrNull(["cafe", "bar"])'), ["cafe", "bar"]);
+run('state.initial = { place_name: "A", category: null, menu_items: null, price_range: null }; '
+  + 'formValues = () => ({ place_name: "A", category: ["cafe"], menu_items: ["milk tea", "cake"], price_range: null })');
+out["changedFields sends only the changed new fields (category list, menu lines; empty stays out)"] =
+  same(run("changedFields()"), { category: ["cafe"], menu_items: ["milk tea", "cake"] });
 
 // saving a Clean decision with a fake server: the clip stays open for its next place / step, and moves on only when it is rejected or done
 const fakeSave = async (groups, saveNumber, kind, others = ["PP-z"]) => {
