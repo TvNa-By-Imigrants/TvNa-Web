@@ -1,0 +1,65 @@
+{
+  "clip_id": "PP-decf2376baf44279889eb6e2618d3c72",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Cuppu Coffee",
+      "place_name_alt": [
+        "Khapu Cafe and Bar",
+        "Khapu"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ម្តុំបាសាក់លេន",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ជាហាងកាហ្វេបែបផ្ទះវីឡាមានបរិយាកាសស្ងប់ស្ងាត់ មានកន្លែងអង្គុយបែប Tatami vibe និងកន្លែងខាងក្រៅមានខ្យល់អាកាសបរិសុទ្ធ សម្រួលដល់ការធ្វើ assignment និងអានសៀវភៅ។ មានកាហ្វេ cold brew រសជាតិផ្លែឈើស្រាលស្រទន់មិនល្វីង ព្រមទាំងម៉ាតឆាឈ្ងុយឆ្ងាញ់។",
+      "menu_items": [
+        "កាហ្វេ cold brew",
+        "កាហ្វេ",
+        "ម៉ាតឆា"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "លេខទូរស័ព្ទទំនាក់ទំនង៖ 0969689877",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "only neighborhood Bassac Lane is mentioned, no district name",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "នៅ Cuppu Coffee (ម្តុំបាសាក់លេន)",
+      "segment_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "clip_id": "PP-c77c1c5f43c642e49fcbe735d40fc661",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Ca Feve coffee",
+      "place_name_alt": [
+        "Kafev Coffee"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ម្ដុំទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងមានការតុបតែង concept បែបថ្មីយ៉ាងស្អាត ដោយមានសួនផ្កាចម្រុះពណ៌នៅខាងមុខហាង និងការដេគ័រខាងក្នុងស្អាត។ បរិយាកាស ពន្លឺ ប្លង់ និង prop រៀបចំបានស៊ីគ្នាល្អ ស័ក្តិសមបំផុតសម្រាប់អ្នកចូលចិត្តថតរូប និងមកអង្គុយញ៉ាំកាហ្វេ។",
+      "menu_items": null,
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district named",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned",
+        "menu_items": "no specific menu items mentioned"
+      },
+      "evidence_text": "មានឈ្មោះថា Kafev Coffee",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

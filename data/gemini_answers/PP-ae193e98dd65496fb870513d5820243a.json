@@ -1,0 +1,68 @@
+{
+  "clip_id": "PP-ae193e98dd65496fb870513d5820243a",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "គាវស្រួយ",
+      "place_name_alt": [],
+      "category": "restaurant",
+      "sub_category": "Wonton Noodles",
+      "price_range": "7000 ទៅ 10000 riel",
+      "area": null,
+      "area_description": "ទីតាំងហាងគាត់រាងពិបាករកបន្តិច",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "មីគាវនៅទីនេះមានតម្លៃធូរ ឆ្ងាញ់ សំបូរផ្លង់ថតរូបបែបចិនហុងកុង និងមាន lighting ភ្លឺល្អសម្រាប់អ្នកចូលចិត្តថតរូប។",
+      "menu_items": [
+        "មី",
+        "គាវ",
+        "set ពិភពគាវ"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "no district mentioned in transcript or caption",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហើយកន្លែងដែលខ្ញុំបានមកញ៉ាំថ្ងៃហ្នឹងគឺឈ្មោះ គាវស្រួយ",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "flags": []
+    }
+  ]
+}

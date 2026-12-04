@@ -1,0 +1,69 @@
+{
+  "clip_id": "PP-2baaf4b841f5490a87cf786b77182eaa",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Long Beach Coffeehouse",
+      "place_name_alt": [
+        "Logbook Coffee"
+      ],
+      "category": "cafe",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ស្ថិតនៅខាងភ្នំពេញថ្មី, Cambodia Town Road OCIC",
+      "google_maps_url": null,
+      "opening_hours": "7:00 AM-5:00 PM",
+      "speaker_opinion": "ហាងនេះមានកន្លែងថតរូបស្អាតៗទាំងខាងក្រៅនិងខាងក្នុង ព្រមទាំងមានទីធ្លានិងកន្លែងអង្គុយច្រើន។ មានជម្រើសភេសជ្ជៈច្រើនដូចជា តែសមុទ្រ តែត្រសក់ តែផ្លែប៉ោម កាហ្វេ និងម៉ាត់ឆា ព្រមទាំងមានការតាំងបង្ហាញរូបថតបុគ្គលខ្មែរឆ្នើមៗនៅក្រៅប្រទេសផងដែរ។",
+      "menu_items": [
+        "តែសមុទ្រ",
+        "តែត្រសក់",
+        "តែផ្លែប៉ោម",
+        "កាហ្វេ",
+        "ម៉ាត់ឆា"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "no district explicitly named",
+        "sub_category": "not mentioned"
+      },
+      "evidence_text": "📍Long Beach Coffeehouse",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

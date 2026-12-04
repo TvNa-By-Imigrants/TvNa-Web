@@ -1,0 +1,83 @@
+{
+  "clip_id": "PP-e582ac97db9e4972854ee481564d34b2",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Boré Restaurant",
+      "place_name_alt": [
+        "Bồ Đề Restaurant"
+      ],
+      "category": "restaurant",
+      "sub_category": "Vietnamese",
+      "price_range": null,
+      "area": null,
+      "area_description": "located in Wat Phnom area",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "They serve food straight onto the table without any plates. Every topping is cooked very well, from the pork meat to fish meatballs and their kapi sauce, making it a great menu to try if you love wrap food or rice paper.",
+      "menu_items": [
+        "ខ្ទិះមាំ hot pot soup",
+        "bún đậu",
+        "pork meat",
+        "fish meatball",
+        "កាពិ sauce"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "not mentioned",
+        "area": "only neighborhood/landmark area mentioned, no district named",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "Boré Restaurant",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

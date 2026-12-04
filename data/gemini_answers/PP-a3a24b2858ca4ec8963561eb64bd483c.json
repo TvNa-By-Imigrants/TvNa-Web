@@ -1,0 +1,67 @@
+{
+  "clip_id": "PP-a3a24b2858ca4ec8963561eb64bd483c",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "ផ្ទះមីប៉ក់-Mee Pok House",
+      "place_name_alt": [
+        "ផ្ទះ មីប៉ក់"
+      ],
+      "category": "restaurant",
+      "sub_category": null,
+      "price_range": null,
+      "area": null,
+      "area_description": "ម្ដុំ ស្ដុប ទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "ហាងនេះធ្វើម្ហូបមានអនាម័យ រសជាតិឆ្ងាញ់ តម្លៃសមរម្យ។ ទឹកស៊ុបឈ្ងុយឆ្ងាញ់ សរសៃមីស្រួលញ៉ាំ ហើយសាច់ហាន់ថ្មីៗជារៀងរាល់ថ្ងៃ។ ក្រៅពីមីប៉ក់ក៏មានជម្រើសផ្សេងទៀតដូចជា ហាកាវ និងស៊ាវម៉ៃផងដែរ។",
+      "menu_items": [
+        "មីប៉ក់",
+        "ហាកាវ",
+        "ស៊ាវម៉ៃ"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": null,
+        "area": null
+      },
+      "missing_reasons": {
+        "price_range": "no specific price mentioned",
+        "area": "district not mentioned",
+        "sub_category": "not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "ហាង របស់ គាត់ មាន ឈ្មោះ ថា ផ្ទះ មីប៉ក់",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}

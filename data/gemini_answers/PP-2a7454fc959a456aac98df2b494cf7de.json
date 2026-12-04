@@ -1,0 +1,64 @@
+{
+  "clip_id": "PP-2a7454fc959a456aac98df2b494cf7de",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Oh My Burger",
+      "place_name_alt": [],
+      "category": "restaurant",
+      "sub_category": "Burger",
+      "price_range": "11,000 riel",
+      "area": null,
+      "area_description": "នៅជិត Exchange",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "burger កន្លែងនេះឆ្ងាញ់ ហើយតម្លៃសមរម្យ។ cheese គឺ cheesy ខ្លាំង ហើយ patty គឺ juicy ខ្លាំង ត្រូវ បាន highly recommend ឲ្យមកសាក។",
+      "menu_items": [
+        "cheeseburger",
+        "french fries and cheese"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "លក់ជាលក្ខណៈ family business",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "district not mentioned",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "កន្លែងនេះមានឈ្មោះថា Oh My Burger នៅជិត Exchange",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "flags": []
+    }
+  ]
+}

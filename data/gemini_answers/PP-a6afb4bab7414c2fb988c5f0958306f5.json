@@ -1,0 +1,92 @@
+{
+  "clip_id": "PP-a6afb4bab7414c2fb988c5f0958306f5",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v5"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Mr. Green Kebab Turkish",
+      "place_name_alt": [
+        "Mr. Green",
+        "ទួរគីកេបាប់",
+        "នំបុ័ងទួរគីរសជាតិដើម",
+        "កេបាប់ពូទួរគី"
+      ],
+      "category": "restaurant",
+      "sub_category": "Turkish",
+      "price_range": "10,000 - 14,000 រៀល",
+      "area": null,
+      "area_description": "ម្ដុំបឹងត្របែក និង ម្ដុំផ្សារទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": "ព្រឹកដល់ល្ងាច",
+      "speaker_opinion": "កេបាប់លក់ដោយជនជាតិទួរគីផ្ទាល់ សាច់ច្រើន រសជាតិឈ្ងុយឆ្ងាញ់ គ្រឿងប្រឡាក់ចូលជាតិគ្នាបានល្អ និងមានជម្រើសថែម Cheese។",
+      "menu_items": [
+        "កេបាប់",
+        "នំបុ័ងទួរគី",
+        "កេបាប់ cheese"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": "មានការទូទាត់ប្រាក់តាម Woori KHQR",
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "no district named, only neighborhoods mentioned"
+      },
+      "evidence_text": "សាច់ច្រេីនម្ល៉េះ​ ពូទួគី​ Mr. Green Kebab Turkish",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}
