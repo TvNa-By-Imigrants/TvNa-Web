@@ -187,7 +187,7 @@ PP-007.json  "Beans Barley", also "Beans and Barley"  (@pengpos)        ─┘  
 
 **Team rule, so 5c runs never clash:**
 1. **One person at a time** runs 5c. Say in the team chat before you start.
-2. No `git pull` or `git push` for 5c: the database is shared.
+2. No `git pull` or `git push` for 5c database writes. The default Compose database is local to your machine; if you deliberately point `DATABASE_URL` at a shared database, coordinate matching with the team.
 
 Every name that gets a `place_id` is added to that place's `aliases`, so next time it matches exactly. That's why "Beans Bali" (PP-005's other name) and "Beans and Barley" (PP-007's) are both in `aliases` now: a future video with either spelling matches at once.
 
@@ -256,7 +256,8 @@ Windows: `py -3.12 -m venv .venv`, `.venv\Scripts\pip install -r requirements.lo
 
 | Line | From | Needed for |
 |---|---|---|
-| `DATABASE_URL=` | the team lead (shared dev database) | everything: every stage and the review page read and write it |
+| `DATABASE_URL=` | `.env.example` (local Compose Postgres) | host-side stages and tests; Compose points the app container to `db:5432` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DB_PORT` | local values in `.env.example` | credentials and host port for the Compose `db` service |
 | `CLOUDINARY_CLOUD_NAME=`, `CLOUDINARY_API_KEY=`, `CLOUDINARY_API_SECRET=` | the team lead (Cloudinary Console → **Settings → API Keys**) | stage 2 cover pictures and 5d place photos. Without them stage 2 still makes the audio; 5d adds nothing |
 | `GEMINI_API_KEY=` | aistudio.google.com | stage 4 only. Cleaners can leave it empty |
 
@@ -280,7 +281,42 @@ This makes `python` mean the project's Python 3.12 with our exact packages (`req
 python review_app.py
 ```
 
-Open `http://127.0.0.1:8765`. It runs on your own computer only; clips and photos are shared through the database and Cloudinary. Stop it with `Ctrl+C`.
+Open `http://127.0.0.1:8765`. It runs on your own computer only; clips and places are stored in the configured database, and photos are on Cloudinary. Stop it with `Ctrl+C`.
+
+### Run the review page with Docker Compose
+
+Docker Compose runs two containers: `app` (review UI + API) and `db` (Postgres). The app uses `db:5432`; host-side Python commands use `127.0.0.1:5434`. The database is local to this checkout and is not shared with teammates or the remote `tvna-research` database. The generated website dataset stays in `data/results/` on the host.
+
+1. Copy `.env.example` to `.env`. Its defaults configure the local database. Add the Cloudinary keys to use photo uploads. Keep `.env` private; it is not included in the Docker image.
+2. Build and start the app:
+
+   ```sh
+   APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --build
+   ```
+
+   `APP_UID` and `APP_GID` let the container write to `data/results/` as your host user. On Docker Desktop, `docker compose up --build` is usually enough.
+
+3. Open `http://127.0.0.1:8765`. Stop with `Ctrl+C`, or run `docker compose down` in another terminal.
+
+To start only Postgres for running pipeline commands or integration checks from your host, use `docker compose up -d db`. Those commands read `DATABASE_URL` from `.env` and connect through `127.0.0.1:5434`. To use a different local port, set `DB_PORT` in `.env`. The offline suite `python tests/run_all.py` uses fake services and does not require the database.
+
+Each workstation gets its own persistent Compose database. It starts with the schema and the 14 districts, but no clips or places. It does not copy data from the old remote database. Do not use this local setup when you need teammates to see the same review data.
+
+### Production (VPS, Dokploy)
+
+`docker-compose.prod.yml` mirrors TvNa-Prototype's production file. Nothing is published to the host: the app is exposed on the internal network for the Dokploy proxy, and the database is reachable only by the app.
+
+1. Copy `.env.production.example` to `.env.production` on the server (or enter the values in Dokploy). Fill every `REQUIRED` value; Compose refuses to start without them. Use a long random database password with letters and digits only.
+2. Set `TVNA_ALLOWED_HOSTS` to the public hostname (for example `review.example.com`). The app accepts requests only for that host and this machine's localhost.
+3. Start:
+
+   ```sh
+   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+   ```
+
+4. Route the hostname to the `app` service on port 8765 with HTTPS in Dokploy.
+
+**Not yet in place:** the review app has no sign-in. Before the hostname is used, restrict it to the team (VPN, or authentication at the Dokploy proxy). Anyone who can reach the hostname can change review data. Also still open: a migration process for later schema changes (the SQL files run only on a new database volume), and automated backups.
 
 - Pick a clip in the sidebar and do its **Clean** step (see [Stage 5b](#stage-5b-team-review) for what each field means). Pick your name in **Cleaned by**.
 - Take different clips from your teammates; say in the team chat which ones. If the page says a clip "changed", someone else saved it: reload and check before saving again.
@@ -370,6 +406,9 @@ TvNa-Web/
 ├── review/texts_en.json          ← every message the team sees in 5d and the review page (English)
 ├── requirements.txt / requirements.lock.txt              ← packages (install from the lock file)
 ├── .env.example                  ← copy to .env, add your key
+├── docker-compose.yml            ← local app + Postgres test stack
+├── Dockerfile                    ← Python review app image
+├── .dockerignore                 ← keeps secrets and local data out of the image
 ├── data/
 │   ├── reference/                ← fixed lists, set once
 │   │   └── areas.json            ← the 14 Phnom Penh districts
@@ -380,14 +419,15 @@ TvNa-Web/
 │   └── results/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
-├── db/                           ← dev Postgres mirror (Track B)
-│   ├── migrations/001_initial.sql ← B1: the six tvna tables (new changes = new numbered file)
-│   └── import_dev.py             ← B2: JSON files → dev DB (safe to run twice)
+├── db/                           ← Postgres schema, local Compose bootstrap and importer
+│   ├── migrations/                ← numbered schema changes
+│   ├── init/002_seed_areas.sql    ← seed the districts for a new Compose database
+│   └── import_dev.py             ← JSON files → dev DB (safe to run twice)
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
 ```
 
-The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `db/migrations/001_initial.sql` creates it and `python db/import_dev.py` loads the current files (safe to run twice; see `docs/database-plan.md`). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
+The local Compose Postgres database stores clips and places for this checkout; its named volume persists across restarts. It is not automatically synchronized by `git pull` and does not connect to the previous remote `tvna-research` server. Photos and covers remain on Cloudinary; stage 6 writes the website snapshot to `data/results/final_dataset.json`. The website repo, TvNa-Prototype, has a separate Postgres database; loading our places into it is a later step.
 
 **When a condition is not met, where does the file go?**
 - **Bad link, or a duplicate in stage 1:** no file is made at all.
@@ -413,7 +453,7 @@ https://vt.tiktok.com/ZSpfUj3du/
 python stage1_new_clip.py --from-file links.txt --check-only
 ```
 
-**How duplicates are found:** every TikTok link has the video's number (`/video/7706878472664222982`). Stage 1 takes that number from each link (short links are expanded first) and compares it with every clip's `source.video_id` in the dev database, and with the links above it in the file. A match creates nothing, so no tokens are spent on it. The database is shared, so no `git pull` is needed for this check.
+**How duplicates are found:** every TikTok link has the video's number (`/video/7706878472664222982`). Stage 1 takes that number from each link (short links are expanded first) and compares it with every clip's `source.video_id` in the configured dev database, and with the links above it in the file. A match creates nothing, so no tokens are spent on it. With the default Compose setup, this check only sees clips in your local database; it does not check another teammate's or the old remote database.
 
 You'll see (real run, `--check-only`):
 
@@ -535,7 +575,7 @@ data/clips/PP-002.json            ← after the team fixed it in 5b
 
 ## Stage 5b: team review
 
-**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it. You do it on the review page (`python review_app.py`, see [Setup](#cleaners-open-the-review-page)); the clips live in the shared dev database.
+**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it. You do it on the review page (`python review_app.py`, see [Setup](#cleaners-open-the-review-page)); clips are read from the configured dev database (local Compose by default).
 
 ### 1. Find a clip
 
@@ -665,7 +705,7 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 4 ─► Clean (5b) ─► Match (5c) ─► Photo (5d) ─► Publish (6)
 ```
 
-Everything after stage 4 is done on the review page, one clip at a time, in this order. Clips, places and photos live in the shared dev database and Cloudinary: **no git step** for them.
+Everything after stage 4 is done on the review page, one clip at a time, in this order. Clips and places live in the configured database (local Compose by default); photos live on Cloudinary. Local database changes are not synced between teammates by git.
 
 1. **Split the clips:** agree in the team chat who takes which clips (use the sidebar filters). Two people on one clip: the second save gets a "changed" message, so reload and check.
 2. **Clean (5b):** verify, hold back or reject each place (see [Stage 5b](#stage-5b-team-review)).
@@ -680,7 +720,7 @@ The terminal commands in [How to run](#how-to-run) do the same steps for many cl
 ## Team rules
 
 **Collecting**
-- New clips go straight into the shared dev database: no git step. Say in the team chat when you add a batch.
+- New clips go into the configured dev database: no git step. With the default Compose setup they are local to your machine; coordinate how to share/export them before expecting teammates to see them.
 - Collect with `--from-file … --check-only` first. Only new videos go on to stages 2–4.
 
 **Data**

@@ -29,6 +29,7 @@ import argparse
 import base64
 import binascii
 import json
+import os
 import re
 import subprocess
 import sys
@@ -50,6 +51,8 @@ from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASE
                          is_verified, load_areas, load_json, name_key, name_score, text_or_none)
 
 HOST = "127.0.0.1"
+BIND_HOST = os.environ.get("TVNA_REVIEW_BIND_HOST", HOST)
+PUBLIC_HOSTS = {h.strip().lower() for h in os.environ.get("TVNA_ALLOWED_HOSTS", "").split(",") if h.strip()}
 DEFAULT_PORT = 8765
 STATIC_DIR = BASE_DIR / "review"
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -599,11 +602,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def check_from_here(self, method: str) -> None:
         """Refuse other websites: the Host must be this server (no DNS tricks), a browser's Origin must be this
-        page, and a POST must be JSON (a form on another site can't send that without asking first)."""
+        page, and a POST must be JSON (a form on another site can't send that without asking first). Hosts listed in
+        TVNA_ALLOWED_HOSTS (the production domain, served over https) are accepted too."""
         here = {f"{HOST}:{self.server.server_port}", f"localhost:{self.server.server_port}"}
         host = (self.headers.get("Host") or "").lower()
         origin = self.headers.get("Origin")
-        if host not in here or (origin is not None and origin.lower() not in {f"http://{h}" for h in here}):
+        origins = {f"http://{h}" for h in here} | {f"https://{h}" for h in PUBLIC_HOSTS}
+        if host not in here | PUBLIC_HOSTS or (origin is not None and origin.lower() not in origins):
             raise ApiError(403, "api.not_local")
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if method == "POST" and content_type != "application/json":
@@ -656,7 +661,7 @@ class ReviewServer(ThreadingHTTPServer):
         self.dataset_file = Path(dataset_file).resolve()
         self.areas_file = Path(areas_file).resolve()
         self.areas = load_areas(areas_file)
-        super().__init__((HOST, port), Handler)
+        super().__init__((BIND_HOST, port), Handler)
 
 
 def main():

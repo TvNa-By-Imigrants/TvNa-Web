@@ -2,14 +2,23 @@
 
 ## Overview
 
+> **Local development/testing update (2026-12-04):** the default setup is now
+> `docker compose up --build`, defined in `docker-compose.yml`, with an `app`
+> service and a local `db` service.
+> Host-side scripts use `DATABASE_URL` at `127.0.0.1:5434`; the app container
+> overrides it to `db:5432`. The Compose database has its own persistent volume,
+> is initialized with the existing schema and Phnom Penh districts, and starts
+> empty of clips/places. It is not synchronized with `tvna-research` or other
+> teammates. The remote database described below is not used by default.
+
 Two Postgres databases on the same VPS (`15.204.112.214:5433`), both run by a friend in Docker containers.
 
 | DB | Purpose | Who connects | Status |
 |----|---------|-------------|--------|
-| `tvna-research` (dev) | Full pipeline data, review app source of truth | Pipeline team | **Active — work here first** |
+| `tvna-research` (dev) | Previous shared dev database | Pipeline team | **Not used by the local Compose default** |
 | prod DB (separate container) | Website-facing subset only | Public website | Later — waiting on prod credentials |
 
-**Current focus: dev DB (Track B).** Track A (prod upsert/prune) starts when friend sends prod credentials.
+**Current local focus:** test against the Compose `db` service. The previous remote Track B database remains separate. Track A (prod upsert/prune) starts when friend sends prod credentials.
 
 **Progress:** B0 ✅ · B1 ✅ · B2 ✅ (2026-12-03) · **B3 next** · B4 later · Track A blocked on prod credentials.
 
@@ -83,9 +92,9 @@ Publish flow:
 
 ---
 
-## Development DB — full relational schema (Track B, active)
+## Development DB — full relational schema (Track B)
 
-The dev DB holds the whole pipeline. It lives in a dedicated `tvna` schema on `tvna-research` to avoid collisions with other research projects on that server.
+The schema below is used by the local Compose database. The previous shared `tvna-research` instance also used a dedicated `tvna` schema to avoid collisions with other research projects on that server.
 
 Tables (built in B1):
 
@@ -100,7 +109,7 @@ Tables (built in B1):
 
 Array fields (`segment_ids`, `menu_items`, `missing_fields`, etc.) stored as `int[]` / `text[]`. `gemini_answers/` stays as files only — not imported into the DB.
 
-Track B steps (active):
+Track B steps (historical status of the remote database):
 - **B0 — ✅ Done 2026-12-03.** Connected to `tvna-research`, created the `tvna` schema.
 - **B1 — ✅ Done 2026-12-03.** `db/migrations/001_initial.sql`: the six tables below, rerunnable.
 - **B2 — ✅ Done 2026-12-03.** `db/import_dev.py`: imports the current JSON files, safe to run twice.
@@ -166,10 +175,18 @@ file by itself.
 
 ## Connection strings
 
+The default local `.env` connection is:
+
 ```
-# .env  (never commit)
+DATABASE_URL=postgresql://tvna:tvna_dev@127.0.0.1:5434/tvna_web_dev
+```
+
+Inside Compose, the app uses the service hostname `db` and port `5432`; Compose
+sets that URL for the container. `DB_PORT` changes the host-side port.
+
+```
+# Previous shared remote DB (not the local Compose default)
 DATABASE_URL=postgresql://research_admin:<password>@15.204.112.214:5433/tvna-research
-PROD_DATABASE_URL=  # not yet received from friend
 ```
 
 The real password is in `.env` only, never in git. `@` in a password is encoded as

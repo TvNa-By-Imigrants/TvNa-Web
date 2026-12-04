@@ -1,0 +1,76 @@
+# Production Docker Compose file for the TvNa review app and its private Postgres.
+# Dokploy: set Compose Path to ./docker-compose.prod.yml and enter the variables from .env.production.example.
+# Or run directly:
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#
+# Nothing is published to the host: the app is exposed on the internal network for the Dokploy proxy
+# (HTTPS and the production hostname), and the database is reachable only by the app.
+# Access control is NOT in the app yet: protect the hostname (VPN or proxy authentication) before use.
+
+name: tvna-web-prod
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tvna}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-tvna_web}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/init/002_seed_areas.sql:/docker-entrypoint-initdb.d/002_seed_areas.sql:ro
+      - ./db/migrations/003_drop_clip_reject.sql:/docker-entrypoint-initdb.d/003_drop_clip_reject.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    environment:
+      TVNA_REVIEW_BIND_HOST: 0.0.0.0
+      TVNA_ALLOWED_HOSTS: ${TVNA_ALLOWED_HOSTS:?TVNA_ALLOWED_HOSTS is required, e.g. review.example.com}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tvna}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-tvna_web}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    command:
+      - python
+      - review_app.py
+      - --port
+      - "8765"
+    expose:
+      - '8765'
+    volumes:
+      - ./data/results:/app/data/results
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/', timeout=2).read(1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  db-data:

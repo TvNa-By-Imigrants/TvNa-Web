@@ -4,6 +4,27 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-04: Production Compose file mirrors TvNa-Prototype (no published ports, private DB)
+
+**Decision:**
+- `docker-compose.prod.yml` (project `tvna-web-prod`): `db` (Postgres 17) and `app`, with no published ports. The app is exposed on the internal network for the Dokploy proxy.
+- Required secrets (`POSTGRES_PASSWORD`, `TVNA_ALLOWED_HOSTS`) have no fallback; Compose refuses to start without them. Template: `.env.production.example`; `.gitignore` keeps `.env.*` secrets out of git and tracks the two example files.
+- `TVNA_ALLOWED_HOSTS` (comma-separated) adds the public hostname to the Host and Origin checks; Origin must be `https://` for those hosts. Local hosts behave as before.
+
+**Not done (open):** sign-in for the review app (needs a team decision: VPN or proxy authentication, or an app login), a restricted database role for the app, a migration process, and automated backups.
+
+## 2026-12-04: Local Compose Postgres for development and tests
+
+**Decision:**
+- The local Compose stack has two services: `app` (review UI/API) and `db` (Postgres 17). The app uses `db:5432`; host-side scripts use the Compose port on `127.0.0.1` (`DB_PORT`, default 5434).
+- A fresh DB initializes from the existing schema migration and seeds the 14 districts from `data/reference/areas.json`. A named volume keeps local test data between restarts.
+- `.env` and `.env.example` point host-side `DATABASE_URL` to this local DB. Compose overrides `DATABASE_URL` inside `app` to use the service hostname. The previous remote `tvna-research` DB is not contacted or modified by default.
+- The local DB is isolated per checkout and starts without clips or places; it is for local development/testing, not shared team review data.
+
+**Why:** the app and manual testing need a reproducible Postgres without depending on the shared research server. The Compose DB uses the same schema and keeps the host and container connection paths clear.
+
+---
+
 ## 2026-12-04: Stage 3 — a SAFETY answer is not a failure, but the backup model never runs
 
 **Found** (bulk run, clip `PP-2baaf4b841f5490a87cf786b77182eaa`, @obsok.official): stage 3 said `Gemini returned no transcript` twice. The audio is fine (`mean_volume -16.9 dB`, `max_volume -0.1 dB`, 79.5 s, 16 kHz mono) and the clip has speech (Logbook Coffee). Same WAV, same prompt, two models:

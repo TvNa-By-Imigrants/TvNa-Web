@@ -1,0 +1,15 @@
+.git
+.env*
+.venv
+**/__pycache__
+*.py[cod]
+
+data/_archive
+data/audio
+data/clips
+data/gemini_answers
+data/places
+data/results/*.json
+
+docs
+tests
