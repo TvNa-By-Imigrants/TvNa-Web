@@ -4,6 +4,17 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-05: Review sidebar keeps only the 4 step badges
+
+**Decision:**
+- The clip sidebar shows only the step badges: **Clean** (not verified yet), **Match** (verified, no real `place_id`), **Photo** (matched, no photo), **Ready** (can be published).
+- Dropped for now: the red "Needs fixing" badge, the place-level To review / Problems badges, and the Done / Rejected badges.
+- Later idea, not decided: two bug badges by who must act — **collect bug** (stages 1–4) and **cleaner bug** (stages 5–6).
+
+**Why:** the team needs to see where a clip is first; the bug labels need a clear rule for who fixes what before they are shown.
+
+---
+
 ## 2026-12-04: Stage 3 — a SAFETY answer is not a failure, but the backup model never runs
 
 **Found** (bulk run, clip `PP-2baaf4b841f5490a87cf786b77182eaa`, @obsok.official): stage 3 said `Gemini returned no transcript` twice. The audio is fine (`mean_volume -16.9 dB`, `max_volume -0.1 dB`, 79.5 s, 16 kHz mono) and the clip has speech (Logbook Coffee). Same WAV, same prompt, two models:

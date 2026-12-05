@@ -59,11 +59,6 @@ function placesPast(clip, step) {
   });
 }
 
-function clipHasProblem(clip) {
-  return Boolean(clip.error) || (clip.places || []).some((p) => p.group === "problems");
-}
-
-
 // --- the sidebar ---
 
 function stepLabel(step) {
@@ -106,8 +101,7 @@ function clipRow(clip) {
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goClip(clip.clip_id); } } },
     el("div", { class: "row1" },
       el("span", { class: "cid", text: clip.clip_id }),
-      el("span", { class: `badge badge-${step === "publish" ? "publish" : step}`, text: stepLabel(step) }),
-      clipHasProblem(clip) ? el("span", { class: "badge badge-problems", text: t("page.needs_fixing") }) : null),
+      el("span", { class: `badge badge-${step === "publish" ? "publish" : step}`, text: stepLabel(step) })),
     clip.caption ? el("div", { class: "cap", text: clip.caption }) : null);
 }
 
@@ -284,7 +278,6 @@ function cleanBody(summary) {
   const active = activeCleanPlace(summary);
   state.openPlace = { clipId: state.openClip, number: active };
   const list = el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
-    el("span", { class: `badge badge-${p.group}`, text: t(`page.group.${p.group}`) }),
     el("a", { class: "place-link", href: `#${state.openClip}`, "aria-current": p.number === active ? "true" : null,
       onclick: (e) => { e.preventDefault(); state.openPlace = { clipId: state.openClip, number: p.number }; renderDetail(); },
       text: `${p.number}. ${p.place_name || t("page.no_name")}` }))));

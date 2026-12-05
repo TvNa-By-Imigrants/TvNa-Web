@@ -275,8 +275,6 @@ button.danger { color: var(--bad); border-color: rgba(255, 90, 95, 0.4); }
   font-size: var(--text-xs);
   font-weight: 500;
 }
-.badge-problems { background: var(--bad-bg); color: var(--bad); }
-.badge-to_review { background: var(--warn-bg); color: var(--warn); }
 .badge-ready { background: var(--ok-bg); color: var(--ok); }
 /* clip step badges (combined page) */
 .badge-clean { background: var(--warn-bg); color: var(--warn); }
