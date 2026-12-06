@@ -11,7 +11,7 @@ const context = vm.createContext({
   location: { hash: "" }, fetch: () => Promise.reject(new Error("offline")), console,
 });
 const dir = path.join(__dirname, "..", "review");
-for (const file of ["common.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
+for (const file of ["common.js", "compare.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
 
 const run = (code) => vm.runInContext(code, context);
 const out = {};
@@ -197,6 +197,75 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   context.clipV = { clip_id: "PP-v", places: [P(1, "ready", { place_id: ID }), P(2, "ready"), P(3, "rejected"), P(4, "to_review")] };
   out["look back at clean: places past it (1 and 2), not the rejected one"] = same(run("placesPast(clipV, 'clean').map(p => p.number)"), [1, 2]);
   out["look back at match: only place 1 is past it"] = same(run("placesPast(clipV, 'match').map(p => p.number)"), [1]);
+
+  // the Compare box helpers (review/compare.js)
+  context.cmpWork = { place_name: "Tea Kingdom", area: "Chamkar Mon", google_maps_url: null, category: ["cafe"], price_range: [],
+                      area_description: [], opening_hours: ["8am-4pm"], menu_items: ["coffee"] };
+  context.cmpClip = { place_name: "Tea  kingdom", area: "Toul Kork", google_maps_url: "https://www.google.com/maps/place/x",
+                      category: ["Cafe", "bar"], price_range: ["$5"], area_description: [], opening_hours: [], menu_items: ["Coffee", "tea"] };
+  out["compare: a clip text that only differs in capitals/spaces is not new; a different one is"] =
+    run("compareNewValue(cmpWork, cmpClip, 'place_name')") === null && run("compareNewValue(cmpWork, cmpClip, 'area')") === "Toul Kork";
+  out["compare: a null place value takes the clip's value as new; a null/'' clip value is never new"] =
+    run("compareNewValue(cmpWork, cmpClip, 'google_maps_url')") !== null
+    && run("compareNewValue(cmpWork, { ...cmpClip, area: null }, 'area')") === null
+    && run("compareNewValue(cmpWork, { ...cmpClip, area: '' }, 'area')") === null
+    && run("compareNewValue(cmpWork, {}, 'area')") === null;
+  out["compare: new list items are the ones not there yet, ignoring capitals"] =
+    same(run("compareNewItems(cmpWork, cmpClip, 'category')"), ["bar"]) && same(run("compareNewItems(cmpWork, cmpClip, 'menu_items')"), ["tea"]);
+  out["compare: add skips '', null, spaces and duplicates (capitals ignored)"] = same(run(
+    "(() => { const w = compareCopy(cmpWork); compareAdd(w, 'menu_items', ''); compareAdd(w, 'menu_items', null); " +
+    "compareAdd(w, 'menu_items', '  '); compareAdd(w, 'menu_items', ' COFFEE '); compareAdd(w, 'category', ' bar '); return [w.menu_items, w.category]; })()"),
+    [["coffee"], ["cafe", "bar"]]);
+  out["compare: lines -> list drops blank lines and repeats; list -> lines round-trips"] =
+    same(run("compareLines(' a \\n\\n A\\nb  c\\n   ')"), ["a", "b  c"])
+    && same(run("compareLines('')"), []) && run("compareText(['x', 'y'])") === "x\ny"
+    && same(run("compareLines(compareText(['x', 'y']))"), ["x", "y"]);
+  out["compare: body sends '' as null and copies lists; dirty only when something really changed"] =
+    same(run("compareBody({ ...compareCopy(cmpWork), place_name: '  ', google_maps_url: '' }).place_name"), null)
+    && run("compareDirty({ saved: compareCopy(cmpWork), work: { ...compareCopy(cmpWork), google_maps_url: '' } })") === false
+    && run("compareDirty({ saved: compareCopy(cmpWork), work: { ...compareCopy(cmpWork), place_name: 'X' } })") === true
+    && run("compareDirty({ saved: compareCopy(cmpWork), work: { ...compareCopy(cmpWork), menu_items: [] } })") === true;
+  out["compare: a value that is not text/list comes in as null/[] (filled, null, '', missing)"] = same(run(
+    "compareCopy({ place_name: 5, area: null, google_maps_url: '', category: null, menu_items: [1, 'x'] })"),
+    { place_name: null, area: null, google_maps_url: "", category: [], price_range: [], area_description: [], opening_hours: [], menu_items: ["x"] });
+  context.cmpAnswer = { published: { ...context.cmpWork, popularity: 2, photos: [1, 2], mentions: [1], published_at: "t1" }, clip: context.cmpClip };
+  run("compares['tvna_p_a'] = compareStart('tvna_p_a', 1, cmpAnswer)");
+  out["compare: start keeps published_at and counts; untouched box is not unsaved; an edit is; cleared again is not"] =
+    run("compares['tvna_p_a'].publishedAt") === "t1" && same(run("compares['tvna_p_a'].stats"), { popularity: 2, mentions: 1, photos: 2 })
+    && run("compareUnsaved()") === false
+    && run("compares['tvna_p_a'].work.menu_items.push('tea'); compareUnsaved()") === true
+    && run("compares['tvna_p_a'].work = compareCopy(compares['tvna_p_a'].saved); compareUnsaved()") === false;
+
+  // right after "same place": Continue is blocked while the box has unsaved edits, then it leaves the compare view
+  run("renderDetail = () => { rendered = (typeof rendered === 'number' ? rendered : 0) + 1; }");
+  run("state.compareAfter = { clipId: 'PP-a', placeId: 'tvna_p_a', number: 1 }; state.openClip = 'PP-a'");
+  run("compares['tvna_p_a'].work.menu_items.push('tea')");
+  run("compareContinue()");
+  out["compare after match: Continue with unsaved edits stays on the compare view"] =
+    run("state.compareAfter !== null") === true && run("typeof rendered") === "undefined";
+  run("compares['tvna_p_a'].work = compareCopy(compares['tvna_p_a'].saved); compareContinue()");
+  out["compare after match: Continue with nothing unsaved leaves the compare view and redraws once"] =
+    run("state.compareAfter") === null && run("rendered") === 1;
+
+  // photos in the Compare box
+  out["compare photos: only entries with a text url are shown (filled, null, '', missing, not a list)"] =
+    same(run("compareUrls([{ url: 'a.jpg' }, { url: '' }, { url: null }, {}, null, 5, { url: 'b.jpg' }])"), ["a.jpg", "b.jpg"])
+    && same(run("compareUrls(null)"), []) && same(run("compareUrls(undefined)"), []);
+  run("compares.tvna_p_ph = { placeId: 'tvna_p_ph' }; reloaded = 0; opened = 0; compareLoadPhotos = async () => { reloaded += 1; };");
+  run("openClip = async () => { opened += 1; }; state.openClip = 'PP-a'; state.editPhotos = null");
+  await run("onPhotosChanged('tvna_p_ph')");
+  out["compare photos: closing the photo window with a Compare box open reloads only its photos, not the clip"] =
+    run("reloaded") === 1 && run("opened") === 0;
+  await run("onPhotosChanged('tvna_p_other')");
+  out["compare photos: any other place still reloads the clip as before"] = run("opened") === 1;
+
+  // Photo step: after adding photos the clip stays there until Next
+  run("state.photoWait = 'PP-w'");
+  out["photo wait: this clip, now at Publish -> stays in Photo"] = run("photoWaiting('PP-w', 'publish')") === true;
+  out["photo wait: another clip, or a step other than Publish -> no hold"] =
+    run("photoWaiting('PP-x', 'publish')") === false && run("photoWaiting('PP-w', 'photo')") === false && run("photoWaiting('PP-w', 'match')") === false;
+  run("state.photoWait = null");
+  out["photo wait: nothing set (null) -> no hold"] = run("photoWaiting('PP-w', 'publish')") === false;
 
   console.log(JSON.stringify(out));
 })();

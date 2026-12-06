@@ -22,7 +22,8 @@ from urllib.parse import urlsplit
 import psycopg
 
 from db.store import clip_store
-from tvna_common import AREAS_FILE, CATEGORIES, ClipError, as_list, category_list, connect_db, load_areas, load_clip, match_district
+from tvna_common import (AREAS_FILE, CATEGORIES, ClipError, as_list, category_list, connect_db, has_maps_code,
+                         load_areas, load_clip, match_district)
 
 STATUSES = ["rejected", "needs_review", "auto_added", "verified"]
 WAITING = ["needs_review", "auto_added"]
@@ -114,8 +115,12 @@ def check_place(place: dict, areas: List[dict]) -> List[str]:
                             f"{close_to(str(value), CATEGORIES)}")
 
     url = place.get("google_maps_url")
-    if isinstance(url, str) and url.strip() and not is_maps_link(url):
-        problems.append(f"google_maps_url is not a Google Maps link: {url}")
+    if isinstance(url, str) and url.strip():
+        if not is_maps_link(url):
+            problems.append(f"google_maps_url is not a Google Maps link: {url}")
+        elif not has_maps_code(url):
+            problems.append("google_maps_url has no place code: copy the full link from the browser address bar "
+                            "(the long .../maps/place/... link), not the Share button (Google link rule)")
 
     score, missing = place.get("completeness"), place.get("missing_fields")
     if isinstance(score, (int, float)) and isinstance(missing, list) and len(missing) != KEY_FIELDS - round(score * KEY_FIELDS):
@@ -137,8 +142,12 @@ def check_place(place: dict, areas: List[dict]) -> List[str]:
     return problems
 
 
+def fields_to_fill(place: dict) -> list:
+    return [f for f in ("area", "google_maps_url") if not place.get(f)]
+
+
 def still_to_do(place: dict) -> str:
-    todo = [f for f in ("area", "google_maps_url") if not place.get(f)]
+    todo = fields_to_fill(place)
     flags = [f for f in as_list(place.get("flags")) if isinstance(f, str)]
     parts = [f"fill {', '.join(todo)}"] if todo else []
     if flags:

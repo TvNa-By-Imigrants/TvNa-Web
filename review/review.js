@@ -9,11 +9,17 @@ const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", 
   "price_range", "opening_hours", "menu_items", "speaker_opinion", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
+// A full Maps link carries its place code in the text (mirrors MAPS_PLACE_CODE in tvna_common.py). A short Share
+// link (maps.app.goo.gl) has none, so it can't be verified - the Google link rule.
+const MAPS_CODE_RE = /(?:!1s|[?&]ftid=)0x[0-9a-f]+:0x[0-9a-f]+|[?&](?:query_place_id|cid)=[^&#]+/i;
+function mapsLinkStable(url) { return typeof url === "string" && MAPS_CODE_RE.test(url); }
 
 const state = {
   choices: null, clips: [], filter: "all", showDone: false,
   openClip: null, openPlace: null, clipData: null, form: null, initial: null, busy: false, flash: null,
   viewStep: null,     // an earlier step the cleaner clicked in the rail (null = the clip's current step)
+  compareAfter: null, // { clipId, placeId, number }: just picked an existing place, so show the Compare box before moving on
+  photoWait: null,    // clip id: photos were added in the Photo step, so stay there until the person clicks Next
   editPhotos: null,   // the place whose photos were opened from the edit view (its count, to notice a change)
 };
 
@@ -43,6 +49,11 @@ function clipStep(clip) {
 
 function placesAt(clip, step) {
   return (clip.places || []).filter((p) => placeStep(p) === step);
+}
+
+// After adding photos the clip would jump to Publish; it stays in the Photo step until the person clicks Next.
+function photoWaiting(clipId, realStep) {
+  return state.photoWait === clipId && realStep === "publish";
 }
 
 // A published clip can be edited, but only while "Show done" is on (otherwise done clips stay hidden).
@@ -196,8 +207,13 @@ function passedBody(summary, shown) {
     if (shown === "clean" && !p.published) {
       return el("button", { type: "button", class: "small", text: t("page.reopen"), onclick: () => reopenPlace(p.number, error) });
     }
+    if (shown === "photo" && p.place_published) return el("span", { class: "hint", text: t("page.photo_in_match") });
     if (shown === "photo" && realId(p.place_id)) {
       return el("button", { type: "button", class: "small", text: t("page.photo_manage"), onclick: () => openPhotoModal(p.place_id) });
+    }
+    if (shown === "match" && realId(p.place_id)) {
+      return el("button", { type: "button", class: "small", text: t("page.match_reedit"),
+        onclick: () => { state.compareAfter = { clipId: state.openClip, placeId: p.place_id, number: p.number }; renderDetail(true); } });
     }
     return null;
   };
@@ -213,10 +229,14 @@ function passedBody(summary, shown) {
 function renderDetail(focus = false) {
   const detail = $("detail");
   const summary = summaryOf(state.openClip);
-  const step = summary ? clipStep(summary) : "clean";
+  const realStep = summary ? clipStep(summary) : "clean";
+  if (state.photoWait && !photoWaiting(state.openClip, realStep) && realStep !== "photo") state.photoWait = null;
+  const step = photoWaiting(state.openClip, realStep) ? "photo" : realStep;
+  if (state.compareAfter && state.compareAfter.clipId !== state.openClip) state.compareAfter = null;
   const shown = summary && state.viewStep && STEP_ORDER.indexOf(state.viewStep) < (step === "done" ? STEP_ORDER.length : STEP_ORDER.indexOf(step))
     ? state.viewStep : step;
-  const body = shown !== step ? passedBody(summary, shown)
+  const body = state.compareAfter ? compareAfterBody()
+    : shown !== step ? passedBody(summary, shown)
     : step === "rejected" ? rejectedBody()
     : step === "clean" ? cleanBody(summary)
     : step === "match" ? matchBody(summary)
@@ -289,13 +309,16 @@ function cleanBody(summary) {
   state.form = state.clipData;
   const columns = el("div", { class: "columns" }, sourceSide(state.clipData, place, info), placeForm(place));
   // The form ids exist only once this tree is attached to the page, so read them after the detail is rendered.
-  queueMicrotask(() => { if (!$("f-name")) return; state.initial = formValues(); formChanged(); searchSame(); });
-  return el("div", {}, el("p", { class: "notice", text: t("page.clean_todo", { count: todo.length }) }), list, columns);
+  queueMicrotask(() => { if (!$("f-name")) return; state.initial = formValues(); formChanged(); });
+  return el("div", {}, list, columns);
 }
 
 // --- one place: what the video says (ported from the Clean page) ---
 
 function lines(value) { return value.split("\n").map((l) => l.trim()).filter(Boolean); }
+
+// The other names are typed in one box, separated by commas.
+function commaList(value) { return value.split(",").map((n) => n.trim()).filter(Boolean); }
 
 // A list field typed one item per line; nothing typed = null (the team rule), not [].
 function listOrNull(text) {
@@ -311,17 +334,34 @@ function categoryOrNull(values) {
 
 function section(title, ...kids) { return el("section", { class: "block" }, el("h3", { text: title }), ...kids); }
 
-function transcript(segments, used) {
+function transcript(segments) {
   if (!segments.length) return el("p", { class: "empty", text: t("page.no_transcript") });
-  const ids = new Set(Array.isArray(used) ? used : []);
-  return el("ol", { class: "transcript", start: "0" }, ...segments.map((s) => el("li",
-    { value: String(s.id), class: ids.has(s.id) ? "used" : null }, ids.has(s.id) ? el("mark", { text: s.text }) : s.text)));
+  return el("p", { class: "panel", text: segments.map((s) => s.text).join(" ") });
+}
+
+const FILL_LABELS = { area: "page.area", google_maps_url: "page.maps" };
+
+function toFill(info) {
+  const fields = Array.isArray(info.to_fill) ? info.to_fill : [];
+  return [
+    fields.length ? el("div", {}, el("h4", { text: t("page.to_fill") }),
+      el("ul", {}, ...fields.map((f) => el("li", { text: t(FILL_LABELS[f]) })))) : null,
+    info.held_back ? el("p", { text: t("page.held_back", { note: info.held_back }) }) : null,
+    info.to_fill && !fields.length && !info.held_back ? el("p", { text: t("page.all_filled") }) : null,
+  ].filter(Boolean);
+}
+
+function workBlock(info, flags) {
+  const known = flags.filter((f) => typeof f === "string");
+  const steps = [...toFill(info), known.length ? el("div", {}, el("h4", { text: t("page.flags") }), flagList(known)) : null]
+    .filter(Boolean);
+  return section(t("page.work"),
+    info.problems.length ? problemList(info.problems) : null,
+    steps.length ? el("div", { class: "panel work" }, ...steps) : null);
 }
 
 function flagList(flags) {
-  const known = flags.filter((f) => typeof f === "string");
-  if (!known.length) return el("p", { class: "empty", text: t("page.no_flags") });
-  return el("dl", { class: "flags" }, ...known.map((flag) => el("div", { class: "notice" },
+  return el("dl", { class: "flags" }, ...flags.map((flag) => el("div", {},
     el("dt", {}, el("code", { text: flag })),
     el("dd", { text: `flag.${flag}` in TEXTS ? t(`flag.${flag}`) : t("flag.unknown") }))));
 }
@@ -337,23 +377,28 @@ function sourceSide(data, place, info) {
   const video = typeof source.url === "string" && source.url.startsWith("https://") ? source.url : null;
   return el("div", { class: "source" },
     video ? el("p", {}, el("a", { href: video, target: "_blank", rel: "noopener noreferrer", text: t("page.open_video") })) : null,
-    section(t("page.problems"), problemList(info.problems)),
-    info.next_step ? section(t("page.next_step"), el("p", { class: "notice", text: info.next_step })) : null,
-    section(t("page.flags"), flagList(Array.isArray(place.flags) ? place.flags : [])),
+    workBlock(info, Array.isArray(place.flags) ? place.flags : []),
+    el("div", { class: "block form" }, noteField(place, false), formFoot(false)),
     section(t("page.caption"), el("p", { class: "caption", text: textOrNull(source.caption) || t("page.no_caption") })),
-    textOrNull(place.area_description) ? section(t("page.area_description"), el("p", { text: place.area_description })) : null,
-    textOrNull(place.evidence_text) ? section(t("page.evidence"), el("blockquote", { text: place.evidence_text })) : null,
-    section(t("page.transcript"), el("p", { class: "hint", text: t("page.transcript_hint") }),
-      transcript(data.segments || [], place.segment_ids)));
+    section(t("page.transcript"), transcript(data.segments || [])));
 }
 
 // --- one place: the form (ported from the Clean page) ---
+
+// The form fields each flag asks the person to check (shown as a yellow *).
+const FLAG_FIELDS = {
+  no_place_name: ["f-name"], name_is_tag: ["f-name"], name_from_caption: ["f-name"], asr_spelling_or_uncertain_name: ["f-name"],
+  evidence_not_found_in_transcript: ["f-name"], area_not_in_areas_list: ["f-area"],
+  low_confidence_field: ["f-category", "f-price", "f-area"],
+};
+let flaggedFields = new Set();
 
 function field(id, labelKey, control, { required = false, placeholderKey = null, aside = null } = {}) {
   if (placeholderKey) control.placeholder = t(placeholderKey);
   return el("div", { class: "field" },
     el("div", { class: "label-row" },
-      el("label", { for: id }, t(labelKey), required ? el("span", { class: "req", "aria-hidden": "true", text: " *" }) : null),
+      el("label", { for: id }, t(labelKey), required ? el("span", { class: "req", "aria-hidden": "true", text: " *" }) : null,
+        flaggedFields.has(id) ? el("span", { class: "check", title: t("page.check_field"), text: " *" }) : null),
       aside),
     control);
 }
@@ -382,13 +427,12 @@ function categoryPicker(value) {
   const picked = [...new Set(list.filter((v) => typeof v === "string" && v))];
   const known = state.choices.categories;
   const order = [...picked, ...known.filter((c) => !picked.includes(c))];
-  const summary = (details) => {
-    const n = details.querySelectorAll("input:checked").length;
-    const text = details.querySelector("summary");
-    if (text) text.textContent = n ? t("page.category_count", { count: n }) : t("page.category_none");
-  };
-  return el("details", { id: "f-category", class: "pick", onchange: (e) => summary(e.currentTarget) },
-    el("summary", { text: picked.length ? t("page.category_count", { count: picked.length }) : t("page.category_none") }),
+  const tags = (names) => names.length ? names.map((n) => el("span", { class: "tag", text: n }))
+    : [el("span", { class: "hint", text: t("page.category_none") })];
+  const showTags = (details) => details.querySelector("summary")
+    .replaceChildren(...tags([...details.querySelectorAll("input:checked")].map((input) => input.value)));
+  return el("details", { id: "f-category", class: "pick", onchange: (e) => showTags(e.currentTarget) },
+    el("summary", {}, ...tags(picked)),
     el("div", { class: "ticks" }, ...order.map((c) =>
       el("label", { class: "tick" }, el("input", { type: "checkbox", value: c, checked: picked.includes(c) }), c))));
 }
@@ -402,7 +446,7 @@ function categoriesValue() {
 function formValues() {
   return {
     place_name: textOrNull($("f-name").value),
-    place_name_alt: lines($("f-alt").value),
+    place_name_alt: commaList($("f-alt").value),
     area: textOrNull($("f-area").value),
     google_maps_url: textOrNull($("f-maps").value),
     category: categoriesValue(),
@@ -420,98 +464,66 @@ function changedFields() {
   return Object.fromEntries(FORM_FIELDS.filter((k) => JSON.stringify(now[k]) !== JSON.stringify(state.initial[k])).map((k) => [k, now[k]]));
 }
 
-function swapName(other) {
-  const current = textOrNull($("f-name").value);
-  const alt = lines($("f-alt").value).map((name) => (name === other ? current : name)).filter(Boolean);
-  $("f-name").value = other;
-  $("f-alt").value = alt.join("\n");
-  formChanged();
-}
-
-function renderSwaps() {
-  const current = textOrNull($("f-name").value);
-  $("f-swaps").replaceChildren(...lines($("f-alt").value).filter((n) => n !== current).map((name) =>
-    el("button", { type: "button", class: "small", text: t("page.use_name", { name }), onclick: () => swapName(name) })));
-}
-
 function readyToVerify() {
   const v = formValues();
   const district = state.choices.areas.some((a) => a.district === v.area);
-  return Boolean(v.place_name && district && v.google_maps_url && $("f-reviewer").value);
+  return Boolean(v.place_name && district && mapsLinkStable(v.google_maps_url) && $("f-reviewer").value);
 }
 
 function formChanged() {
   if (!$("f-name")) return;
-  renderSwaps();
   const name = textOrNull($("f-name").value);
   const maps = $("f-maps-search");
   if (maps) {
     maps.href = name ? MAPS_SEARCH + encodeURIComponent(name) : "#";
     maps.setAttribute("aria-disabled", String(!name));
   }
-  if ($("b-verify")) {   // the edit form has no Verify button or reviewer rules
-    $("b-verify").disabled = state.busy || !readyToVerify();
-    $("verify-hint").hidden = readyToVerify();
+  const warn = $("f-maps-warn");
+  if (warn) {
+    const url = textOrNull($("f-maps").value);
+    warn.hidden = !url || mapsLinkStable(url);   // shown only for a non-empty link with no place code
   }
+  if ($("b-verify")) $("b-verify").disabled = state.busy || !readyToVerify();   // the edit form has no Verify button
 }
 
-function sameCard(found) {
-  const photos = found.photos === null ? t("page.same_photos_bad") : t("page.same_photos", { count: found.photos });
-  const link = typeof found.google_maps_url === "string" && found.google_maps_url.startsWith("https://") ? found.google_maps_url : null;
-  const others = found.aliases.filter((name) => name !== found.place_name);
-  return el("li", { class: "same" },
-    el("p", {}, el("strong", { text: found.place_name || t("page.no_name") }), ` ${found.place_id}`),
-    others.length ? el("p", { class: "hint", text: t("page.same_also", { names: others.join(", ") }) }) : null,
-    el("p", {}, el("span", { class: found.why === "link" ? "badge badge-ready" : "badge",
-      text: found.why === "link" ? t("page.same_link") : t("page.same_name", { score: found.score }) }),
-      ` ${found.area || ""} · ${photos}`),
-    link ? el("p", { class: "row" },
-      el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: t("page.same_open") }),
-      el("button", { type: "button", class: "small", text: t("page.same_use_link"),
-        onclick: () => { $("f-maps").value = link; formChanged(); $("f-maps").focus(); } })) : null);
+function noteField(place, edit) {
+  const box = field("f-note", "page.note", el("textarea", { id: "f-note", rows: edit ? "2" : "1" }), { required: !edit, placeholderKey: "page.note_hint" });
+  box.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
+  return box;
 }
 
-async function searchSame() {
-  const box = $("same-results");
-  if (!box) return;
-  const v = formValues();
-  const query = new URLSearchParams();
-  for (const name of [v.place_name, ...v.place_name_alt].filter(Boolean)) query.append("q", name);
-  if (v.google_maps_url) query.append("maps", v.google_maps_url);
-  box.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
-  try {
-    const found = (await api(`/api/places?${query}`)).places;
-    box.replaceChildren(found.length ? el("ul", { class: "same-list" }, ...found.map(sameCard))
-      : el("p", { class: "empty", text: t("page.same_none") }));
-  } catch (e) {
-    box.replaceChildren(el("p", { class: "error", text: t("page.same_failed", { reason: e.message }) }));
-  }
+// The buttons: Save and publish on the edit page; Verify, Reject and Save and next on the Clean page.
+function formFoot(edit) {
+  return el("div", { class: edit ? "form-foot" : "clean-foot" },
+    el("div", { class: "actions" }, ...(edit
+      ? [el("button", { id: "b-save-publish", type: "button", class: "primary", text: t("page.save_publish"),
+        onclick: saveAndPublish })]
+      : [el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
+        el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
+        el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })])),
+    el("div", { id: "message", class: "message", role: "status" }));
 }
 
 function placeForm(place, mode = "clean") {
   const edit = mode === "edit";
+  flaggedFields = new Set((Array.isArray(place.flags) ? place.flags : []).flatMap((f) => FLAG_FIELDS[f] ?? []));
   const form = el("form", { class: "form", novalidate: true, onsubmit: (e) => e.preventDefault() },
     el("div", { class: "form-head" },
       el("h3", { text: t(edit ? "page.edit_heading" : "page.form_heading") }),
-      edit ? null : el("span", { class: "hint req", text: t("page.required") })),
-    field("f-name", "page.place_name", el("input", { id: "f-name", type: "text", autocomplete: "off",
-      value: place.place_name ?? "" }), { required: !edit }),
-    el("div", { id: "f-swaps", class: "row" }),
-    field("f-alt", "page.place_name_alt", el("textarea", { id: "f-alt", rows: "2" }), { placeholderKey: "page.place_name_alt_hint" }),
-    field("f-maps", "page.maps", el("input", { id: "f-maps", type: "url", inputmode: "url", autocomplete: "off",
-      value: place.google_maps_url ?? "" }), { required: !edit, placeholderKey: "page.maps_hint",
-      aside: el("a", { id: "f-maps-search", class: "aside-link", target: "_blank", rel: "noopener noreferrer",
-        text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } }) }),
-    edit ? null : el("section", { class: "same-box" },
-      el("div", { class: "label-row" },
-        el("h4", { text: t("page.same_heading") }),
-        el("button", { type: "button", class: "small", text: t("page.same_search"), onclick: searchSame })),
-      el("div", { id: "same-results" })),
-    el("div", { class: "pair" },
-      field("f-area", "page.area", areaSelect(place.area), { required: !edit }),
+      edit ? null : el("span", { class: "hint req", text: t("page.required") }),
       edit ? null : field("f-reviewer", "page.reviewer", reviewerSelect(place.cleaned_by), { required: true })),
+    el("div", { class: "line" },
+      field("f-name", "page.place_name", el("input", { id: "f-name", type: "text", autocomplete: "off",
+        value: place.place_name ?? "" }), { required: !edit }),
+      field("f-alt", "page.place_name_alt", el("input", { id: "f-alt", type: "text", autocomplete: "off" }),
+        { placeholderKey: "page.place_name_alt_hint" })),
+    el("div", { class: "line" },
+      field("f-maps", "page.maps", el("input", { id: "f-maps", type: "url", inputmode: "url", autocomplete: "off",
+        value: place.google_maps_url ?? "" }), { required: !edit, placeholderKey: "page.maps_hint",
+        aside: el("a", { id: "f-maps-search", class: "aside-link", target: "_blank", rel: "noopener noreferrer",
+          text: t("page.maps_search"), onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); } }) }),
+      field("f-area", "page.area", areaSelect(place.area), { required: !edit })),
     field("f-category", "page.category", categoryPicker(place.category)),
-    field("f-desc", "page.area_description", el("textarea", { id: "f-desc", rows: "2" }), { placeholderKey: "page.area_description_hint" }),
     el("div", { class: "pair" },
       field("f-price", "page.price_range", el("input", { id: "f-price", type: "text", autocomplete: "off" }),
         { placeholderKey: "page.price_range_hint" }),
@@ -519,25 +531,18 @@ function placeForm(place, mode = "clean") {
         { placeholderKey: "page.opening_hours_hint" })),
     field("f-menu", "page.menu_items", el("textarea", { id: "f-menu", rows: "3" }), { placeholderKey: "page.menu_items_hint" }),
     field("f-opinion", "page.speaker_opinion", el("textarea", { id: "f-opinion", rows: "2" }), { placeholderKey: "page.speaker_opinion_hint" }),
-    field("f-note", "page.note", el("textarea", { id: "f-note", rows: "2" }), { required: !edit, placeholderKey: "page.note_hint" }),
-    el("div", { class: "form-foot" },
-      edit ? null : el("p", { id: "verify-hint", class: "hint", text: t("page.verify_hint") }),
-      el("div", { class: "actions" }, ...(edit
-        ? [el("button", { id: "b-save-publish", type: "button", class: "primary", text: t("page.save_publish"),
-          onclick: saveAndPublish })]
-        : [el("button", { id: "b-verify", type: "button", class: "primary", text: t("page.verify"), onclick: () => save("verify") }),
-          el("button", { type: "button", class: "danger", text: t("page.reject"), onclick: () => save("reject") }),
-          el("button", { type: "button", text: t("page.save_next"), onclick: () => save("next") })])),
-      el("div", { id: "message", class: "message", role: "status" })));
+    field("f-desc", "page.area_description", el("textarea", { id: "f-desc", rows: "2" }), { placeholderKey: "page.area_description_hint" }),
+    ...(edit ? [noteField(place, true), formFoot(true)] : []));
   form.querySelector("#f-alt").value = (Array.isArray(place.place_name_alt) ? place.place_name_alt : [])
-    .filter((n) => typeof n === "string").join("\n");
+    .filter((n) => typeof n === "string").join(", ");
   form.querySelector("#f-desc").value = typeof place.area_description === "string" ? place.area_description : "";
   form.querySelector("#f-price").value = typeof place.price_range === "string" ? place.price_range : "";
   form.querySelector("#f-hours").value = typeof place.opening_hours === "string" ? place.opening_hours : "";
   form.querySelector("#f-menu").value = (Array.isArray(place.menu_items) ? place.menu_items : [])
     .filter((n) => typeof n === "string").join("\n");
   form.querySelector("#f-opinion").value = typeof place.speaker_opinion === "string" ? place.speaker_opinion : "";
-  form.querySelector("#f-note").value = typeof place.cleaner_note === "string" ? place.cleaner_note : "";
+  form.querySelector("#f-maps").closest(".field").append(
+    el("p", { id: "f-maps-warn", class: "field-warn", hidden: true, text: t("page.maps_bad") }));
   form.addEventListener("input", formChanged);
   const reviewer = form.querySelector("#f-reviewer");
   if (reviewer) reviewer.addEventListener("change", (e) => remember(STORE.name, e.target.value));
@@ -795,6 +800,7 @@ async function matchSave(suffix, body) {
   try {
     const answer = await api(`/api/clips/${open.clipId}/places/${open.number}/${suffix}`, { version: state.clipData.version, ...body });
     state.flash = { text: t("page.match_saved", { clip_id: open.clipId, number: open.number, place_id: answer.place_id }), kind: "ok" };
+    if (suffix === "place-id") state.compareAfter = { clipId: open.clipId, placeId: answer.place_id, number: open.number };
     await loadList();
     state.busy = false;                  // the next step's buttons are drawn enabled
     await openClip(open.clipId, true);   // reopen: the clip moves itself to its next step (another match, or Photo)
@@ -823,7 +829,7 @@ function matchBody(summary) {
   const alts = (Array.isArray(place.place_name_alt) ? place.place_name_alt : []).filter((n) => typeof n === "string" && n.trim());
   queueMicrotask(() => { if ($("match-results")) searchMatch(); });
   return el("div", {},
-    el("p", { class: "notice", text: t("page.match_todo", { count: todo.length }) }), list,
+    el("p", { class: "panel", text: t("page.match_todo", { count: todo.length }) }), list,
     el("div", { class: "detail-head" }, el("div", {},
       el("h3", {}, el("strong", { text: place.place_name || t("page.no_name") }), place.area ? ` · ${place.area}` : null),
       alts.length ? el("p", { class: "hint", text: t("page.same_also", { names: alts.join(", ") }) }) : null,
@@ -839,19 +845,28 @@ function matchBody(summary) {
 // --- the Photo step (5d): each matched place needs at least one photo ---
 
 function photoBody(summary) {
-  const todo = placesAt(summary, "photo");
-  if (!todo.length) return el("p", { class: "ok", text: t("page.photo_all") });
+  const need = placesAt(summary, "photo");
+  const waiting = state.photoWait === state.openClip;
+  // After adding photos the places stay listed (so more can be added) until the person clicks Next.
+  const shown = waiting ? (summary.places || []).filter((p) => !p.place_published && ["photo", "publish"].includes(placeStep(p))) : need;
+  if (!shown.length) return el("p", { class: "ok", text: t("page.photo_all") });
   return el("div", {},
-    el("p", { class: "notice", text: t("page.photo_todo", { count: todo.length }) }),
-    el("ul", { class: "mini-places" }, ...todo.map((p) => el("li", {},
+    need.length ? el("p", { class: "notice", text: t("page.photo_todo", { count: need.length }) }) : el("p", { class: "ok", text: t("page.photo_all") }),
+    el("ul", { class: "mini-places" }, ...shown.map((p) => el("li", {},
       el("span", { class: "place-name", text: `${p.number}. ${p.place_name || t("page.no_name")} · ${p.place_id}` }),
-      el("button", { type: "button", class: "small primary", text: t("page.photo_manage"),
-        onclick: () => openPhotoModal(p.place_id) })))));
+      el("button", { type: "button", class: need.includes(p) ? "small primary" : "small", text: t("page.photo_manage"),
+        onclick: () => { state.photoWait = state.openClip; openPhotoModal(p.place_id); } })))),
+    waiting && !need.length
+      ? el("div", { class: "actions" }, el("button", { type: "button", class: "primary", text: t("page.photo_next"),
+        onclick: () => { state.photoWait = null; renderDetail(true); } }))
+      : null);
 }
 
 // Called by the photo window when it closes: the clip may now have enough photos to publish.
 async function onPhotosChanged(placeId) {
   if (!state.openClip) return;
+  const box = compares[placeId];
+  if (box && $(`cmp-${placeId}`)) { await compareLoadPhotos(box); return; }   // the Compare box keeps its unsaved edits
   const watch = state.editPhotos;
   state.editPhotos = null;
   await loadList();

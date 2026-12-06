@@ -113,7 +113,9 @@ def connect_db(url: Optional[str] = None):
     psycopg is imported here, so the stages that never touch the database don't load it."""
     import psycopg
 
-    return psycopg.connect(database_url(url), connect_timeout=15)
+    # keepalives: a connection the network dropped (sleep, Wi-Fi change) fails in about a minute instead of hanging
+    return psycopg.connect(database_url(url), connect_timeout=15, keepalives=1, keepalives_idle=30,
+                           keepalives_interval=10, keepalives_count=3)
 
 
 class ClipError(Exception):
@@ -372,6 +374,12 @@ def has_khmer(text: Optional[str]) -> bool:
     return bool(KHMER.search(text or ""))
 
 
+def has_maps_code(url: Optional[str]) -> bool:
+    """True when a Maps link carries its place code in the text (a full address-bar link), so the code can be
+    read with no internet. False for a short Share link (maps.app.goo.gl), which hides the code behind a redirect."""
+    return bool(url and MAPS_PLACE_CODE.search(url))
+
+
 def maps_key(url: Optional[str]) -> Optional[str]:
     """The place code in a Google Maps link, the same for every link to one place. Short Share links
     (maps.app.goo.gl) are followed first. None for no link; ValueError if the link has no place code."""
@@ -382,7 +390,7 @@ def maps_key(url: Optional[str]) -> Optional[str]:
         url = follow_redirects(url, MAPS_PLACE_CODE, "Google Maps", "place")
     m = MAPS_PLACE_CODE.search(url)
     if not m:
-        raise ValueError("no place code in this link (use the Share link of the place)")
+        raise ValueError("no place code in this link (copy the full link from the browser address bar, not the Share button)")
     return f"fid:{m.group(1).lower()}" if m.group(1) else f"{m.group(2).lower()}:{m.group(3)}"
 
 

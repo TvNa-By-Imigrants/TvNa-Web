@@ -152,7 +152,7 @@ res, err = save(p, 1, {"verification_status": "verified", "area": "Prampi Makara
                        "google_maps_url": "https://example.com/cafe"})
 check("6 verified with a link that isn't Google Maps: refused", "not a Google Maps link" in err and p.read_bytes() == raw, err)
 full = {"verification_status": "verified", "area": "Prampi Makara", "cleaned_by": "Dara",
-        "google_maps_url": "https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8"}
+        "google_maps_url": "https://www.google.com/maps/place/Beans/@11.5,104.9,14z/data=!4m6!3m5!1s0x3109514b45efb075:0x7d368129ef112630"}
 res, err = save(p, 1, full)
 check("6 verified with everything: saved, no problems", not err and res["saved"] and res["problems"] == []
       and load(p)["fields"][0]["verification_status"] == "verified", (err, res))
@@ -213,7 +213,7 @@ res, err = save(p, 1, {"opening_hours": None})
 check('G4 "" in the file, changed to null: saved as null (fixes the file)', not err and res["saved"]
       and load(p)["fields"][0]["opening_hours"] is None, (err, res))
 q = place(verification_status="verified", area="Prampi Makara", cleaned_by="Dara",
-          google_maps_url="https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8", missing_fields=["area", "x"])
+          google_maps_url="https://www.google.com/maps/place/Beans/@11.5,104.9,14z/data=!4m6!3m5!1s0x3109514b45efb075:0x7d368129ef112630", missing_fields=["area", "x"])
 p = clip_file("PP-023", places=[q])
 raw = p.read_bytes()
 res, err = save(p, 1, {"notes": "small fix"})

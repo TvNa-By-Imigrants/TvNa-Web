@@ -18,13 +18,14 @@ import sys
 from pathlib import Path
 
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from import_dev import (  # noqa: E402
     ALIASES_SQL, CLIPS_SQL, FIELDS_SQL, PHOTOS_SQL, PLACES_SQL, alias_rows, clip_row, field_rows, photo_rows,
     place_row,
 )
-from tvna_common import name_key  # noqa: E402
+from tvna_common import name_key, text_or_none  # noqa: E402
 
 CLIP_COLUMNS = (
     "clip_id", "audio_file", "source_url", "source_video_id", "source_platform", "source_creator",
@@ -40,6 +41,34 @@ FIELD_COLUMNS = (
 )
 PLACE_COLUMNS = ("place_id", "place_name", "area", "google_maps_url")
 PHOTO_COLUMNS = ("place_id", "position", "url", "source", "credit", "sha256")
+FINAL_LIST_COLUMNS = ("category", "price_range", "area_description", "opening_hours", "menu_items")
+FINAL_COLUMNS = ("place_id", "place_name", "area", "google_maps_url", "popularity",
+                 *FINAL_LIST_COLUMNS, "photos", "mentions")
+# Stage 6 refreshes these three on every publish. The other 8 columns (place_name, area, google_maps_url and the
+# five lists) belong to the team once a row exists (the Compare box), so a later publish keeps them.
+FINAL_REFRESH_COLUMNS = ("popularity", "photos", "mentions")
+FINAL_REFRESH_INDEX = tuple(FINAL_COLUMNS.index(c) for c in FINAL_REFRESH_COLUMNS)
+# The 8 team-owned fields the Compare box saves: three text columns, then the five lists.
+FINAL_TEAM_SCALARS = ("place_name", "area", "google_maps_url")
+FINAL_TEAM_COLUMNS = (*FINAL_TEAM_SCALARS, *FINAL_LIST_COLUMNS)
+_FINAL_SET = ", ".join([f"{c} = %s" for c in FINAL_TEAM_SCALARS]
+                       + [f"{c} = %s::text[]" for c in FINAL_LIST_COLUMNS])
+# Saves only the 8 team columns and bumps published_at. The caller holds a FOR UPDATE lock and has already checked
+# published_at, so the WHERE is on place_id alone.
+FINAL_UPDATE_SQL = f"""
+UPDATE tvna.final_dataset SET {_FINAL_SET}, published_at = now()
+WHERE place_id = %s
+RETURNING {", ".join(FINAL_COLUMNS)}, published_at
+"""
+# On conflict this overwrites every column, so callers must pass a row that already has the team fields they want kept.
+# replace() does: plan_changes merges the stored team fields into the row before it is written here.
+FINAL_SQL = f"""
+INSERT INTO tvna.final_dataset ({", ".join(FINAL_COLUMNS)})
+VALUES (%s, %s, %s, %s, %s, %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s, %s)
+ON CONFLICT (place_id) DO UPDATE SET
+    {", ".join(f"{c} = EXCLUDED.{c}" for c in FINAL_COLUMNS[1:])},
+    published_at = now()
+"""
 
 
 def _day(value):
@@ -218,6 +247,114 @@ class PlaceStore:
     def save(self, place: dict) -> None:
         with self.conn.transaction(), self.conn.cursor() as cur:
             write_place(cur, place)
+
+
+def final_row(record: dict) -> tuple:
+    """One stage 6 record -> the tvna.final_dataset values, in FINAL_COLUMNS order. A text value that is "" or missing
+    is null; a missing list is []. A mention keeps only clip_id and speaker_opinion (the rest is read from tvna.clips)."""
+    photos = [{"url": p.get("url"), "source": text_or_none(p.get("source")), "credit": text_or_none(p.get("credit"))}
+              for p in record.get("photos") or []]
+    mentions = [{"clip_id": m["clip_id"], "speaker_opinion": text_or_none(m.get("speaker_opinion"))}
+                for m in record.get("mentions") or []]
+    return (record["place_id"], text_or_none(record.get("place_name")), text_or_none(record.get("area")),
+            text_or_none(record.get("google_maps_url")), int(record.get("popularity") or 0),
+            *(list(record.get(k) or []) for k in FINAL_LIST_COLUMNS), photos, mentions)
+
+
+def final_display(row: dict) -> dict:
+    """A tvna.final_dataset row read back (dict_row, FINAL_COLUMNS + published_at) -> the dict the review app shows:
+    the 8 team fields, popularity, photos, mentions, and published_at as an ISO string (the Compare box's version
+    guard). A missing list comes back as []."""
+    out = {c: row[c] for c in FINAL_COLUMNS}
+    for c in FINAL_LIST_COLUMNS:
+        out[c] = list(row[c] or [])
+    out["photos"] = list(row["photos"] or [])
+    out["mentions"] = list(row["mentions"] or [])
+    out["published_at"] = row["published_at"].isoformat() if row["published_at"] else None
+    return out
+
+
+def plan_changes(existing: dict, records: list) -> tuple:
+    """(rows to write, place_ids to delete, unchanged count). `existing` = {place_id: stored row as final_row gives it}.
+    A place with no row yet is built from the clips. A place that already has a row keeps its 8 team fields; only
+    popularity, photos and mentions are refreshed from the clips, and that row is written only when one of the three
+    changed. Stored places not in `records` are deleted."""
+    to_write, unchanged, seen = [], 0, set()
+    for record in records:
+        place_id = record["place_id"]
+        seen.add(place_id)
+        fresh = final_row(record)
+        stored = existing.get(place_id)
+        if stored is None:
+            to_write.append(fresh)
+            continue
+        target = list(stored)
+        for i in FINAL_REFRESH_INDEX:
+            target[i] = fresh[i]
+        target = tuple(target)
+        if target == stored:
+            unchanged += 1
+        else:
+            to_write.append(target)
+    return to_write, sorted(set(existing) - seen), unchanged
+
+
+class FinalDatasetStore:
+    """The published places in tvna.final_dataset. replace() is one transaction."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def replace(self, records: list) -> dict:
+        """Make the table match the stage 6 records: add new places, refresh an existing row's popularity/photos/
+        mentions while keeping its 8 team fields (published_at moves only for rows written), delete places no longer
+        published. Returns the counts."""
+        with self.conn.transaction(), self.conn.cursor() as cur:
+            cur.execute(f"SELECT {', '.join(FINAL_COLUMNS)} FROM tvna.final_dataset")
+            existing = {row[0]: tuple(row) for row in cur.fetchall()}
+            to_write, to_delete, unchanged = plan_changes(existing, records)
+            for row in to_write:
+                cur.execute(FINAL_SQL, (*row[:10], Jsonb(row[10]), Jsonb(row[11])))
+            if to_delete:
+                cur.execute("DELETE FROM tvna.final_dataset WHERE place_id = ANY(%s)", (to_delete,))
+        added = sum(1 for row in to_write if row[0] not in existing)
+        return {"added": added, "changed": len(to_write) - added, "removed": len(to_delete), "unchanged": unchanged}
+
+    def get(self, place_id: str):
+        """The published row as final_display() gives it (8 team fields + popularity/photos/mentions + published_at),
+        or None when there is no such row. The Compare box reads the place's published values from here."""
+        with self.conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(f"SELECT {', '.join(FINAL_COLUMNS)}, published_at FROM tvna.final_dataset WHERE place_id = %s",
+                        (place_id,))
+            row = cur.fetchone()
+        return final_display(row) if row else None
+
+    def published_mentions(self) -> set:
+        """(place_id, clip_id) for every mention in a published row: the clips already on the website."""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT place_id, mentions FROM tvna.final_dataset")
+            return {(place_id, m["clip_id"]) for place_id, mentions in cur.fetchall() for m in mentions or []
+                    if isinstance(m, dict) and isinstance(m.get("clip_id"), str)}
+
+    def update_team_fields(self, place_id: str, fields: dict, expected_published_at):
+        """Save the 8 team-owned fields of one row, guarded by published_at (the value get() handed the team). One
+        transaction; only the 8 columns and published_at change. A text value that is "" or missing is stored null,
+        a missing list []. Returns:
+          ("ok", row)        the saved row as final_display() gives it;
+          ("stale", now_at)  the row changed since the team read it (its current published_at);
+          ("missing", None)  there is no such row."""
+        values = [text_or_none(fields.get(c)) for c in FINAL_TEAM_SCALARS]
+        values += [list(fields.get(c) or []) for c in FINAL_LIST_COLUMNS]
+        with self.conn.transaction(), self.conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT published_at FROM tvna.final_dataset WHERE place_id = %s FOR UPDATE", (place_id,))
+            current = cur.fetchone()
+            if current is None:
+                return ("missing", None)
+            current_at = current["published_at"].isoformat() if current["published_at"] else None
+            if current_at != expected_published_at:
+                return ("stale", current_at)
+            cur.execute(FINAL_UPDATE_SQL, (*values, place_id))
+            return ("ok", final_display(cur.fetchone()))
 
 
 @contextlib.contextmanager

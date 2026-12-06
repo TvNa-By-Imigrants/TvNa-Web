@@ -83,8 +83,9 @@ finally:
         del sys.modules["psycopg"]
     else:
         sys.modules["psycopg"] = real
-check("B1 connect_db: psycopg gets the URL and connect_timeout=15",
-      got == "a connection" and fake.calls == [("postgresql://given@host/db", {"connect_timeout": 15})],
+check("B1 connect_db: psycopg gets the URL, connect_timeout=15 and the keepalives",
+      got == "a connection" and fake.calls == [("postgresql://given@host/db", {"connect_timeout": 15, "keepalives": 1, "keepalives_idle": 30,
+                                                    "keepalives_interval": 10, "keepalives_count": 3})],
       fake.calls)
 
 probe = subprocess.run([sys.executable, "-c", "import sys, tvna_common; print('psycopg' in sys.modules)"],

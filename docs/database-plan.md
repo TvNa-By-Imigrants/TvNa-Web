@@ -63,6 +63,7 @@ Clips are "mention-backing only" — they exist here so `final_dataset.mentions`
 | `menu_items` | `text[]` | |
 | `photos` | `jsonb` | Array of `{url, source, credit}` — Cloudinary URLs only |
 | `mentions` | `jsonb` | Array of `{clip_id, speaker_opinion}` — `clip_id` refs `clips` |
+| `published_at` | `timestamptz` | Set on insert and when the row's content changes; a re-run that changes nothing keeps it |
 
 **Images are in Cloudinary, not Postgres.** All `photos[].url` and `clips.cover_url` values are `https://res.cloudinary.com/...` URLs.
 
@@ -73,7 +74,7 @@ Clips are "mention-backing only" — they exist here so `final_dataset.mentions`
 Production data only changes when a team member clicks **Publish** in the review app. The pipeline never writes to prod automatically.
 
 Publish flow:
-1. Stage 6 builds `data/results/final_dataset.json` (verified places only).
+1. Stage 6 builds the verified places, writes `tvna.final_dataset` in the dev DB (one transaction, step 2 of the move, 2026-12-05) and `data/results/final_dataset.json`.
 2. `stage7_publish_prod.py` reads that file and runs one transaction:
    - Upsert `areas`
    - Upsert `clips` (derived from `mentions[].clip_id` + creator/video_url/cover_url)
@@ -97,27 +98,29 @@ Tables (built in B1):
 | `tvna.places` | `place_id` PK, `place_name`, `area` FK, `google_maps_url` |
 | `tvna.place_aliases` | `place_id` FK, `alias` |
 | `tvna.photos` | `place_id` FK, `url`, `source`, `credit`, `sha256` |
+| `tvna.final_dataset` | `place_id` PK, `area` FK, `popularity`, five `text[]` fields, `photos`/`mentions` jsonb, `published_at` (added 2026-12-05, migration 005) |
 
 Array fields (`segment_ids`, `menu_items`, `missing_fields`, etc.) stored as `int[]` / `text[]`. `gemini_answers/` stays as files only — not imported into the DB.
 
 Track B steps (active):
 - **B0 — ✅ Done 2026-12-03.** Connected to `tvna-research`, created the `tvna` schema.
 - **B1 — ✅ Done 2026-12-03.** `db/migrations/001_initial.sql`: the six tables below, rerunnable.
-- **B2 — ✅ Done 2026-12-03.** `db/import_dev.py`: imports the current JSON files, safe to run twice.
+- **B2 — ✅ Done 2026-12-03.** `db/import_dev.py`: imports the current JSON files, safe to run twice. (The import was removed 2026-12-05: the script now applies migrations only — see the decisions entry for that date.)
 - **B3** — Next. Review app reads from dev DB (behind a flag, falls back to files if DB not configured).
 - **B4** — Review app writes to dev DB. IDs stay locally generated; DB never mints IDs.
 
-### Run B0–B2
+### Run the migrations
 
 ```bash
 source .venv/bin/activate
-python db/import_dev.py --dry-run   # read + validate only, no connection
-python db/import_dev.py             # create/refresh the schema and import
+python db/import_dev.py --dry-run   # list the migration files, no connection
+python db/import_dev.py             # apply the pending ones
 ```
 
-`DATABASE_URL` comes from `.env`. The importer never deletes a place or a clip. It
-upserts places/clips and replaces each parent's child rows (aliases, photos,
-`clip_fields`) from the file.
+`DATABASE_URL` comes from `.env`. Each numbered file in `db/migrations` runs once, in
+order, and is recorded in `tvna.schema_migrations`; a second run applies nothing. The
+JSON import that used to run here was removed 2026-12-05: the dev DB is the source of
+truth now, so old files must not overwrite what the review app saved.
 
 Check the result:
 
@@ -127,19 +130,20 @@ import os, psycopg
 from dotenv import load_dotenv
 load_dotenv(".env")
 with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-    for table in ("areas", "places", "place_aliases", "photos", "clips", "clip_fields"):
+    for table in ("areas", "places", "place_aliases", "photos", "clips", "clip_fields", "final_dataset"):
         print(table, conn.execute(f"SELECT count(*) FROM tvna.{table}").fetchone()[0])
 EOF
 ```
 
 Notes:
+- **Dev DB state 2026-12-05:** `005_final_dataset.sql` applied here; `tvna.final_dataset` exists (13 columns, GIN on `category`) and is empty until stage 6 writes it (step 2). The dev DB already had an applied `005_add_clip_fields_sub_category` (file gone); version names only need to be unique, so two `005_*` are fine.
 - **Dev DB state 2026-12-03:** the six `tvna` tables exist, but `tvna.schema_migrations` is absent (left as is by choice). The next `python db/import_dev.py` creates it and re-runs 001 (rerunnable). The 6 pre-fresh-start clips and 2 places were removed from the dev DB; only the new batch clip `PP-bfc138f1…` remains. `areas` keeps the 14 districts.
-- `data/clips/duplicates/` is imported only when its `clip_id` is unique. The archived
-  copy `PP-36c4e240eaac4d06bc7330074ae16d6a.json` shares its `clip_id` with the kept
-  clip, so the importer skips it with a message.
-- `data/results/final_dataset.json` is not in the six dev tables yet. It is the
-  stage 6 output; B3 will decide whether the published snapshot needs its own table
-  or stays a file fallback.
+- `data/results/final_dataset.json` is the stage 6 output. The published rows now also
+  live in `tvna.final_dataset` (migration 005, 2026-12-05); stage 6 writes the table since
+  2026-12-05 (step 2; not yet run on the dev DB), and the review app reads "published" from it in step 3. The
+  JSON file stays as an optional export. In the table a mention is slim (`clip_id`, `speaker_opinion`); the website
+  query (step 4) joins `mentions[].clip_id` to `tvna.clips` for creator, video link and cover. The JSON keeps the
+  full mention.
 - `data/gemini_answers/` stays files only, as planned.
 
 ### B0 check (done)

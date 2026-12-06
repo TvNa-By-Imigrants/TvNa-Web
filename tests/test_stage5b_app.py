@@ -36,7 +36,7 @@ os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-k
 import psycopg  # noqa: E402
 import review_app as app  # noqa: E402
 import stage5c_match_places as s5c  # noqa: E402
-from fake_stores import BrokenStore, FakeClipStore, FakePlaceStore, StoredClip, connect  # noqa: E402
+from fake_stores import BrokenStore, FakeClipStore, FakeFinalStore, FakePlaceStore, StoredClip, connect  # noqa: E402
 import tvna_review as tr  # noqa: E402
 from tvna_common import CATEGORIES, load_areas  # noqa: E402
 
@@ -82,7 +82,7 @@ clip_file("PP-011", [place(place_name="Done Place", verification_status="verifie
                      place(place_name="Unmatched")])
 # PP-012: a verified, unmatched place (place 1 named, place 2 nameless) to exercise the "new place" route.
 clip_file("PP-012", [place(place_name="Fresh Spot", verification_status="verified", area="Chamkar Mon",
-                           google_maps_url="https://maps.app.goo.gl/fresh"),
+                           google_maps_url="https://www.google.com/maps?cid=1005"),
                      place(place_name=None, verification_status="verified")])
 clip_file("PP-006", [place()], duplicate_of="PP-002")
 clip_file("PP-ABC", [place()])
@@ -101,19 +101,23 @@ def place_entry(place_id, name, aliases=(), maps=None, photos=None, store=PLACES
 
 PHOTO = {"url": "https://res.cloudinary.com/x/a.jpg", "source": "Google Maps", "credit": "A"}
 place_entry("tvna_p_0001", "Hanjang Coffee & Eatery", ["Hanjang Coffee & Eatery", "Hanjan"],
-            "https://maps.app.goo.gl/abc", [PHOTO, dict(PHOTO, url="https://res.cloudinary.com/x/b.jpg")])
+            "https://www.google.com/maps?cid=1002", [PHOTO, dict(PHOTO, url="https://res.cloudinary.com/x/b.jpg")])
 place_entry("tvna_p_0002", "Tea Kingdom", photos=[])
-place_entry("tvna_p_0003", "Brown Coffee", maps="https://maps.app.goo.gl/xyz")
+place_entry("tvna_p_0003", "Brown Coffee", maps="https://www.google.com/maps?cid=1004")
 place_entry("tvna_p_0004", "Ha", photos=[PHOTO])
 place_entry("tvna_p_0005", "ហាងកាហ្វេ", photos="not a list")
+place_entry("tvna_p_0006", "Uratei BBQ", maps="https://www.google.com/maps/place/Uratei+BBQ/data=!3m5!1s0x3109514b45efb075:0x7d368129ef112630")
 
-DATASET = WORK / "dataset.json"  # the "published" places: tvna_p_0004 is live, so its clip place drops off the list
-DATASET.write_text(json.dumps([{"place_id": "tvna_p_0004"}, {"place_id": "tvna_p_0099"}]), encoding="utf-8")
+DATASET = WORK / "dataset.json"  # where Publish writes the file (the build is faked); never read for "published"
+DATASET.write_text("[]", encoding="utf-8")
+FINAL = FakeFinalStore()  # the published rows: tvna_p_0004 is live with PP-011's mention, so its clip place drops off the list
+FINAL.set_mentions("tvna_p_0004", [{"clip_id": "PP-011"}])
+FINAL.set_mentions("tvna_p_0099", [])
 
 LOG = io.StringIO()
 sys.stderr = LOG
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
-                          dataset_file=DATASET)
+                          dataset_file=DATASET, final=FINAL)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -158,13 +162,14 @@ check("1 list: stage 4 not run -> places null", clips["PP-003"]["places"] is Non
 check("1 list: a place that is not {...} -> problems; no caption -> null",
       clips["PP-005"]["places"] == [{"number": 1, "place_name": None, "verification_status": None,
                                      "place_id": None, "photo_count": None, "published": False,
-                                     "group": "problems", "problems": 1}]
+                                     "place_published": False, "group": "problems", "problems": 1}]
       and clips["PP-005"]["caption"] is None,
       clips["PP-005"])
 c11 = clips.get("PP-011", {})
-check("1 list: photo_count and published per place (real id only; no place in the DB or no id -> null/false)",
-      [(p["place_id"], p["photo_count"], p["published"]) for p in c11.get("places", [])]
-      == [("tvna_p_0004", 1, True), ("tvna_p_0002", 0, False), ("tvna_p_0404", None, False), (None, None, False)], c11)
+check("1 list: photo_count, published and place_published per place (real id only; no place in the DB or no id -> null/false)",
+      [(p["place_id"], p["photo_count"], p["published"], p["place_published"]) for p in c11.get("places", [])]
+      == [("tvna_p_0004", 1, True, True), ("tvna_p_0002", 0, False, False), ("tvna_p_0404", None, False, False),
+          (None, None, False, False)], c11)
 check("1 answers are JSON, not cached, with safe headers",
       head["Content-Type"] == "application/json; charset=utf-8" and head["Cache-Control"] == "no-store"
       and head["X-Content-Type-Options"] == "nosniff" and "default-src 'self'" in head["Content-Security-Policy"], head)
@@ -173,9 +178,9 @@ check("1 answers are JSON, not cached, with safe headers",
 status, ans, _ = call("/api/clips/PP-002")
 check("2 one clip: the whole file and its version", status == 200 and ans["clip"] == json.loads(P2.read_text())
       and ans["version"] == version(P2), (status, ans))
-check("2 one clip: each place's group, problems and next step", [p["number"] for p in ans["places"]] == [1, 2, 3]
-      and ans["places"][0]["group"] == "to_review" and "fill area" in ans["places"][0]["next_step"]
-      and ans["places"][1]["next_step"] is None and "BKK1" in ans["places"][2]["problems"][0], ans["places"])
+check("2 one clip: each place's group, problems and what is left to fill", [p["number"] for p in ans["places"]] == [1, 2, 3]
+      and ans["places"][0]["group"] == "to_review" and "area" in ans["places"][0]["to_fill"]
+      and ans["places"][1]["to_fill"] is None and "BKK1" in ans["places"][2]["problems"][0], ans["places"])
 for clip_id in ["PP-ABC", "pp-002", "PP-002.json", "PP-", "..%2F..%2Ftvna_common", "PP-%D9%A3", "PP-002%00"]:
     status, ans, _ = call(f"/api/clips/{clip_id}")
     check(f"2 bad id {clip_id!r}: 404", status == 404 and "not a clip id" in ans["error"], (status, ans))
@@ -270,13 +275,18 @@ first = ans["places"][0] if found else {}
 check("11 search by a name: the alike place with its names, district, link, photo count, why and score",
       found == [("tvna_p_0001", "name")] and first["place_name"] == "Hanjang Coffee & Eatery"
       and first["aliases"] == ["Hanjang Coffee & Eatery", "Hanjan"] and first["area"] == "Chamkar Mon"
-      and first["google_maps_url"] == "https://maps.app.goo.gl/abc" and first["photos"] == 2
+      and first["google_maps_url"] == "https://www.google.com/maps?cid=1002" and first["photos"] == 2
       and isinstance(first["score"], int), ans)
-status, ans, found = search("Hanjan Coffee", maps=" https://maps.app.goo.gl/xyz ")
+status, ans, found = search("Hanjan Coffee", maps=" https://www.google.com/maps?cid=1004 ")
 check("11 the same Maps link comes first (score 100), then names", found == [("tvna_p_0003", "link"),
       ("tvna_p_0001", "name")] and ans["places"][0]["score"] == 100 and ans["places"][0]["photos"] == 0, ans)
-status, ans, found = search("Unrelated", maps="https://maps.app.goo.gl/abc")
+status, ans, found = search("Unrelated", maps="https://www.google.com/maps?cid=1002")
 check("11 a link match alone is enough", found == [("tvna_p_0001", "link")], ans)
+status, ans, found = search("Totally Different", maps="https://www.google.com/maps/place/Uraetei+Lite+TTP/@11.5,104.9,14z/data=!4m6!1s0x3109514b45efb075:0x7d368129ef112630?entry=ttu")
+check("11 a different full link with the same place code still matches by link",
+      found == [("tvna_p_0006", "link")] and ans["places"][0]["score"] == 100, ans)
+status, ans, found = search("Totally Different", maps="https://maps.app.goo.gl/anything")
+check("11 a short Share link is not opened: no match by link, no internet", found == [] and OUTSIDE == [], (ans, OUTSIDE))
 status, ans, found = search("coffee")
 check("11 one name inside another counts (3+ letters), best score first",
       sorted(found) == [("tvna_p_0001", "name"), ("tvna_p_0003", "name")]
@@ -350,7 +360,7 @@ check("3 save: 200, cleaned values saved, the new version and the place sent bac
       status == 200 and ans["saved"] and saved["area"] == "Chamkar Mon" and saved["cleaned_by"] == NAME
       and saved["category"] == ["cafe"] and ans["version"] == version(P2) and ans["place"] == saved, (status, ans))
 check("3 save: the saved place's group and problems (a name but still needs_review, no note)",
-      ans["group"] == "problems" and ans["next_step"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
+      ans["group"] == "problems" and ans["to_fill"] is None and "cleaned_by is filled" in ans["problems"][0], ans)
 raw = P2.read_bytes()
 status, ans, _ = save("PP-002", 1, {"area": "Chamkar Mon", "cleaned_by": NAME}, version(P2))
 check("3 saving the same again: saved false, the file not written", status == 200 and ans["saved"] is False
@@ -404,7 +414,7 @@ if newid:
     pf = PLACES.get(newid)
     check("3c the new place file: name, the clip's district and Maps link, the clip's name as an alias, no photos",
           pf["place_name"] == "Fresh Spot" and pf["area"] == "Chamkar Mon"
-          and pf["google_maps_url"] == "https://maps.app.goo.gl/fresh" and pf["photos"] == []
+          and pf["google_maps_url"] == "https://www.google.com/maps?cid=1005" and pf["photos"] == []
           and "Fresh Spot" in pf["aliases"], pf)
     check("3c the new id is a fresh id, not one of the existing places",
           newid not in {"tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004", "tvna_p_0005"}, newid)
@@ -489,9 +499,9 @@ status, ans, _ = call("/api/clips/PP-011/preview", {}, method="POST")
 check("3e POST preview: 405", status == 405, (status, ans))
 
 # 3e. save + sync: an edit of a published place also updates the place record
-place_entry("tvna_p_0020", "Sync Place", maps="https://maps.app.goo.gl/sync", photos=[PHOTO])
+place_entry("tvna_p_0020", "Sync Place", maps="https://www.google.com/maps?cid=1001", photos=[PHOTO])
 P14 = clip_file("PP-014", [place(place_name="Sync Place", verification_status="verified", cleaned_by="Titi",
-                                 area="Chamkar Mon", google_maps_url="https://maps.app.goo.gl/sync",
+                                 area="Chamkar Mon", google_maps_url="https://www.google.com/maps?cid=1001",
                                  place_id="tvna_p_0020")])
 status, ans, _ = save("PP-014", 1, {"place_name": "Sync Place Renamed"}, version(P14))
 after = PLACES.get("tvna_p_0020") or {}
@@ -507,14 +517,14 @@ check("3e saving the same again: no clip write and no place write",
 
 P15 = clip_file("PP-015", [place(place_name="Hanjang Coffee & Eatery", verification_status="needs_review",
                                  place_id="tvna_p_0001", area="Chamkar Mon",
-                                 google_maps_url="https://maps.app.goo.gl/abc")])
+                                 google_maps_url="https://www.google.com/maps?cid=1002")])
 before = PLACES.get("tvna_p_0001")
 status, ans, _ = save("PP-015", 1, {"place_name": "Not Synced"}, version(P15))
 check("3e a place that is not verified: the clip saves, the place record is not touched",
       status == 200 and ans["saved"] and PLACES.get("tvna_p_0001") == before, (status, ans))
 
 P16 = clip_file("PP-016", [place(place_name="New Spot", verification_status="verified", cleaned_by="Titi",
-                                 area="Chamkar Mon", google_maps_url="https://maps.app.goo.gl/new",
+                                 area="Chamkar Mon", google_maps_url="https://www.google.com/maps?cid=1003",
                                  place_id="new")])
 before = PLACES.snapshot()
 status, ans, _ = save("PP-016", 1, {"place_name": "New Spot Renamed"}, version(P16))
@@ -540,23 +550,23 @@ for label, place_value in [("null", {"place_name": None}), ("empty", {"place_nam
           and saves == [], saves)
 saves.clear()
 check("3e sync writes a changed name, link and district; the old name becomes an alias",
-      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test 2", "google_maps_url": "https://maps.app.goo.gl/new",
+      tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test 2", "google_maps_url": "https://www.google.com/maps?cid=1003",
                                          "area": "Daun Penh"}) is True
       and saves == ["tvna_p_0030"]
       and SYNC.places.get("tvna_p_0030")["place_name"] == "Skip Test 2"
       and "Skip Test" in SYNC.places.get("tvna_p_0030")["aliases"]
       and SYNC.places.get("tvna_p_0030")["area"] == "Daun Penh"
-      and SYNC.places.get("tvna_p_0030")["google_maps_url"] == "https://maps.app.goo.gl/new",
+      and SYNC.places.get("tvna_p_0030")["google_maps_url"] == "https://www.google.com/maps?cid=1003",
       SYNC.places.get("tvna_p_0030"))
 saves.clear()
 check("3e sync again with the same values: no place write",
       tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "Skip Test 2",
-                                         "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "google_maps_url": "https://www.google.com/maps?cid=1003",
                                          "area": "Daun Penh"}) is False and saves == [])
 saves.clear()
 check("3e sync with a case-only name change updates place_name without adding an alias",
       tr.sync_place(SYNC, "tvna_p_0030", {"place_name": "skip test 2",
-                                         "google_maps_url": "https://maps.app.goo.gl/new",
+                                         "google_maps_url": "https://www.google.com/maps?cid=1003",
                                          "area": "Daun Penh"}) is True
       and SYNC.places.get("tvna_p_0030")["place_name"] == "skip test 2"
       and "Skip Test 2" not in SYNC.places.get("tvna_p_0030")["aliases"],

@@ -5,8 +5,8 @@ with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Clip
 
 API:
     GET  /api/clips                              every clip: id, caption start, its places with group, photo count,
-                                                 published and problem count
-    GET  /api/clips/PP-002                       one clip, its version, and each place's problems and next step
+                                                 published (this clip), place_published (the place has a row), problem count
+    GET  /api/clips/PP-002                       one clip, its version, and each place's problems and what is left to fill
     GET  /api/clips/PP-002/preview               the records stage 6 would publish for this clip (read-only)
     POST /api/clips/PP-002/places/1              {"version": "...", "changes": {...}} -> the saved place
                                                  (also updates the place record for name, Maps link and district)
@@ -20,6 +20,11 @@ API:
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
     POST /api/places/tvna_p_0001/photos/2/move   {"to": 1} -> reordered photos
     GET  /api/places?q=name&maps=link            places that may be the same place, each with its photo count
+    GET  /api/places/tvna_p_0001/compare?clip=PP-002&n=1
+                                                 a published place's row (8 team fields + popularity/photos/mentions)
+                                                 beside what this clip's matched field says, and the new values
+    POST /api/places/tvna_p_0001/compare         {"published_at": "...", "fields": {...}} -> save the 8 team fields
+                                                 of the published row (version-guarded; 409 if it changed meanwhile)
     GET  /api/texts                              review/texts_en.json
     GET  /api/choices                            districts, categories, statuses, reviewers
 
@@ -46,11 +51,12 @@ import stage5c_match_places as s5c
 import stage6_build_final_dataset as s6
 import tvna_photos
 import tvna_review as tr
-from db.store import clip_store, place_store
+from db.store import FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, FinalDatasetStore, clip_store, place_store
 from stage4_extract_places import split_transcript
-from stage5b_validate_clips import check_place, still_to_do
+from stage5b_validate_clips import check_place, fields_to_fill, is_maps_link
 from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
-                         is_verified, load_areas, load_json, name_key, name_score, text_or_none)
+                         has_maps_code, is_verified, load_areas, load_json, maps_key, match_district, name_key,
+                         name_score, norm, text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -81,7 +87,7 @@ class ApiError(Exception):
 def place_status(place, areas) -> dict:
     """The place's group (as in stage5b_validate_clips.py), its problems and, while waiting, what is left to do."""
     if not isinstance(place, dict):
-        return {"group": "problems", "problems": [tr.text("api.not_a_place")], "next_step": None}
+        return {"group": "problems", "problems": [tr.text("api.not_a_place")], "to_fill": None, "held_back": None}
     problems = check_place(place, areas)
     status = place.get("verification_status")
     if problems:
@@ -92,7 +98,10 @@ def place_status(place, areas) -> dict:
         group = "ready"
     else:
         group = "to_review"
-    return {"group": group, "problems": problems, "next_step": still_to_do(place) if group == "to_review" else None}
+    waiting = group == "to_review"
+    held_back = place.get("cleaner_note") if place.get("cleaned_by") else None
+    return {"group": group, "problems": problems, "to_fill": fields_to_fill(place) if waiting else None,
+            "held_back": held_back if waiting else None}
 
 
 def caption_start(clip: dict):
@@ -106,16 +115,10 @@ def real_place_id(value):
     return value if isinstance(value, str) and PLACE_ID.fullmatch(value) else None
 
 
-def published_ids(server) -> set:
-    """The place_ids already in the dataset (so a published place drops off the review list). Missing or broken
-    dataset -> no published places, never a crash."""
-    try:
-        data = load_json(server.dataset_file)
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(data, list):
-        return set()
-    return {r["place_id"] for r in data if isinstance(r, dict) and isinstance(r.get("place_id"), str)}
+def published_mentions(server) -> set:
+    """(place_id, clip_id) pairs already in tvna.final_dataset: a clip's place is published when this clip's mention is
+    in the place's row (a new clip on an already-published place still waits for its Publish)."""
+    return server.final.published_mentions()
 
 
 def photo_counts(server) -> dict:
@@ -129,6 +132,7 @@ def photo_counts(server) -> dict:
 
 
 def clip_summary(clip: dict, areas, published, counts) -> dict:
+    rows = {place_id for place_id, _ in published}   # places that have a published row (any clip)
     fields = clip.get("fields")
     places = None
     if isinstance(fields, list):
@@ -141,14 +145,15 @@ def clip_summary(clip: dict, areas, published, counts) -> dict:
                            "verification_status": place.get("verification_status"),
                            "place_id": place.get("place_id"),
                            "photo_count": counts.get(real) if real else None,
-                           "published": bool(real) and real in published,
+                           "published": bool(real) and (real, clip["clip_id"]) in published,
+                           "place_published": bool(real) and real in rows,
                            "group": info["group"], "problems": len(info["problems"])})
     return {"clip_id": clip["clip_id"], "caption": caption_start(clip), "places": places}
 
 
 def list_clips(server, body) -> dict:
     clips = [c for c in server.clips.all() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
-    published, counts = published_ids(server), photo_counts(server)
+    published, counts = published_mentions(server), photo_counts(server)
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
 
@@ -224,7 +229,7 @@ def save_one(server, body, clip_id: str, number: str) -> dict:
         if result["saved"] and place_id and is_verified(place):
             tr.sync_place(server, place_id, place)   # an edit of a published place also updates the place record
     info = place_status(result["place"], server.areas)
-    return {**result, "group": info["group"], "next_step": info["next_step"]}
+    return {**result, "group": info["group"], "to_fill": info["to_fill"], "held_back": info["held_back"]}
 
 
 def texts(server, body) -> dict:
@@ -244,10 +249,27 @@ def contained(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= CONTAINED_MIN and (a in b or b in a)
 
 
-def likeness(place: dict, names: list, link) -> dict:
-    """How much a place file looks like the place being reviewed: the same Maps link (as typed: short links are
-    not opened, so no internet), or names alike as in stage 5c (score, or one name inside the other)."""
-    if link and text_or_none(place.get("google_maps_url")) == link:
+def maps_code(url) -> str | None:
+    """The stable place code in a full Maps link (the same for every link to one place), read with no internet.
+    None when the link carries no code in its text: a short Share link is not followed (the Google link rule asks
+    the team to paste the full address-bar link, so a verified place always has one)."""
+    url = text_or_none(url)
+    if not url or not has_maps_code(url):
+        return None
+    try:
+        return maps_key(url)
+    except ValueError:
+        return None
+
+
+def likeness(place: dict, names: list, link, link_code) -> dict:
+    """How much a place file looks like the place being reviewed: the same Maps link (its place code, so two
+    different full links for one place still match, with no internet), or names alike as in stage 5c (score, or
+    one name inside the other)."""
+    place_link = text_or_none(place.get("google_maps_url"))
+    if link and place_link == link:
+        return {"why": "link", "score": 100}
+    if link_code and maps_code(place_link) == link_code:
         return {"why": "link", "score": 100}
     pairs = [(a, b) for a in names for b in names_of(place)]
     score = max((name_score(a, b) for a, b in pairs), default=0)
@@ -260,9 +282,10 @@ def find_places(server, query) -> dict:
     asked = parse_qs(query.decode(), keep_blank_values=True)
     names = [n for n in filter(None, map(text_or_none, asked.get("q", []))) if name_key(n)]
     link = text_or_none((asked.get("maps") or [None])[0])
+    link_code = maps_code(link)
     found = []
     for place in server.places.all():
-        alike = likeness(place, names, link)
+        alike = likeness(place, names, link, link_code)
         if alike["why"]:
             count, _ = tr.photo_problems(place)
             found.append({"place_id": place["place_id"], "place_name": place.get("place_name"),
@@ -563,6 +586,149 @@ def move_place_photo(server, body, place_id: str, number: str) -> dict:
     return {"photos": photos, "count": len(photos), "max": tr.MAX_PHOTOS}
 
 
+# --- Compare (the Publish step): a published place's row beside what a new clip says ---
+
+def dedup_text(values) -> list:
+    """Text values only; "" and null dropped, duplicates (capitals and spaces ignored) removed, the first kept."""
+    out = []
+    for value in values:
+        value = text_or_none(value)
+        if value and norm(value) not in {norm(x) for x in out}:
+            out.append(value)
+    return out
+
+
+def compare_field(field: dict) -> dict:
+    """The clip field's 8 team values in the final_dataset shape: three texts, five deduped text lists (a clip keeps
+    price_range, area_description and opening_hours as single values; the published row keeps them as lists)."""
+    out = {c: text_or_none(field.get(c)) for c in FINAL_TEAM_SCALARS}
+    for c in FINAL_LIST_COLUMNS:
+        out[c] = dedup_text(as_list(field.get(c)))
+    return out
+
+
+def new_values(published: dict, clip: dict) -> dict:
+    """What the clip adds over the published row: a text field only when it has a value that differs, and for each
+    list the items not in the published list yet (the ones the box highlights to add)."""
+    out = {}
+    for c in FINAL_TEAM_SCALARS:
+        value = clip[c]
+        out[c] = value if value and norm(value) != norm(published.get(c)) else None
+    for c in FINAL_LIST_COLUMNS:
+        have = {norm(x) for x in published.get(c) or []}
+        out[c] = [v for v in clip[c] if norm(v) not in have]
+    return out
+
+
+def matched_field(clip: dict, n: int, place_id: str) -> dict:
+    """Place n of the clip, when it is verified and matched to this exact place (else the 4xx the page shows)."""
+    fields = clip["fields"]
+    if not 1 <= n <= len(fields) or not isinstance(fields[n - 1], dict):
+        raise ApiError(404, "api.as_is", message=tr.text("review.no_place", number=n, count=len(fields)))
+    field = fields[n - 1]
+    if not is_verified(field):
+        raise ApiError(400, "api.id_not_verified")
+    if field.get("place_id") != place_id:
+        raise ApiError(400, "api.compare_wrong_place")
+    return field
+
+
+def place_compare(server, body, place_id: str) -> dict:
+    """GET /api/places/<id>/compare?clip=PP-002&n=<place number>: the published row's 8 team fields (with popularity,
+    photos, mentions and published_at) beside what this clip's matched field says, and the new values. Only for a
+    verified field matched to a place that already has a published row."""
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    asked = parse_qs(body.decode(), keep_blank_values=True)
+    clip_id = (asked.get("clip") or [""])[0]
+    n_text = (asked.get("n") or [""])[0]
+    if not CLIP_ID.fullmatch(clip_id) or not n_text.isdigit():
+        raise ApiError(400, "api.bad_compare")
+    published = server.final.get(place_id)
+    if published is None:
+        raise ApiError(404, "api.compare_no_row")
+    clip = compare_field(matched_field(clip_of(server, clip_id), int(n_text), place_id))
+    return {"place_id": place_id, "published": published, "clip": clip, "new": new_values(published, clip)}
+
+
+def clean_list(value, label: str) -> list:
+    """A team list field (null -> []): text only, "" and null dropped, duplicates (caps/spaces ignored) removed."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ApiError(400, "api.compare_bad_field", field=label)
+    return dedup_text(value)
+
+
+def clean_category(value) -> list:
+    """The category list: each a known category (field guide), else a 400."""
+    items = clean_list(value, "category")
+    bad = next((v for v in items if v not in CATEGORIES), None)
+    if bad is not None:
+        raise ApiError(400, "api.compare_bad_category", value=tr.show(bad))
+    return items
+
+
+def clean_area(value, areas) -> str | None:
+    """One district, written exactly as in areas.json (null allowed); anything else is a 400."""
+    text = text_or_none(value)
+    if text is None:
+        return None
+    district = match_district(text, areas)
+    if not district:
+        raise ApiError(400, "api.compare_bad_area", value=tr.show(text))
+    return district
+
+
+def clean_maps(value) -> str | None:
+    """The full Google Maps link with its place code (null allowed); a short Share link or a non-link is a 400."""
+    url = text_or_none(value)
+    if url is None:
+        return None
+    if not is_maps_link(url) or not has_maps_code(url):
+        raise ApiError(400, "api.compare_bad_maps")
+    return url
+
+
+def clean_compare_fields(fields, areas) -> dict:
+    """The 8 team fields the team chose, checked and normalised the way stage 6 would store them."""
+    if not isinstance(fields, dict):
+        raise ApiError(400, "api.bad_compare_body")
+    return {
+        "place_name": text_or_none(fields.get("place_name")),
+        "area": clean_area(fields.get("area"), areas),
+        "google_maps_url": clean_maps(fields.get("google_maps_url")),
+        "category": clean_category(fields.get("category")),
+        "price_range": clean_list(fields.get("price_range"), "price_range"),
+        "area_description": clean_list(fields.get("area_description"), "area_description"),
+        "opening_hours": clean_list(fields.get("opening_hours"), "opening_hours"),
+        "menu_items": clean_list(fields.get("menu_items"), "menu_items"),
+    }
+
+
+def save_compare(server, body, place_id: str) -> dict:
+    """POST /api/places/<id>/compare {"published_at", "fields": {...}}: save the 8 team-owned fields of a published
+    row, guarded by published_at (409 if the row changed since the team read it, 404 if it is gone). Validates the
+    district, the Google Maps link rule and the categories; "" -> null, lists deduped, removed items simply left out.
+    Returns the saved row (final_display shape)."""
+    if not PLACE_ID.fullmatch(place_id):
+        raise ApiError(404, "api.bad_place_id", value=tr.show(place_id))
+    try:
+        request = json.loads(body)
+    except ValueError:
+        raise ApiError(400, "api.bad_json") from None
+    if (not isinstance(request, dict) or not isinstance(request.get("published_at"), str)
+            or not isinstance(request.get("fields"), dict)):
+        raise ApiError(400, "api.bad_compare_body")
+    fields = clean_compare_fields(request["fields"], server.areas)
+    status, result = server.final.update_team_fields(place_id, fields, request["published_at"])
+    if status == "missing":
+        raise ApiError(404, "api.compare_no_row")
+    if status == "stale":
+        raise ApiError(409, "api.compare_stale")
+    return {"place_id": place_id, "saved": True, "published": result}
+
+
 ROUTES = [
     ("GET", re.compile(r"/api/clips"), list_clips),
     ("POST", re.compile(r"/api/clips/([^/]+)/places/([0-9]{1,4})/place-id"), set_place_id),
@@ -578,6 +744,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos"), add_place_photo),
     ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos/([0-9]{1,2})/remove"), remove_place_photo),
     ("POST", re.compile(r"/api/places/([a-z0-9_]+)/photos/([0-9]{1,2})/move"), move_place_photo),
+    ("GET", re.compile(r"/api/places/([a-z0-9_]+)/compare"), place_compare),
+    ("POST", re.compile(r"/api/places/([a-z0-9_]+)/compare"), save_compare),
     ("GET", re.compile(r"/api/places"), find_places),
 ]
 
@@ -598,7 +766,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body(route) if method == "POST" else urlsplit(self.path).query.encode()  # GET: its query
             self.check_from_here(method)
             if route.startswith("/api/"):
-                self.send(200, json.dumps(self.call_api(method, route, body), ensure_ascii=False).encode(),
+                self.send(200, json.dumps(self.call_api_again(method, route, body), ensure_ascii=False).encode(),
                           STATIC_TYPES[".json"])
             elif method != "GET":
                 raise ApiError(405, "api.wrong_method", method=method)
@@ -636,6 +804,18 @@ class Handler(BaseHTTPRequestHandler):
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if method == "POST" and content_type != "application/json":
             raise ApiError(403, "api.not_json_post")
+
+    def call_api_again(self, method: str, route: str, body: bytes) -> dict:
+        """call_api, but a dropped database connection is replaced. A read is tried once more on the new one; a save is
+        not repeated (the person sees "try again" and the next click works)."""
+        dead = getattr(self.server.clips, "conn", None)
+        try:
+            return self.call_api(method, route, body)
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            self.server.reconnect(dead)
+            if method != "GET" or self.server.connect is None:
+                raise  # a save is never repeated; with no way to reconnect, retrying hits the same dead connection
+            return self.call_api(method, route, body)
 
     def call_api(self, method: str, route: str, body: bytes) -> dict:
         found = [(m, match, work) for m, pattern, work in ROUTES if (match := pattern.fullmatch(route))]
@@ -677,14 +857,52 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int, clips, places, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 dataset_file: Path = FINAL_DATASET_FILE):
+                 dataset_file: Path = FINAL_DATASET_FILE, connect=None, final=None):
         self.clips = clips      # DbStore
         self.places = places    # PlaceStore
+        self._final = final     # FinalDatasetStore for tests; None -> built on the live place connection
+        self.connect = connect  # opens a new database connection when the old one dies (None: no reconnect)
+        self.reconnect_lock = threading.Lock()
         self.static_dir = Path(static_dir).resolve()
         self.dataset_file = Path(dataset_file).resolve()
         self.areas_file = Path(areas_file).resolve()
         self.areas = load_areas(areas_file)
         super().__init__((HOST, port), Handler)
+
+    @property
+    def final(self) -> FinalDatasetStore:
+        """The published rows (tvna.final_dataset). Built on the place store's live connection, so a reconnect
+        reaches it too; a test can pass its own store to ReviewServer(final=...)."""
+        return self._final if self._final is not None else FinalDatasetStore(self.places.conn)
+
+    def reconnect(self, dead) -> None:
+        """Replace the connection that just failed, so the next request works. Two requests failing together
+        reconnect once: the second sees the new connection already in place."""
+        if self.connect is None:
+            return
+        with self.reconnect_lock:
+            if self.clips.conn is not dead:
+                return
+            stores = (self.clips, self.places)
+            fresh = []
+            try:
+                for _ in stores:
+                    conn = self.connect()
+                    fresh.append(conn)
+                    conn.autocommit = True
+            except psycopg.Error:
+                for conn in fresh:  # swap both or neither: the stores must never end on different connections
+                    try:
+                        conn.close()
+                    except psycopg.Error:
+                        pass
+                raise
+            for store, conn in zip(stores, fresh):
+                old, store.conn = store.conn, conn
+                try:
+                    old.close()
+                except psycopg.Error:
+                    pass
 
 
 def main():
@@ -695,14 +913,14 @@ def main():
     args = ap.parse_args()
     try:
         with clip_store(connect_db) as clips, place_store(connect_db) as places:
-            run(args, clips, places)
+            run(args, clips, places, connect_db)
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped.")
 
 
-def run(args, clips, places):
+def run(args, clips, places, connect=None):
     try:
-        server = ReviewServer(args.port, clips, places, args.areas, dataset_file=args.dataset)
+        server = ReviewServer(args.port, clips, places, args.areas, dataset_file=args.dataset, connect=connect)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)

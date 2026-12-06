@@ -3,7 +3,8 @@ import contextlib
 import copy
 import json
 
-from tvna_common import name_key
+from db.store import FINAL_COLUMNS, FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, plan_changes
+from tvna_common import name_key, text_or_none
 
 
 class FakeClipStore:
@@ -42,6 +43,67 @@ class FakePlaceStore:
 
     def snapshot(self):
         return copy.deepcopy(self.places)
+
+
+class FakeFinalStore:
+    """In-memory stand-in for FinalDatasetStore: same replace(), same plan_changes. published_at is a counter
+    (the number of the run that wrote the row), so a test sees whether a re-run moved it."""
+    def __init__(self):
+        self.rows, self.published_at, self.runs, self.error = {}, {}, 0, None
+
+    def replace(self, records):
+        if self.error:
+            raise self.error
+        self.runs += 1
+        to_write, to_delete, unchanged = plan_changes(self.rows, records)
+        added = sum(1 for row in to_write if row[0] not in self.rows)
+        for row in to_write:
+            self.rows[row[0]] = copy.deepcopy(row)
+            self.published_at[row[0]] = self.runs
+        for place_id in to_delete:
+            del self.rows[place_id], self.published_at[place_id]
+        return {"added": added, "changed": len(to_write) - added, "removed": len(to_delete), "unchanged": unchanged}
+
+    def get(self, place_id):
+        """The published row as final_display() gives it; published_at is the run counter as a string, so the
+        version guard (update_team_fields) can be exercised offline. None when there is no such row."""
+        row = self.rows.get(place_id)
+        if row is None:
+            return None
+        out = dict(zip(FINAL_COLUMNS, copy.deepcopy(row)))
+        out["published_at"] = str(self.published_at[place_id])
+        return out
+
+    def set_mentions(self, place_id, mentions):
+        """Test helper: a published row for place_id whose mentions are exactly `mentions` (raw, may be malformed)."""
+        row = list(self.rows.get(place_id) or (place_id, None, None, None, 0, [], [], [], [], [], [], []))
+        row[FINAL_COLUMNS.index("mentions")] = mentions
+        self.rows[place_id] = tuple(row)
+        self.published_at.setdefault(place_id, self.runs)
+
+    def published_mentions(self):
+        mentions = FINAL_COLUMNS.index("mentions")
+        return {(pid, m["clip_id"]) for pid, row in self.rows.items() for m in row[mentions] or []
+                if isinstance(m, dict) and isinstance(m.get("clip_id"), str)}
+
+    def update_team_fields(self, place_id, fields, expected_published_at):
+        """Like FinalDatasetStore.update_team_fields: write only the 8 team columns, guarded by published_at.
+        Returns ("ok", row), ("stale", current) or ("missing", None)."""
+        row = self.rows.get(place_id)
+        if row is None:
+            return ("missing", None)
+        current = str(self.published_at[place_id])
+        if current != expected_published_at:
+            return ("stale", current)
+        self.runs += 1
+        row = list(row)
+        for c in FINAL_TEAM_SCALARS:
+            row[FINAL_COLUMNS.index(c)] = text_or_none(fields.get(c))
+        for c in FINAL_LIST_COLUMNS:
+            row[FINAL_COLUMNS.index(c)] = list(fields.get(c) or [])
+        self.rows[place_id] = tuple(row)
+        self.published_at[place_id] = self.runs
+        return ("ok", self.get(place_id))
 
 
 class BrokenStore:

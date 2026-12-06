@@ -193,6 +193,8 @@ Stage 6 joins everything. For each `place_id` it finds all clips with that id:
 - Only `verified` places with a `place_id` **and at least 1 photo** are published. Others are left out; one that has a `place_id` but isn't `verified`, or has no photo yet, gets a warning. If every verified place still needs a photo, stage 6 stops and keeps the old file.
 - A clip with no `creator` is still listed in `mentions`, but it does not count in `popularity`.
 
+**After the first publish, the table `tvna.final_dataset` is the master for 8 fields** — `place_name`, `category`, `price_range`, `area`, `area_description`, `google_maps_url`, `opening_hours`, `menu_items`. The rules above build those 8 fields only the first time a place is published (no row yet). On a later publish the existing row **keeps** them, and stage 6 refreshes only `popularity`, `photos` and `mentions`. So a new clip, or a fix in Clean, no longer changes a published place's 8 fields — the team shapes them in the review app's Compare box (see `docs/decisions.md`, 2026-12-05). Photos of a published place are added in the same Compare box (they go to `tvna.photos` and reach the row at the next Publish). Unpublishing a place (it loses its last photo or its `verified` status) deletes the row, and those edits go with it; published again later, the row is rebuilt from the clips. The JSON file is still rebuilt from the clips every run, so after the first publish it can disagree with the table on these 8 fields; the table is the source of truth.
+
 **Key rule:** linked values must be spelled **exactly the same**. "Boeung Keng Kang" and "Boeng Keng Kang" do not match.
 
 ### One clip, many places
@@ -306,11 +308,13 @@ A person changes the status to `verified` (or `rejected`) after checking. Only `
 1. Read `area_description` and `area` (what the speaker said).
 2. Search the place on Google Maps.
 3. Check it is the right place (name, photos, type).
-4. Copy the Share link into `google_maps_url`.
+4. Copy the **full link from the browser address bar** (the long `https://www.google.com/maps/place/…` one) into `google_maps_url`. Not the Share button: that link is short (`maps.app.goo.gl/…`), changes every time and hides the place code, so it is rejected (the **Google link rule**, below).
 5. Pick the district from areas.json, using the Maps address. Write it in `area` as text, e.g. `"Chamkar Mon"` (not a list). One district per place for now; for a branch, the district of the branch in the video.
 6. Can't find it? Leave both `null`, write what you tried in `cleaner_note`, and keep the status `needs_review` (held back, not on the website). Skip step 7's status.
 7. Write your name in `cleaned_by` and set the status: `verified` (it goes on to 5c and the website) or `rejected`.
 8. Check your work: `python stage5b_validate_clips.py` (or with clip ids, e.g. `PP-002`). It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
+
+**Google link rule.** A Maps link must carry the place's code in its text (`…!1s0x…:0x…` or `cid=`). The code is the same for every link to one place, so 5c and the Match page use it to tell two videos show the same place, even when the names differ. A short Share link has no code in its text, so `check_place` reports `google_maps_url has no place code` and the place can't be set to `verified`; the review page warns as soon as it is pasted. Nothing opens the link: no internet is used.
 
 Example: "near Russian Market" → found on Google Maps → address in Chamkar Mon → `"area": "Chamkar Mon"`.
 
