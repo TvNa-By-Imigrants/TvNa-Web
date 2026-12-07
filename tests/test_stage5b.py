@@ -59,7 +59,7 @@ def good_place(**changes):
     """A verified place with no problems; changes set fields (MISSING deletes the key)."""
     p = load(PIPE / "templates/tvna_clip_place_template.json")
     p.update(place_name="Beans Barley", category="cafe", area="Prampi Makara", speaker_opinion="Good coffee.",
-             google_maps_url="https://maps.app.goo.gl/83k2NQZKFZm3d2Dj8", completeness=1.0, missing_fields=[],
+             google_maps_url="https://www.google.com/maps/place/Beans/@11.5,104.9,14z/data=!4m6!3m5!1s0x3109514b45efb075:0x7d368129ef112630", completeness=1.0, missing_fields=[],
              verification_status="verified", cleaned_by="panha", cleaner_note=None, notes=None)
     for key, value in changes.items():
         if value is MISSING:
@@ -104,10 +104,15 @@ code, out = one(good_place())
 check("1 correct verified place: ready, no problems, exit 0, says the 5c command",
       code == 0 and "problems (0)" in out and "ready (1)" in out and 'PP-001  "Beans Barley"' in out
       and "Next: python stage5c_match_places.py" in out, out)
-for url in ["https://maps.app.goo.gl/abc", "https://www.google.com/maps/place/Beans/@11.5,104.9",
-            "https://google.com/maps?cid=123", "https://maps.google.com/?cid=1", "https://goo.gl/maps/xyz"]:
+for url in ["https://www.google.com/maps/place/Beans/@11.5,104.9/data=!3m5!1s0x3109514b45efb075:0x7d368129ef112630",
+            "https://google.com/maps?cid=123", "https://maps.google.com/?cid=1",
+            "https://maps.google.com/?ftid=0x3109514b45efb075:0x7d368129ef112630"]:
     code, out = one(good_place(google_maps_url=url))
-    check(f"1 Maps link accepted: {url}", code == 0 and "ready (1)" in out, out)
+    check(f"1 Maps link with a place code accepted: {url}", code == 0 and "ready (1)" in out, out)
+for url in ["https://maps.app.goo.gl/abc", "https://goo.gl/maps/xyz", "https://www.google.com/maps/place/Beans/@11.5,104.9"]:
+    code, out = one(good_place(google_maps_url=url))
+    check(f"1 Google link rule: link with no place code is a problem: {url}",
+          code == 1 and "google_maps_url has no place code" in out and "Google link rule" in out, out)
 code, out = one(good_place(area="ប្រាំពីរមករា"))
 check("1 Khmer district name accepted", code == 0 and "ready (1)" in out, out)
 

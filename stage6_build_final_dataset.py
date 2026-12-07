@@ -10,9 +10,16 @@ Each place gets one name, place_name from the place; other names
 (aliases, place_name_alt) stay in the pipeline for matching and are not published.
 Each place gets its photos (url, source, credit) from the place; a place with no photo yet, or a mistake in its
 photo list, is left out with a warning (stage 5d adds photos). Each mention gets the video link and its cover picture.
+The records are written to tvna.final_dataset in the dev database in one transaction and to the JSON file.
+In the table a place with no row yet is added from the clips; a place that already has a row keeps its 8 team-owned
+fields (place_name, category, price_range, area, area_description, google_maps_url, opening_hours, menu_items) and
+only its popularity, photos and mentions are refreshed, so team edits via the Compare box are not overwritten.
+A place no longer published is deleted. published_at moves only for rows written, so a second run changes nothing.
+With clip ids the build is partial, so only the JSON file is written and the table is left alone.
 
 Usage:
-    python stage6_build_final_dataset.py PP-<id> PP-<id>   # -> data/results/final_dataset.json (no ids = every clip)
+    python stage6_build_final_dataset.py                   # every clip -> tvna.final_dataset + data/results/final_dataset.json
+    python stage6_build_final_dataset.py PP-<id> PP-<id>   # only those clips -> data/results/final_dataset.json
 """
 import argparse
 import json
@@ -22,7 +29,7 @@ from typing import List, Optional
 
 import psycopg
 
-from db.store import PlaceStore, clip_store
+from db.store import FinalDatasetStore, PlaceStore, clip_store
 from tvna_common import (
     AREAS_FILE,
     FINAL_DATASET_FILE,
@@ -124,11 +131,11 @@ def main():
         with clip_store(connect_db) as store:
             clips = read_clips(store, args.clips)
             places = {e["place_id"]: e for e in PlaceStore(store.conn).all()}
+            if not places:
+                sys.exit("No places in the database. Run stage 5c first: python stage5c_match_places.py")
+            build(clips, places, areas, args.output, None if args.clips else FinalDatasetStore(store.conn))
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")
-    if not places:
-        sys.exit("No places in the database. Run stage 5c first: python stage5c_match_places.py")
-    build(clips, places, areas, args.output)
 
 
 def build_records(clips, places, areas):
@@ -219,7 +226,7 @@ def build_records(clips, places, areas):
     return sorted(records.values(), key=lambda r: r["place_id"]), warnings, no_photo
 
 
-def build(clips, places, areas, output):
+def build(clips, places, areas, output, final_store=None):
     result, warnings, no_photo = build_records(clips, places, areas)
     if no_photo:
         warnings.append(f"{len(no_photo)} verified place{'s' if len(no_photo) > 1 else ''} left out for photos (above)")
@@ -229,9 +236,12 @@ def build(clips, places, areas, output):
             print(f"  {w}")
         sys.exit(f"Nothing to publish: every verified place still needs a photo. {display_path(Path(output))} "
                  "not changed.")
+    counts = final_store.replace(result) if final_store else None
     save_json(output, result)
 
     print(f"{len(result)} places from {len(clips)} clips -> {output}")
+    print("database: " + (", ".join(f"{n} {k}" for k, n in counts.items()) if counts
+                          else "not written (clip ids given, so only the file)"))
     print(f"warnings ({len(warnings)}):")
     for w in warnings:
         print(f"  {w}")

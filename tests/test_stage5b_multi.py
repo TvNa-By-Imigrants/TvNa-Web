@@ -27,7 +27,7 @@ socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
 import stage5c_match_places as s5c  # noqa: E402
-from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
+from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
@@ -57,10 +57,11 @@ STATIC.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>x</title>", encoding="utf-8")
 LOG = io.StringIO()
 sys.stderr = LOG
-DATASET = WORK / "dataset.json"  # the published places; the repo's final_dataset.json is never read
+DATASET = WORK / "dataset.json"  # the repo's final_dataset.json is never read; "published" comes from the table
 DATASET.write_text("[]", encoding="utf-8")
+FINAL = FakeFinalStore()
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
-                          dataset_file=DATASET)
+                          dataset_file=DATASET, final=FINAL)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_port}"
 
@@ -80,7 +81,7 @@ def save(clip_id, number, changes, ver):
     return call(f"/api/clips/{clip_id}/places/{number}", {"version": ver, "changes": changes})
 
 def verify(name):
-    return {"verification_status": "verified", "area": "Chamkar Mon", "cleaned_by": "Dara", "google_maps_url": f"https://maps.app.goo.gl/{name}",
+    return {"verification_status": "verified", "area": "Chamkar Mon", "cleaned_by": "Dara", "google_maps_url": f"https://www.google.com/maps?cid={name}",
             "place_name": name}
 
 # A clip with four places: Alpha (twice: two mentions of one shop), Beta, Gamma.
@@ -123,7 +124,7 @@ check("list: the groups are per place (ready, ready, rejected, ready)",
       [p["group"] for p in mine["places"]] == ["ready", "ready", "rejected", "ready"], mine["places"])
 status, ans = call("/api/clips/PP-100")
 check("read: each place's next step is null once it is ready or rejected",
-      [p["next_step"] for p in ans["places"]] == [None] * 4, ans["places"])
+      [p["to_fill"] for p in ans["places"]] == [None] * 4, ans["places"])
 
 # ---------- match: every verified place gets an id; the rejected one is skipped ----------
 before = CLIPS.snapshot()
@@ -169,11 +170,27 @@ PLACES.save({"place_id": "tvna_p_wait", "place_name": "Wait", "aliases": [], "ar
              "google_maps_url": None, "photos": []})
 clip_file("PP-102", [place(place_name="Pub", verification_status="verified", place_id="tvna_p_pub"),
                      place(place_name="Wait", verification_status="verified", place_id="tvna_p_wait")])
-DATASET.write_text(json.dumps([{"place_id": "tvna_p_pub"}]), encoding="utf-8")   # what a publish of the clip leaves
+FINAL.set_mentions("tvna_p_pub", [{"clip_id": "PP-102"}])   # what a publish of the clip leaves in the table
 status, ans = call("/api/clips")
 mine = next(c for c in ans["clips"] if c["clip_id"] == "PP-102")
 check("published place 1 is marked published; place 2 of the same clip is not, with no photo yet",
       [(p["published"], p["photo_count"]) for p in mine["places"]] == [(True, 1), (False, 0)], mine["places"])
+clip_file("PP-103", [place(place_name="Pub", verification_status="verified", place_id="tvna_p_pub")])
+status, ans = call("/api/clips")
+new_clip = next(c for c in ans["clips"] if c["clip_id"] == "PP-103")
+check("a new clip on an already-published place is not published until its own mention is in the table",
+      [(p["published"], p["photo_count"]) for p in new_clip["places"]] == [(False, 1)], new_clip["places"])
+check("place_published: true for any clip on a place with a row, false for a place with no row",
+      [p["place_published"] for p in new_clip["places"]] == [True]
+      and [p["place_published"] for p in mine["places"]] == [True, False], (new_clip["places"], mine["places"]))
+for label, mentions in (("mentions null", None), ("mentions []", []), ("mention without clip_id", [{}]),
+                        ("mention clip_id null", [{"clip_id": None}])):
+    FINAL.set_mentions("tvna_p_pub", mentions)
+    status, ans = call("/api/clips")
+    got = next(c for c in ans["clips"] if c["clip_id"] == "PP-102")["places"][0]["published"]
+    check(f"published row with {label}: not published, no crash", status == 200 and got is False, (status, got))
+FINAL.set_mentions("tvna_p_pub", [{"clip_id": "PP-102"}])
+
 status, ans = call("/api/clips/PP-102")
 check("the clip still opens with both places after one is published", status == 200
       and [f["place_name"] for f in ans["clip"]["fields"]] == ["Pub", "Wait"], (status, ans))

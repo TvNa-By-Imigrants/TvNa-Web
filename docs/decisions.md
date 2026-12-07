@@ -4,6 +4,76 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-06: Photos of a published place live in the Compare box (new key `place_published`)
+
+**Decision:**
+- `/api/clips` has a new per-place key **`place_published`**: true when the place's real `place_id` has a row in `tvna.final_dataset` (any clip), else false. It is derived from the same set as `published` (this clip's mention is on the row), so no new SQL; `published` is unchanged.
+- The Photo look-back shows no "Add photos" for such a place, only a hint that photos are in the Match step. The Match look-back button "Edit place details" stays for every matched place (a place with no row just skips the box).
+- The Compare box has a photo strip (the place's `tvna.photos`, small previews, click to enlarge, **Add photo** opens the Photo window, max 5). A new photo reaches the row at the next Publish. Closing the Photo window while a Compare box is open reloads only the strip, so unsaved edits are kept.
+- Kept on purpose: the Photo step itself still lists a place with 0 photos even if it has a row (it must get a photo or Publish drops it).
+
+**Status:** built offline; browser check still to do. `run_all` 1261/1261.
+
+---
+
+## 2026-12-06: Compare box sits in the Publish step; a clip is "published" only when its own mention is on the place
+
+**Decision:**
+- The Compare box is shown in the **Match step**, right after the team clicks "same place" (an existing place): the page stays on Match, shows the two columns side by side, and a **Continue** button moves on (Photo is skipped when the place has photos, then Publish). Optional; a place with no published row skips it. Continue is blocked while there are unsaved edits. (First built in the Publish step by a misreading of the answer; moved the same day.)
+- Lists allow **add and remove**. Editing `google_maps_url` in the row does **not** change the `places` record used for matching. The box reads and saves the row in `tvna.final_dataset` directly (no JSON).
+- **Done rule changed:** a clip's place is "published" when this clip's `clip_id` is in the place's `mentions` in the dataset, not when the `place_id` is there. Before, a new clip on an already-published place was "done" at once and never reached Publish, so its mention was not published until someone else ran Publish.
+- The review list reads "published" from `tvna.final_dataset` (the table), never from `data/results/final_dataset.json`. (First built reading the JSON file by mistake: it was empty, so every clip came back as Ready. Fixed the same day.)
+
+**Layout (2026-12-06, later):** the box is compact. Header = title + Save changes (top right). Left = editable boxes (category uses the Clean tick-box drop-down); right = read-only boxes, green when the clip has something new (copy by hand). Google Maps link hidden (sent unchanged). No Copy all / Undo / Add / x buttons. The Match look-back has "Edit place details" (opens the box). Not decided yet: hiding "Add photos" in the Photo look-back for places that already exist (needs a published-place flag in the clip list = data-shape change, ask first).
+
+**Status:** Compare parts 2 (routes) and 3 (box) built, offline tests only; browser check on a practice copy still to do. Also fixed: a failed second connect in `reconnect()` no longer leaves the clip and place stores on different connections (both swap, or neither).
+
+---
+
+## 2026-12-05: Team shapes a published place's fields in the review app (Compare box)
+
+**Decision:**
+- A place's row in `tvna.final_dataset` is the master for its 8 shown fields once the row exists: `place_name`, `category`, `price_range`, `area`, `area_description`, `google_maps_url`, `opening_hours`, `menu_items`.
+- **Stage 6 on Publish:** a place with **no row yet** gets one built from the clips, as before. A place that **already has a row** keeps its 8 fields unchanged; Publish only refreshes `popularity`, `mentions` and `photos` on it. Running Publish twice still changes nothing.
+- **Unpublish keeps the old rule:** a place that loses its last photo or its `verified` status has its row deleted, and the team's edits go with it. Published again later, the row is rebuilt from the clips.
+- **Later fixes in Clean do not change a published row.** The team changes a published place only through the Compare box.
+- **Compare box (review app, Match step):** shows only for a clip matched to a place that **already has a row**. Optional — the clip can leave Match without comparing. Two columns per field (*Place now* = the final row, *This clip says*), new clip values highlighted; per-field Copy, per-item tick for the lists, "Copy all new", and hand edit. Saves the `final_dataset` row only (version-guarded by `published_at`; a stale save gets a 409).
+- **Images in Compare:** small previews, click to open a bigger view; a button uploads or pastes a new image, reusing the Photo window (max 5). A new image goes to `tvna.photos`, so it reaches the row at the next Publish. No hardcoded image.
+- **Photo step is skipped** for a clip matched to a place that already has photos.
+
+**Why:** today stage 6 rebuilds every `final_dataset` row from the clips on every Publish, so a team edit (a typo fix, a removed wrong item, a value no clip says) is overwritten on the next run. The team needs to shape a place from more than the first clip — e.g. clip 1 gives the name, clip 2 adds the menu — and keep that choice. Making the final row the master after its first publish keeps the team's work and keeps stage 6 the only publisher.
+
+**Open / next:** build in 5 parts — (1) stage 6 keeps existing rows' 8 fields; (2) server read+save Compare routes; (3) Match Compare box; (4) images in Compare; (5) docs + help + badge check. Data-shape change, so template/README/field guide/tests/DB migration updated with it.
+
+**Status:** Part 1 done 2026-12-05 (offline only, not run on the dev DB). `plan_changes` in `db/store.py` now keeps an existing row's 8 team fields and refreshes only `popularity`, `photos`, `mentions` (new `FINAL_REFRESH_COLUMNS` / `FINAL_REFRESH_INDEX`); `published_at` moves only when one of the three changes, so Publish twice is still a no-op. A place with no row is still built from the clips; Unpublish still deletes the row. The JSON file is still rebuilt from the clips every run (legacy output), so it can diverge from the table on the 8 kept fields — the table is the master. Tests: `test_stage_final_store.py` B/C rewritten + `test_stage6.py` F6–F8, each keep/skip check at filled/null/""/missing, keep logic mutation-checked by hand (4 mutations caught); `run_all` 1183/1183. Parts 2–5 not started.
+
+---
+
+## 2026-12-05: Review sidebar keeps only the 4 step badges
+
+**Decision:**
+- The clip sidebar shows only the step badges: **Clean** (not verified yet), **Match** (verified, no real `place_id`), **Photo** (matched, no photo), **Ready** (can be published).
+- Dropped for now: the red "Needs fixing" badge, the place-level To review / Problems badges, and the Done / Rejected badges.
+- Later idea, not decided: two bug badges by who must act — **collect bug** (stages 1–4) and **cleaner bug** (stages 5–6).
+
+**Why:** the team needs to see where a clip is first; the bug labels need a clear rule for who fixes what before they are shown.
+
+---
+
+## 2026-12-05: final_dataset table in the dev DB; the JSON importer is removed
+
+**Decision:**
+- `db/migrations/005_final_dataset.sql` creates `tvna.final_dataset` with the columns in `docs/database-plan.md` (`place_id` PK, `area` FK, `popularity`, five `text[]` fields, `photos`/`mentions` jsonb, `published_at`), rerunnable, GIN on `category`. Applied on the dev DB 2026-12-05 (empty until step 2).
+- `db/import_dev.py` no longer imports the JSON files: it applies the pending migrations and prints them, and `--dry-run` lists the files without connecting. The row functions and INSERT statements stay in the file because `db/store.py` imports them.
+- Why: since steps 9-10 the review app writes to the dev DB, so re-importing old JSON would overwrite the team's changes. The `--clips-dir` / `--places-dir` / `--areas` options are gone.
+- Tests: the import-only checks (`read_places`, `read_clips`, `validate`) are removed; new checks cover 005 and the new dry run.
+
+**Status:** step 1 of 3 done (migration + migrations-only importer); `run_all` 1084/1084. Stage 6 still writes `data/results/final_dataset.json` (step 2); the review app still reads "published" from that file (step 3).
+
+**Note:** the dev DB already had an applied `005_add_clip_fields_sub_category` whose file is gone. Version names only need to be unique, so two `005_*` versions are fine.
+
+---
+
 ## 2026-12-04: Stage 3 — a SAFETY answer is not a failure, but the backup model never runs
 
 **Found** (bulk run, clip `PP-2baaf4b841f5490a87cf786b77182eaa`, @obsok.official): stage 3 said `Gemini returned no transcript` twice. The audio is fine (`mean_volume -16.9 dB`, `max_volume -0.1 dB`, 79.5 s, 16 kHz mono) and the clip has speech (Logbook Coffee). Same WAV, same prompt, two models:
@@ -436,3 +506,21 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 **Decision:** a clip place's `category` is a list of values from the fixed category list (Gemini picks, best match first). Nothing fits = `null`. An old single text is read as a list of one. `sub_category` is removed everywhere. In the dev database `clip_fields.category` becomes `text[]` (migration `004_category_list.sql`). `data/gemini_answers/` is not edited.
 
 **Why:** a place can be both a cafe and a bar, and the final dataset already holds a list. `sub_category` was free text nobody used.
+
+## 2026-12-04: final_dataset moves into the dev DB (planned)
+
+**Decision:** the published dataset gets its own table `tvna.final_dataset` in the dev DB (same columns as `docs/database-plan.md`). Stage 6 writes it in one transaction (upsert, then delete places no longer published). The review app reads "published" from the table, and the website reads the same table. `final_dataset.json` stays only as an optional export. A separate prod DB with `stage7_publish_prod.py` comes later, with the same table shape. Steps: 1 migration (done), 2 stage 6 (done 2026-12-05, see below), 3 review app, 4 web query.
+
+**Why:** the file is local, so one laptop showed clips as published and another did not (see `bug.md`). Stage 6 already builds every record from data in the DB.
+
+## 2026-12-05: Stage 6 writes tvna.final_dataset (step 2)
+
+**Decision:** a stage 6 run with no clip ids writes the built records to `tvna.final_dataset` in one transaction (`FinalDatasetStore.replace` in `db/store.py`): add new places, update changed ones, delete places no longer built. A run with clip ids is partial (wrong popularity and mentions, and the delete would wipe other places), so it writes only the JSON file. The DB is written first, then the file; a database error leaves both untouched, and "every verified place has no photo" still stops before either. "Unchanged" is decided in Python (`plan_changes`): the stored row is read in the same transaction and compared by value with the new row (`final_row`); only new or different rows are upserted, and only they get `published_at = now()`. `""` or a missing key is null, a missing list is `[]`. In the table a mention is slim (`clip_id`, `speaker_opinion`); the website reads creator, video link and cover from `tvna.clips`. `final_dataset.json` is unchanged (full mentions).
+
+**Why:** the compare in Python is testable offline and gives exact counts; SQL `IS DISTINCT FROM` would not be tested until a real run. Slim mentions follow `docs/database-plan.md` (no data twice). The review app's Publish runs stage 6 with no ids, so it now fills the table too. Not yet run on the dev DB.
+
+## 2026-12-06: Google link rule: only full Maps links with a place code
+- A verified place's `google_maps_url` must carry its place code (`!1s0x…:0x…`, `ftid=` or `cid=`) in the text: the full link from the browser address bar. A short Share link (`maps.app.goo.gl`) is rejected by `check_place`, so it can't be verified. The review page warns when it is pasted.
+- Why: the Share link changes every time and hides the code behind a redirect. Comparing the code is the one reliable "same place?" test; names differ between videos.
+- The Match page search compares the code and never opens a link (no internet). Stage 5c's `maps_key` still follows short links for old data.
+- Old places with short links now show a problem until someone pastes the full link.

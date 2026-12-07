@@ -172,7 +172,7 @@ PP-007.json  "Beans Barley", also "Beans and Barley"  (@pengpos)        ─┘  
 
 | # | Check | Result |
 |---|---|---|
-| 1 | Same Google Maps link as **one** place | same place |
+| 1 | Same Google Maps link as **one** place (compared by its place code; a verified place always has a full link, see the Google link rule in the field guide) | same place |
 | 1b | Same Maps link as **two or more** places | **unclear** |
 | 2 | Same name as **one** place (name or alias) | same place |
 | 2b | Same name as **two or more** places | **unclear** ("candidates …") |
@@ -215,9 +215,9 @@ _Last updated: 2026-12-03_
 | 5d. Photos for new places (1–5, on Cloudinary) | `stage5d_add_photo.py`, checked by `stage5d_check_photos.py` | ✅ (waiting for the Cloudinary keys) |
 | 6. Final dataset (with photos, video links and covers) | `stage6_build_final_dataset.py` | ✅ |
 | R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `review_app.py` + `review/` | ✅ |
-| B. Dev database mirror (schema + import) | `db/migrations/001_initial.sql`, `db/import_dev.py` | ✅ B0–B2 (B3/B4 next) |
+| B. Dev database (schema + migrations) | `db/migrations/*.sql`, `db/import_dev.py` | ✅ (dev DB; final_dataset table added 2026-12-05) |
 
-**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `stage5c_match_places.py [clip ids]` matches many clips at once. At **Publish** the page first shows a preview card for each place (what the website will get), with an **Edit** button that sends it back to Clean. A published clip can be edited too: turn on **Show done**, open it, change a field and click **Save and publish** (it rebuilds the website on save).
+**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `stage5c_match_places.py [clip ids]` matches many clips at once. At **Publish** the page first shows a preview card for each place (what the website will get), with an **Edit** button that sends it back to Clean. For a place that **already has a published row**, photos are handled in the Match step's Compare box (small previews, click to enlarge, **Add photo** opens the Photo window, max 5; a new photo reaches the row at the next Publish), so the Photo look-back shows no "Add photos" button for it. `/api/clips` marks such a place with `place_published` (true when its real `place_id` has a row in `tvna.final_dataset`; `published` still means this clip's own mention is on the row). A published clip can be edited too: turn on **Show done**, open it, change a field and click **Save and publish** (it rebuilds the website on save).
 
 **Coming next:**
 1. Dev database (Track B): B0–B2 done (connect, schema, import). Next is B3: the review page reads from the dev DB behind a flag, falling back to the JSON files.
@@ -334,7 +334,7 @@ python stage6_build_final_dataset.py <clip id>          # 6 (or "Publish" on the
 ```
 
 - Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the photo stays there, under `tvna/places/`). Stages 5b, 5c and 6 cost nothing.
-- Stage 6 builds `data/results/final_dataset.json` from the whole DB (or the ids you give). Copy it elsewhere with `--output <file>` if you only want to look.
+- Stage 6 builds the published places from the whole DB and writes them to `tvna.final_dataset` (dev DB, one transaction) and to `data/results/final_dataset.json`. With clip ids it writes only the file. Copy the file elsewhere with `--output <file>` if you only want to look.
 
 **After each stage, look in the DB (or on the review page):**
 
@@ -380,14 +380,14 @@ TvNa-Web/
 │   └── results/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
-├── db/                           ← dev Postgres mirror (Track B)
-│   ├── migrations/               ← B1: the six tvna tables in 001 (new changes = new numbered file, e.g. 004 category list)
-│   └── import_dev.py             ← B2: JSON files → dev DB (safe to run twice)
+├── db/                           ← dev Postgres (Track B)
+│   ├── migrations/               ← numbered .sql files, applied once each (001 tables, 004 category list, 005 final_dataset)
+│   └── import_dev.py             ← applies the pending migrations (safe to run twice; its row mapping is used by db/store.py)
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
 ```
 
-The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `db/migrations/001_initial.sql` creates it and `python db/import_dev.py` loads the current files (safe to run twice; see `docs/database-plan.md`). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
+The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `db/migrations/` creates it and `python db/import_dev.py` applies the pending migrations (safe to run twice; see `docs/database-plan.md`). The importer no longer copies JSON files into the DB (removed 2026-12-05). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
 
 **When a condition is not met, where does the file go?**
 - **Bad link, or a duplicate in stage 1:** no file is made at all.
@@ -643,7 +643,7 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 
 ## Stage 6: final dataset
 
-**In:** the clips and places in the dev DB + `areas.json` (`python stage6_build_final_dataset.py [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** `data/results/final_dataset.json`, one record per place:
+**In:** the clips and places in the dev DB + `areas.json` (`python stage6_build_final_dataset.py [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** one record per place, written to the dev DB table `tvna.final_dataset` (no ids only) and to `data/results/final_dataset.json`:
 
 - **one name** (`place_name` from the place file); other names never reach the website
 - **one district** in `area` (text, or `null`): the one in the place file, else the first one from the clips. Clips naming other districts → a warning (one district per branch: Capstone 2)
@@ -653,6 +653,10 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 - `popularity`: number of different creators who posted about it
 
 Only `verified` places with a `place_id` **and at least 1 photo** are published (no photo yet → a warning with the 5d command; a mistake in the photo list → a warning pointing to `stage5d_check_photos.py`). If **every** verified place still needs a photo, it stops and keeps the old file (no empty website file). A video link or cover that isn't an `https://` link is published as `null` with a warning. It warns about the rest, when clips disagree (e.g. two price ranges), and about a value that isn't text (a number typed by hand is published as text, e.g. `"5"`). It rebuilds the file from scratch each time. No places in the DB yet → it says to run 5c first.
+
+**The table `tvna.final_dataset`:** a run with no clip ids writes it in **one transaction**: new places are added from the clips; a place that **already has a row keeps its 8 team fields** (`place_name`, `category`, `price_range`, `area`, `area_description`, `google_maps_url`, `opening_hours`, `menu_items`) and only its `popularity`, `photos` and `mentions` are refreshed from the clips; and places no longer published (or no longer verified) are **deleted**. So once a place is published the table is the master for those 8 fields — a later clip, or a fix in Clean, does not change them (the team shapes them in the Compare box; see `docs/decisions.md`, 2026-12-05). A place whose row did not change keeps its `published_at`, so running twice changes nothing. The row has the same fields as the file, except a mention holds only `clip_id` and `speaker_opinion` (creator, video link and cover are read from `tvna.clips`). If no verified place has a photo yet it stops before touching the table or the file; if no place is verified at all, the table is emptied. With clip ids the build is partial, so only the file is written and the table is not touched. The output ends with `database: N added, N changed, N removed, N unchanged`.
+
+The **file** `data/results/final_dataset.json` is still rebuilt from the clips every run (it is a legacy output, being phased out), so after the first publish it can differ from the table on the 8 kept fields. The table is the source of truth.
 
 **On the review page:** the Publish step shows the preview before you build, and an edit of a published place rebuilds the file on save (see [The team's flow](#the-teams-flow)). The preview is read-only and uses every clip, so its records and warnings match the build.
 

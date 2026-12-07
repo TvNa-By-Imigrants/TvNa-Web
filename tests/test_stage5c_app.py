@@ -28,7 +28,7 @@ socket.socket.connect = local_only
 
 import review_app as app  # noqa: E402
 import stage5c_match_places as s5c  # noqa: E402
-from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
+from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 from tvna_common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
@@ -83,7 +83,8 @@ STATIC.mkdir()
 
 LOG = io.StringIO()
 sys.stderr = LOG
-server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC)
+server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
+                          final=FakeFinalStore())
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"

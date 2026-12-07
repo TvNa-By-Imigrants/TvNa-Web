@@ -1,11 +1,8 @@
-"""Offline checks for db/import_dev.py (B2): JSON -> row mapping, validation, duplicate handling.
-
-No database connection here: the live import is run by hand. These check the pure parts and the
-dry-run wiring, so a mistake is caught before the files touch Postgres.
+"""Offline checks for db/import_dev.py: the migration runner, plus the JSON -> row mapping that
+db/store.py uses. No database connection here: migrations and saves are run by hand.
 """
 import contextlib
 import io
-import json
 import shutil
 import sys
 import tempfile
@@ -24,11 +21,6 @@ results = []
 def check(name, cond, detail=""):
     results.append(cond)
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"\n     {detail}"))
-
-
-def write(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 # A. one full clip field: every column is mapped, and lists drop null/non-text entries
@@ -123,61 +115,6 @@ aliases = d.alias_rows({"place_id": "p", "aliases": ["Beans Barley", "", None, "
 check("F1 aliases: dedupe, drop empty, keep order",
       aliases == [("p", "Beans Barley", 0), ("p", "Beans Bali", 1)], aliases)
 
-# G. duplicate clip files: a colliding clip_id is skipped; a unique one is imported with duplicate_of
-CLIPS = WORK / "clips"
-write(CLIPS / "A.json", {"clip_id": "PP-1", "fields": None})
-write(CLIPS / "duplicates" / "A.json", {"clip_id": "PP-1", "duplicate_of": "PP-1", "fields": None})
-write(CLIPS / "duplicates" / "B.json", {"clip_id": "PP-2", "duplicate_of": "PP-1", "fields": None})
-clips, skipped = d.read_clips(CLIPS)
-check("G1 duplicate handling: active + unique duplicate, colliding one skipped",
-      [c["clip_id"] for _, c in clips] == ["PP-1", "PP-2"] and len(skipped) == 1, (clips, skipped))
-check("G2 duplicate handling: duplicate_of kept", d.clip_row(clips[1][1])[18] == "PP-1")
-check("G3 duplicate handling: skipped file is named", skipped[0][0].name == "A.json", skipped)
-
-# H. validation: unknown place_id, unknown district, unknown duplicate_of
-AREAS = [{"district": "Chamkar Mon", "district_km": "ចំការមន"}]
-PLACES = [(Path("place.json"), {"place_id": "tvna_p_1", "place_name": "A", "area": "Chamkar Mon",
-                                "photos": []})]
-good = [(Path("clip.json"), {"clip_id": "PP-1", "duplicate_of": None,
-                             "fields": [{"place_id": "tvna_p_1", "area": "Chamkar Mon"}]})]
-try:
-    d.validate(PLACES, good, AREAS)
-    check("H1 validation: good links pass", True)
-except d.ImportProblem as e:
-    check("H1 validation: good links pass", False, e)
-bad_place = [(Path("clip.json"), {"clip_id": "PP-1", "duplicate_of": None,
-                                  "fields": [{"place_id": "tvna_p_missing", "area": None}]})]
-try:
-    d.validate(PLACES, bad_place, AREAS)
-    check("H2 validation: unknown place_id refused", False)
-except d.ImportProblem as e:
-    check("H2 validation: unknown place_id refused", "has no file in the places folder" in str(e), e)
-bad_area = [(Path("place.json"), {"place_id": "tvna_p_1", "place_name": "A", "area": "7 Makara",
-                                  "photos": []})]
-try:
-    d.validate(bad_area, good, AREAS)
-    check("H3 validation: unknown district refused", False)
-except d.ImportProblem as e:
-    check("H3 validation: unknown district refused", "is not a district" in str(e), e)
-bad_dup = [(Path("clip.json"), {"clip_id": "PP-1", "duplicate_of": "PP-missing", "fields": None})]
-try:
-    d.validate(PLACES, bad_dup, AREAS)
-    check("H4 validation: unknown duplicate_of refused", False)
-except d.ImportProblem as e:
-    check("H4 validation: unknown duplicate_of refused", "has no clip file" in str(e), e)
-bad_photos = [(Path("place.json"), {"place_id": "tvna_p_1", "place_name": "A", "area": None,
-                                    "photos": "not a list"})]
-try:
-    d.validate(bad_photos, [], AREAS)
-    check("H5 validation: photos not a list refused", False)
-except d.ImportProblem as e:
-    check("H5 validation: photos not a list refused", "must be a list or null" in str(e), e)
-try:
-    d.validate([], [], {"district": "Chamkar Mon"})
-    check("H6 validation: areas not a list refused", False)
-except d.ImportProblem as e:
-    check("H6 validation: areas not a list refused", "must be a list" in str(e), e)
-
 # I. dates and numbers: null/empty -> None, a hand-typed value -> None, a bad date is named
 check("I1 date: null/empty -> None", d.date_or_none(None) is None and d.date_or_none("") is None)
 check("I2 date: ISO -> date", d.date_or_none("2026-12-03") == date(2026, 12, 3))
@@ -199,6 +136,17 @@ check("J2 schema: all six tables, rerunnable",
 check("J3 schema: no CREATE TABLE without IF NOT EXISTS",
       all("IF NOT EXISTS" in line for line in schema.splitlines() if line.startswith("CREATE TABLE")),
       [line for line in schema.splitlines() if line.startswith("CREATE TABLE")])
+
+# J4. final_dataset migration: the published table, rerunnable, with the category GIN index
+schema5 = (PIPE / "db" / "migrations" / "005_final_dataset.sql").read_text(encoding="utf-8")
+columns = ["place_id", "place_name", "area", "google_maps_url", "popularity", "category", "price_range",
+           "area_description", "opening_hours", "menu_items", "photos", "mentions", "published_at"]
+check("J4 schema 005: final_dataset, every column, rerunnable",
+      "CREATE TABLE IF NOT EXISTS tvna.final_dataset" in schema5
+      and all(col in schema5 for col in columns), columns)
+check("J5 schema 005: area FK and category GIN index",
+      "REFERENCES tvna.areas (district)" in schema5
+      and "USING GIN (category)" in schema5, schema5)
 
 # L. migrations: numbered files run in order, once each; an applied one never runs again
 mig = WORK / "migrations"
@@ -235,14 +183,15 @@ cur = FakeCursor({"001_initial", "002_add_x"})
 check("L6 apply: up to date -> nothing run, nothing recorded",
       d.apply_migrations(cur, mig) == [] and not any(s.startswith("INSERT") for s, _ in cur.ran))
 
-# K. dry run: reads the real files, validates, and never connects
+# K. dry run: lists the migration files and never connects
 sys.argv = ["import_dev.py", "--dry-run"]
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     d.main()
 text = out.getvalue()
-check("K1 dry run: prints the plan and says nothing changed",
-      "Would import:" in text and "Dry run: no connection, nothing changed." in text, text)
+check("K1 dry run: lists the files and says nothing changed",
+      "001_initial.sql" in text and "005_final_dataset.sql" in text
+      and "Dry run: no connection, nothing changed." in text, text)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

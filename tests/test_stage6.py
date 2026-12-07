@@ -15,6 +15,7 @@ import psycopg
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import stage6_build_final_dataset as s6  # noqa: E402
+from fake_stores import FakeFinalStore  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS = WORK / "clips"
@@ -89,7 +90,9 @@ def fake_clip_store(connect):
         raise psycopg.OperationalError("database down")
     yield FakeClipStore()
 
+FINAL = FakeFinalStore()
 s6.clip_store, s6.PlaceStore, s6.connect_db = fake_clip_store, FakePlaceStore, lambda: None
+s6.FinalDatasetStore = lambda conn: FINAL
 
 def run(*ids, ids_given=True):
     ids = ids or ([p.stem for p in sorted(CLIPS.glob("*.json"))] if ids_given else [])
@@ -470,7 +473,11 @@ code, out = run(ids_given=False)
 check("C3 no ids = every clip in the database", code == 0 and f"from {len(list(CLIPS.glob('*.json')))} clips" in out, out)
 raw_all = OUT.read_bytes()
 code2, out2 = run(ids_given=False)
-check("C3b no ids, 2nd run: same output and report", code2 == 0 and OUT.read_bytes() == raw_all and out2 == out, out2)
+def without_db_line(text):
+    return "\n".join(l for l in text.splitlines() if not l.startswith("database:"))
+check("C3b no ids, 2nd run: same file and report; the database line says nothing changed",
+      code2 == 0 and OUT.read_bytes() == raw_all and without_db_line(out2) == without_db_line(out)
+      and "database: 0 added, 0 changed, 0 removed, 1 unchanged" in out2 and "database: 1 added" in out, out2)
 dup = load(CLIPS / "PP-951.json")
 dup["clip_id"], dup["duplicate_of"] = "PP-952", "PP-951"
 write(CLIPS / "PP-952.json", dup)
@@ -512,6 +519,108 @@ check("E2 build_records twice: same records, warnings and no_photo",
 check("E3 build_records reports the photo-less places separately; build adds the summary line",
       "tvna_p_0002" in no_photo and "1 verified place left out for photos (above)" in out
       and not any("left out for photos (above)" in w for w in warnings), (no_photo, warnings, out))
+
+# F. the table tvna.final_dataset: a full run (no ids) writes it in one go, a second run changes nothing
+def clear_clips():
+    for f in CLIPS.glob("*.json"):
+        f.unlink()
+
+def full_run():
+    return run(ids_given=False)
+
+def f_places(**maps):
+    """Four published-looking places; the Maps link is filled / null / "" / missing, as the stage-5c files hold it."""
+    base = [{"place_id": "tvna_p_0001", "place_name": "Tea Kingdom", "area": "Chamkar Mon", "google_maps_url": "https://maps.app.goo.gl/a"},
+            {"place_id": "tvna_p_0002", "place_name": "Brown Coffee", "area": None, "google_maps_url": None},
+            {"place_id": "tvna_p_0003", "place_name": "Luv selfie booth", "area": "Toul Kork", "google_maps_url": ""},
+            {"place_id": "tvna_p_0004", "place_name": "Fujino", "area": "Boeng Keng Kang"}]
+    write_places([e | maps.get(e["place_id"], {}) for e in base])
+
+FINAL.rows.clear(), FINAL.published_at.clear()
+FINAL.runs = 0
+clear_clips()
+f_places()
+for n, pid in enumerate(["tvna_p_0001", "tvna_p_0002", "tvna_p_0003", "tvna_p_0004"], 1):
+    clip(f"PP-97{n}", [place(place_id=pid, place_name=load(PLACES / f"{pid}.json")["place_name"])], creator=f"@c{n}")
+code, out = full_run()
+rows1, stamps1, file1 = copy.deepcopy(FINAL.rows), dict(FINAL.published_at), OUT.read_bytes()
+check("F1 first run: 4 rows added, the file is still written, output says so",
+      code == 0 and sorted(rows1) == [f"tvna_p_000{i}" for i in range(1, 5)] and "database: 4 added, 0 changed, 0 removed, 0 unchanged" in out
+      and len(load(OUT)) == 4, out)
+row1 = rows1["tvna_p_0001"]
+check("F2 a row holds the record: popularity, lists, photo, slim mention",
+      row1[1] == "Tea Kingdom" and row1[3] == "https://maps.app.goo.gl/a" and row1[4] == 1
+      and row1[10] == [{"url": PHOTO["url"], "source": "Google Maps", "credit": "Dara S."}]
+      and row1[11] == [{"clip_id": "PP-971", "speaker_opinion": "Good tea"}], row1)
+check("F3 Maps link filled / null / \"\" / missing: filled stays, the other three are null",
+      [rows1[f"tvna_p_000{i}"][3] for i in (2, 3, 4)] == [None, None, None])
+code, out = full_run()
+check("F4 second run: rows and published_at identical, nothing written, file bytes identical",
+      code == 0 and FINAL.rows == rows1 and FINAL.published_at == stamps1 and OUT.read_bytes() == file1
+      and "database: 0 added, 0 changed, 0 removed, 4 unchanged" in out, out)
+
+# a place no longer published is deleted; the others keep published_at
+(CLIPS / "PP-974.json").unlink()
+code, out = full_run()
+check("F5 a place no longer built is deleted, the rest unchanged",
+      code == 0 and sorted(FINAL.rows) == ["tvna_p_0001", "tvna_p_0002", "tvna_p_0003"]
+      and all(FINAL.published_at[k] == stamps1[k] for k in FINAL.rows)
+      and "0 added, 0 changed, 1 removed, 3 unchanged" in out, out)
+
+# an existing row keeps its 8 team fields: a changed place_name / Maps link in the clips does not rewrite the row
+f_places(**{"tvna_p_0002": {"place_name": "Brown Coffee Roasters", "google_maps_url": "https://maps.app.goo.gl/b"}})
+clip("PP-972", [place(place_id="tvna_p_0002", place_name="Brown Coffee Roasters")], creator="@c2")
+code, out = full_run()
+check("F6 team fields kept: the row's place_name and Maps link do not change, published_at does not move",
+      code == 0 and FINAL.rows["tvna_p_0002"][1] == "Brown Coffee" and FINAL.rows["tvna_p_0002"][3] is None
+      and FINAL.published_at["tvna_p_0002"] == stamps1["tvna_p_0002"]
+      and "0 added, 0 changed, 0 removed, 3 unchanged" in out, (out, FINAL.rows["tvna_p_0002"]))
+
+# a refresh field does update the row and move only its published_at; the kept team fields stay
+clip("PP-975", [place(place_id="tvna_p_0002", place_name="Brown Coffee Roasters")], creator="@c5")
+code, out = full_run()
+check("F7 refresh fields updated: popularity rises, only that published_at moves, place_name still kept",
+      code == 0 and FINAL.rows["tvna_p_0002"][4] == 2 and FINAL.rows["tvna_p_0002"][1] == "Brown Coffee"
+      and FINAL.published_at["tvna_p_0002"] > stamps1["tvna_p_0002"]
+      and FINAL.published_at["tvna_p_0001"] == stamps1["tvna_p_0001"]
+      and FINAL.published_at["tvna_p_0003"] == stamps1["tvna_p_0003"]
+      and "0 added, 1 changed, 0 removed, 2 unchanged" in out, (out, FINAL.rows["tvna_p_0002"]))
+code, out = full_run()
+check("F8 run again after the refresh: nothing more changes", "0 added, 0 changed, 0 removed, 3 unchanged" in out, out)
+
+# clip ids given: partial build, so the table is left alone
+before, stamps = copy.deepcopy(FINAL.rows), dict(FINAL.published_at)
+code, out = run("PP-971")
+check("F9 clip ids given: only the file is written, the table is not touched",
+      code == 0 and FINAL.rows == before and FINAL.published_at == stamps and len(load(OUT)) == 1
+      and "database: not written" in out, out)
+
+# a database error while writing: table and file untouched
+file_before = OUT.read_bytes()
+(CLIPS / "PP-973.json").unlink()
+FINAL.error = psycopg.OperationalError("database down")
+code, out = full_run()
+FINAL.error = None
+check("F10 database error in the write: says so, exit 1, table and file not changed",
+      code == 1 and "Database error" in out and "Stopped the run" in out and "Traceback" not in out
+      and FINAL.rows == before and OUT.read_bytes() == file_before, out)
+
+# every verified place has no photo: stops before touching the table
+f_places()
+write_places([load(f) | {"photos": []} for f in sorted(PLACES.glob("*.json"))])
+file_before = OUT.read_bytes()
+code, out = full_run()
+check("F11 every verified place has no photo: stops, table and file not changed",
+      code == 1 and "Nothing to publish" in out and FINAL.rows == before and OUT.read_bytes() == file_before, out)
+
+# an empty build clears the table
+clear_clips()
+code, out = full_run()
+check("F12 empty build (no clip names a verified place): the table is cleared, the file is []",
+      code == 0 and FINAL.rows == {} and FINAL.published_at == {} and load(OUT) == []
+      and "0 added, 0 changed, 3 removed, 0 unchanged" in out, out)
+code, out = full_run()
+check("F13 empty build again: nothing changes", code == 0 and "0 added, 0 changed, 0 removed, 0 unchanged" in out, out)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

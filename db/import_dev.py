@@ -1,30 +1,23 @@
 #!/usr/bin/env python3
-"""B2: import the pipeline JSON files into the dev Postgres database.
+"""Apply the pending SQL migrations to the dev Postgres database.
 
-Reads the same files the pipeline uses and upserts them into the `tvna` schema:
+The .sql files in db/migrations are applied once each, in version order, and recorded in
+tvna.schema_migrations. A change to an existing table goes in a NEW numbered file: an
+applied file is never run again.
 
-    data/reference/areas.json          -> tvna.areas
-    data/places/<place_id>.json        -> tvna.places + tvna.place_aliases + tvna.photos
-    data/clips/<clip_id>.json          -> tvna.clips + tvna.clip_fields
-    data/clips/duplicates/*.json       -> same, when its clip_id does not collide with an active clip
-
-Safe to run twice: rows are upserted, and a parent's child rows (aliases, photos,
-clip_fields) are replaced from the file. It never deletes a place or a clip.
-
-The JSON files stay the source of truth. The database never mints an ID: clip_id
-and place_id are whatever the pipeline wrote.
+The JSON import this script used to do was removed on 2026-12-05: the dev DB is the
+source of truth, so re-importing old files would overwrite what the team changed in the
+review app. The row mapping below (row functions + INSERT statements) stays here because
+db/store.py uses it to save clips and places.
 
 Usage:
     source .venv/bin/activate
-    python db/import_dev.py --dry-run     # read + validate only, no connection
-    python db/import_dev.py               # import into DATABASE_URL from .env
+    python db/import_dev.py --dry-run     # list the migration files, no connection
+    python db/import_dev.py               # apply the pending ones to DATABASE_URL from .env
 
 Options:
     --database-url URL   default: DATABASE_URL from .env
     --migrations-dir DIR default: db/migrations (numbered .sql files, applied once each, in order)
-    --clips-dir DIR      default: data/clips
-    --places-dir DIR     default: data/places
-    --areas FILE         default: data/reference/areas.json
 """
 import argparse
 import sys
@@ -39,15 +32,11 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 
 from tvna_common import (  # noqa: E402
-    AREAS_FILE,
-    CLIPS_DIR,
     ENV_FILE,
-    PLACES_DIR,
     as_list,
     category_list,
     connect_db,
     database_url,
-    load_json,
     text_or_none,
 )
 
@@ -55,7 +44,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
 class ImportProblem(Exception):
-    """The files cannot be imported as they are. The message says which file and what to fix."""
+    """A clip or place cannot be mapped to its database row. The message says which value and what to fix."""
 
 
 def texts(value) -> list:
@@ -92,38 +81,6 @@ def cover_url_or_none(value):
     """A cover link, or None when there is none. "" is kept: it means "not saved yet, try again",
     unlike None, which means TikTok has no cover for this video (see stage 2)."""
     return value if value == "" else text_or_none(value)
-
-
-def read_places(folder: Path) -> list:
-    """(path, place) for every place file. A file is named after its place_id."""
-    rows = []
-    for path in sorted(Path(folder).glob("*.json")):
-        data = load_json(path)
-        if not isinstance(data, dict):
-            raise ImportProblem(f"{path}: a place file must be a JSON object")
-        if data.get("place_id") != path.stem:
-            raise ImportProblem(f"{path}: its place_id must be the file name ({path.stem})")
-        rows.append((path, data))
-    return rows
-
-
-def read_clips(folder: Path) -> tuple:
-    """(path, clip) for every clip file, active first, then duplicates/.
-    A file whose clip_id is already used is skipped (an old archived copy can share the kept clip's id)."""
-    rows, skipped, seen = [], [], set()
-    paths = sorted(Path(folder).glob("*.json")) + sorted((Path(folder) / "duplicates").glob("*.json"))
-    for path in paths:
-        data = load_json(path)
-        if not isinstance(data, dict):
-            raise ImportProblem(f"{path}: a clip file must be a JSON object")
-        clip_id = text_or_none(data.get("clip_id")) or path.stem
-        if clip_id in seen:
-            skipped.append((path, clip_id))
-            continue
-        data = dict(data, clip_id=clip_id)
-        seen.add(clip_id)
-        rows.append((path, data))
-    return rows, skipped
 
 
 def place_row(place: dict) -> tuple:
@@ -225,47 +182,6 @@ def field_rows(clip: dict) -> list:
         ))
     return rows
 
-
-def validate(places: list, clips: list, areas: list) -> None:
-    """Every linked value must exist: area -> areas.json, clip_fields.place_id -> a place file.
-    Raise ImportProblem listing every problem, so one run shows them all."""
-    if not isinstance(areas, list) or not all(
-            isinstance(a, dict) and text_or_none(a.get("district")) and text_or_none(a.get("district_km"))
-            for a in areas):
-        raise ImportProblem(f"{AREAS_FILE}: must be a list of {{district, district_km}} objects")
-    districts = {a["district"] for a in areas}
-    place_ids = {place["place_id"] for _, place in places}
-    problems = []
-
-    for path, place in places:
-        area = text_or_none(place.get("area"))
-        if area and area not in districts:
-            problems.append(f"{path}: area {area!r} is not a district in {AREAS_FILE.name}")
-        photos = place.get("photos")
-        if photos is not None and not isinstance(photos, list):
-            problems.append(f'{path}: "photos" must be a list or null')
-
-    clip_ids = {clip["clip_id"] for _, clip in clips}
-    for path, clip in clips:
-        duplicate_of = text_or_none(clip.get("duplicate_of"))
-        if duplicate_of and duplicate_of not in clip_ids:
-            problems.append(f"{path}: duplicate_of {duplicate_of!r} has no clip file")
-        for field in field_rows(clip):
-            place_id, area = field[2], field[8]
-            if place_id and place_id not in place_ids:
-                problems.append(f"{path}: place_id {place_id!r} has no file in the places folder")
-            if area and area not in districts:
-                problems.append(f"{path}: area {area!r} is not a district in {AREAS_FILE.name}")
-
-    if problems:
-        raise ImportProblem("\n".join(problems))
-
-
-AREAS_SQL = """
-INSERT INTO tvna.areas (district, district_km)
-VALUES (%s, %s)
-ON CONFLICT (district) DO UPDATE SET district_km = EXCLUDED.district_km
-"""
 
 PLACES_SQL = """
 INSERT INTO tvna.places (place_id, place_name, area, google_maps_url)
@@ -374,87 +290,32 @@ def apply_migrations(cur, folder: Path) -> list:
     return done
 
 
-def import_all(conn, areas: list, places: list, clips: list, migrations_dir: Path = MIGRATIONS_DIR) -> dict:
-    """Apply pending migrations, then upsert everything in one transaction. The caller commits."""
-    cur = conn.cursor()
-    migrated = apply_migrations(cur, migrations_dir)
-
-    for area in areas:
-        cur.execute(AREAS_SQL, (area["district"], area["district_km"]))
-
-    counts = {"migrations": migrated, "areas": len(areas), "places": len(places), "aliases": 0, "photos": 0,
-              "clips": len(clips), "clip_fields": 0}
-    for _, place in places:
-        cur.execute(PLACES_SQL, place_row(place))
-        aliases, photos = alias_rows(place), photo_rows(place)
-        cur.execute("DELETE FROM tvna.place_aliases WHERE place_id = %s", (place["place_id"],))
-        cur.execute("DELETE FROM tvna.photos WHERE place_id = %s", (place["place_id"],))
-        if aliases:
-            cur.executemany(ALIASES_SQL, aliases)
-        if photos:
-            cur.executemany(PHOTOS_SQL, photos)
-        counts["aliases"] += len(aliases)
-        counts["photos"] += len(photos)
-
-    for _, clip in clips:
-        cur.execute(CLIPS_SQL, clip_row(clip))
-
-    for _, clip in clips:
-        rows = field_rows(clip)
-        if rows:
-            cur.executemany(FIELDS_SQL, rows)
-        cur.execute("DELETE FROM tvna.clip_fields WHERE clip_id = %s AND position >= %s",
-                    (clip["clip_id"], len(rows)))
-        counts["clip_fields"] += len(rows)
-
-    return counts
-
-
 def main():
-    ap = argparse.ArgumentParser(description="Import the TVNA JSON files into the dev database (B2).")
+    ap = argparse.ArgumentParser(description="Apply the pending migrations to the dev database.")
     ap.add_argument("--database-url", default=None, help="default: DATABASE_URL from .env")
     ap.add_argument("--migrations-dir", type=Path, default=MIGRATIONS_DIR)
-    ap.add_argument("--clips-dir", type=Path, default=CLIPS_DIR)
-    ap.add_argument("--places-dir", type=Path, default=PLACES_DIR)
-    ap.add_argument("--areas", type=Path, default=AREAS_FILE)
-    ap.add_argument("--dry-run", action="store_true", help="read and validate only; do not connect")
+    ap.add_argument("--dry-run", action="store_true", help="list the migration files only; do not connect")
     args = ap.parse_args()
 
     load_dotenv(ENV_FILE)
 
-    try:
-        areas = load_json(args.areas)
-        places = read_places(args.places_dir)
-        clips, skipped = read_clips(args.clips_dir)
-        validate(places, clips, areas)
-    except (OSError, ValueError, ImportProblem) as e:
-        sys.exit(f"Can't import: {e}\nNothing changed.")
-
-    for path, clip_id in skipped:
-        print(f"skipped {path}: clip_id {clip_id} is already used by an active clip")
-
+    files = migration_files(args.migrations_dir)
     if args.dry_run:
-        fields = sum(len(field_rows(clip)) for _, clip in clips)
-        photos = sum(len(photo_rows(place)) for _, place in places)
-        aliases = sum(len(alias_rows(place)) for _, place in places)
-        print(f"Would import: {len(areas)} areas, {len(places)} places "
-              f"({aliases} aliases, {photos} photos), {len(clips)} clips, {fields} clip fields.")
+        print(f"{len(files)} migration file{'s' if len(files) != 1 else ''}: "
+              + ", ".join(p.name for p in files))
         print("Dry run: no connection, nothing changed.")
         return
 
     url = database_url(args.database_url)
     try:
         with connect_db(url) as conn:
-            counts = import_all(conn, areas, places, clips, args.migrations_dir)
+            done = apply_migrations(conn.cursor(), args.migrations_dir)
     except (psycopg.Error, OSError) as e:
         sys.exit(f"Database error: {e}\nNothing changed (the transaction rolled back).")
 
-    print(f"Imported into {url.split('@')[-1]}:")
-    print(f"  migrations applied: {', '.join(counts['migrations']) or 'none (up to date)'}")
-    print(f"  {counts['areas']} areas, {counts['places']} places "
-          f"({counts['aliases']} aliases, {counts['photos']} photos)")
-    print(f"  {counts['clips']} clips, {counts['clip_fields']} clip fields")
-    print("Done. Safe to run again: the same files give the same rows.")
+    print(f"Migrations on {url.split('@')[-1]}:")
+    print(f"  applied: {', '.join(done) or 'none (up to date)'}")
+    print("Done. Safe to run again: an applied file never runs twice.")
 
 
 if __name__ == "__main__":
