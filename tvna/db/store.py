@@ -2,7 +2,7 @@
 
 A stage keeps working on a clip dict (templates/tvna_clip_template.json shape) or a place dict
 (templates/tvna_places_template.json shape); only where the dict is read from and written to changes.
-The row mapping is the one db/import_dev.py already uses.
+The row mapping is the one tvna/db/import_dev.py already uses.
 
 Read-back rules (the database cannot keep every file detail):
   - "fields" is a list only when stage 4 has run (an extraction value is set), else null. So
@@ -14,18 +14,15 @@ Places: a blank or repeated alias, a photo with no url, and "" for a text value 
 ("" comes back as null); a missing photos/aliases list comes back as [].
 """
 import contextlib
-import sys
-from pathlib import Path
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from import_dev import (  # noqa: E402
+from tvna.db.import_dev import (
     ALIASES_SQL, CLIPS_SQL, FIELDS_SQL, PHOTOS_SQL, PLACES_SQL, alias_rows, clip_row, field_rows, photo_rows,
     place_row,
 )
-from tvna_common import name_key, text_or_none  # noqa: E402
+from tvna.common import name_key, text_or_none
 
 CLIP_COLUMNS = (
     "clip_id", "audio_file", "source_url", "source_video_id", "source_platform", "source_creator",

@@ -12,8 +12,8 @@ place_id stays null here; stage5c_match_places.py sets it.
 Needs GEMINI_API_KEY in .env (see README.md).
 
 Usage:
-    python stage4_extract_places.py PP-002 [PP-003 ...]
-    python stage4_extract_places.py PP-002 --force   # redo a clip that already has fields
+    python -m tvna.stages.stage4_extract_places PP-002 [PP-003 ...]
+    python -m tvna.stages.stage4_extract_places PP-002 --force   # redo a clip that already has fields
 """
 import argparse
 import json
@@ -27,8 +27,8 @@ import psycopg
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
-from db.store import DbStore, clip_store
-from tvna_common import (
+from tvna.db.store import DbStore, clip_store
+from tvna.common import (
     CATEGORIES,
     GEMINI_ANSWERS_DIR,
     NO_SPEECH,
@@ -387,11 +387,11 @@ def extract_clip(client, store: DbStore, clip_id: str, models: List[str], force:
         return "skipped"
     transcript = (clip.get("stt") or {}).get("transcript")
     if not transcript:
-        raise ClipError(f"No transcript yet. Run stage 3 first: python stage3_transcribe.py {clip_id}")
+        raise ClipError(f"No transcript yet. Run stage 3 first: python -m tvna.stages.stage3_transcribe {clip_id}")
     source = clip.get("source") or {}
     if source.get("caption", "") == "":
         raise ClipError("The TikTok caption hasn't been read yet. Run stage 2 (it reads the caption only, no download): "
-                        f"python stage2_get_audio.py {clip_id}\n"
+                        f"python -m tvna.stages.stage2_get_audio {clip_id}\n"
                         "  If the video is gone, write null in source.caption.")
     caption = source["caption"].strip() if isinstance(source["caption"], str) else ""
     if transcript.strip() == NO_SPEECH:
@@ -460,7 +460,7 @@ def main():
     try:
         with clip_store(connect_db) as store:
             run_each_id(args.clips, lambda clip_id: extract_clip(client, store, clip_id, models, args.force, args.answers_dir),
-                        "python stage5b_validate_clips.py {clips}")
+                        "python -m tvna.stages.stage5b_validate_clips {clips}")
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")
 

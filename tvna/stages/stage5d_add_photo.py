@@ -6,19 +6,19 @@ Cloudinary as tvna/places/<place_id>-<code>, and saved on the place in the datab
 Sources: "Google Maps", "Shop's own page", "Own photo", or "Other: <where>". credit = who took or posted it.
 
 Usage:
-    python stage5d_add_photo.py tvna_p_0001 front.jpg "https://lh3.googleusercontent.com/..." --source "Google Maps" --credit "Dara S."
-    python stage5d_add_photo.py tvna_p_0001 --remove 2
-    python stage5d_add_photo.py tvna_p_0001 --move 3 --to 1
+    python -m tvna.stages.stage5d_add_photo tvna_p_0001 front.jpg "https://lh3.googleusercontent.com/..." --source "Google Maps" --credit "Dara S."
+    python -m tvna.stages.stage5d_add_photo tvna_p_0001 --remove 2
+    python -m tvna.stages.stage5d_add_photo tvna_p_0001 --move 3 --to 1
 """
 import argparse
 import sys
 
 import psycopg
 
-from db.store import place_store
-from tvna_common import connect_db
-from tvna_photos import add_photo, get_place, move_photo, peek_photo, remove_photo
-from tvna_review import MAX_PHOTOS, PhotoError, photos_of, text
+from tvna.db.store import place_store
+from tvna.common import connect_db
+from tvna.photos import add_photo, get_place, move_photo, peek_photo, remove_photo
+from tvna.review import MAX_PHOTOS, PhotoError, photos_of, text
 
 
 def show_photos(place_id: str, store) -> int:

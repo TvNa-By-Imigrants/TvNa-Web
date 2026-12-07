@@ -1,4 +1,4 @@
-// Runs the review page's own step logic (review/common.js + review/review.js) with no browser, on clips that have
+// Runs the review page's own step logic (tvna/web/static/common.js + tvna/web/static/review.js) with no browser, on clips that have
 // several places. Prints one JSON object: {check name: true/false}. Used by tests/test_stage5b_page.py.
 const fs = require("fs");
 const path = require("path");
@@ -10,7 +10,7 @@ const context = vm.createContext({
   document: dom(), window: dom(), localStorage: { getItem: () => null, setItem() {} },
   location: { hash: "" }, fetch: () => Promise.reject(new Error("offline")), console,
 });
-const dir = path.join(__dirname, "..", "review");
+const dir = path.join(__dirname, "..", "tvna", "web", "static");
 for (const file of ["common.js", "compare.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
 
 const run = (code) => vm.runInContext(code, context);
@@ -198,7 +198,7 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   out["look back at clean: places past it (1 and 2), not the rejected one"] = same(run("placesPast(clipV, 'clean').map(p => p.number)"), [1, 2]);
   out["look back at match: only place 1 is past it"] = same(run("placesPast(clipV, 'match').map(p => p.number)"), [1]);
 
-  // the Compare box helpers (review/compare.js)
+  // the Compare box helpers (tvna/web/static/compare.js)
   context.cmpWork = { place_name: "Tea Kingdom", area: "Chamkar Mon", google_maps_url: null, category: ["cafe"], price_range: [],
                       area_description: [], opening_hours: ["8am-4pm"], menu_items: ["coffee"] };
   context.cmpClip = { place_name: "Tea  kingdom", area: "Toul Kork", google_maps_url: "https://www.google.com/maps/place/x",

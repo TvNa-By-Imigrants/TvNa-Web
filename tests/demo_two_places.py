@@ -15,8 +15,8 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
-import review_app as app  # noqa: E402
-import stage5c_match_places as s5c  # noqa: E402
+import tvna.web.app as app  # noqa: E402
+import tvna.stages.stage5c_match_places as s5c  # noqa: E402
 from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
 
 TRANSCRIPT = ("Today we visit two places in Phnom Penh.\n"

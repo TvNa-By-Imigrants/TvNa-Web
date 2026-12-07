@@ -1,4 +1,4 @@
-"""Offline checks for the review page's server (review_app.py): every route with good and bad input, only this
+"""Offline checks for the review page's server (tvna/web/app.py): every route with good and bad input, only this
 computer, size and JSON limits, 409 on a stale version, saving twice changes nothing, the "same place?" search,
 no secret or name leaks."""
 import io
@@ -34,11 +34,11 @@ os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-k
                   CLOUDINARY_API_SECRET=SECRET)
 
 import psycopg  # noqa: E402
-import review_app as app  # noqa: E402
-import stage5c_match_places as s5c  # noqa: E402
+import tvna.web.app as app  # noqa: E402
+import tvna.stages.stage5c_match_places as s5c  # noqa: E402
 from fake_stores import BrokenStore, FakeClipStore, FakeFinalStore, FakePlaceStore, StoredClip, connect  # noqa: E402
-import tvna_review as tr  # noqa: E402
-from tvna_common import CATEGORIES, load_areas  # noqa: E402
+import tvna.review as tr  # noqa: E402
+from tvna.common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS, STATIC, PLACES = FakeClipStore(), WORK / "review", FakePlaceStore()
@@ -198,8 +198,8 @@ for path, method, code in [("/api/nope", "GET", 404), ("/api/clips/PP-002/places
     status, ans, _ = call(path, {} if method == "POST" else None, method=method)
     check(f"5 {method} {path}: {code}", status == code and isinstance(ans, dict) and ans.get("error"), (status, ans))
 status, ans, _ = call("/api/texts")
-check("5 texts: the same as review/texts_en.json", status == 200
-      and ans == json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8")))
+check("5 texts: the same as tvna/web/static/texts_en.json", status == 200
+      and ans == json.loads((PIPE / "tvna/web/static/texts_en.json").read_text(encoding="utf-8")))
 status, ans, _ = call("/api/choices")
 check("5 choices: districts, categories, the statuses a person may set, the reviewers", status == 200
       and ans["areas"] == AREAS and ans["categories"] == CATEGORIES
@@ -227,11 +227,11 @@ check("6 POST from this page's Origin: saved", status == 200 and ans["saved"], (
 
 # 7. static files
 status, content, head = call("/")
-check("7 / -> review/index.html as HTML", status == 200 and b"TvNa review" in content
+check("7 / -> tvna/web/static/index.html as HTML", status == 200 and b"TvNa review" in content
       and head["Content-Type"] == "text/html; charset=utf-8", (status, content))
 status, content, head = call("/style.css")
 check("7 /style.css as CSS", status == 200 and content == b"body{}" and head["Content-Type"].startswith("text/css"))
-for path in ["/../secret.json", "/%2e%2e/secret.json", "/..%2fsecret.json", "/%2e%2e%2f%2e%2e/review_app.py",
+for path in ["/../secret.json", "/%2e%2e/secret.json", "/..%2fsecret.json", "/%2e%2e%2f%2e%2e/app.py",
              "/tool.py", "/missing.js", "/%00index.html", "/..\\secret.json", "/" + str(WORK / "secret.json"),
              "//etc/passwd", "/link.json"]:
     status, ans, _ = call(path)
@@ -259,8 +259,8 @@ except SystemExit as e:
 check("9 port busy: says so and how to pick another", busy and f"Port {PORT} is busy" in busy
       and f"--port {PORT + 1}" in busy, busy)
 for gone in ("--clips-dir", "--places-dir"):
-    answer = subprocess.run([sys.executable, str(PIPE / "review_app.py"), gone, str(WORK / "none")],
-                            capture_output=True, text=True, timeout=30)
+    answer = subprocess.run([sys.executable, "-m", "tvna.web.app", gone, str(WORK / "none")],
+                            cwd=PIPE, capture_output=True, text=True, timeout=30)
     check(f"9 {gone} is gone: refused before the database is touched", answer.returncode == 2
           and "unrecognized arguments" in answer.stderr, answer)
 
@@ -341,16 +341,16 @@ for stt, wanted, why in [({"transcript": "Hello there. Next stop is Tea Kingdom!
 
 # 12. the page's texts
 import re  # noqa: E402
-TEXTS = json.loads((PIPE / "review/texts_en.json").read_text(encoding="utf-8"))
+TEXTS = json.loads((PIPE / "tvna/web/static/texts_en.json").read_text(encoding="utf-8"))
 used = set()
-for page in (PIPE / "review").glob("*.html"):
+for page in (PIPE / "tvna/web/static").glob("*.html"):
     used |= set(re.findall(r'data-text="([^"]+)"', page.read_text(encoding="utf-8")))
-for script in (PIPE / "review").glob("*.js"):
+for script in (PIPE / "tvna/web/static").glob("*.js"):
     used |= set(re.findall(r'\bt\("([^"]+)"', script.read_text(encoding="utf-8")))
-check("12 every text the pages use is in review/texts_en.json", used and not used - set(TEXTS), sorted(used - set(TEXTS)))
+check("12 every text the pages use is in tvna/web/static/texts_en.json", used and not used - set(TEXTS), sorted(used - set(TEXTS)))
 check("12 the pages load no script or style from another site, and have none inline",
       not any(re.search(r"<script>|<style|style=|src=\"https?:|href=\"https?:[^\"]*\.css", p.read_text(encoding="utf-8"))
-              for p in (PIPE / "review").glob("*.html")))
+              for p in (PIPE / "tvna/web/static").glob("*.html")))
 
 # 3. save
 ver = version(P2)
@@ -458,9 +458,10 @@ status, ans, _ = call("/api/publish", {})
 argv = CALLS[0] if CALLS else []
 check("3d publish: 200, ok, the build's output", status == 200 and ans == {"ok": True, "output": "Built 1 places from 1 clips",
       "error": None}, (status, ans))
+check("3d publish calls stage 6 as a module", argv[1:3] == ["-m", app.STAGE6], argv)
 check("3d publish calls stage 6 with only --areas and --output (no clip paths, no --places-dir)",
-      [a for a in argv[2:] if a.startswith("--")] == ["--areas", "--output"] and len(argv) == 6
-      and argv[2:][1].endswith("areas.json") and Path(argv[5]) == DATASET.resolve() and "--places-dir" not in argv, argv)
+      [a for a in argv[3:] if a.startswith("--")] == ["--areas", "--output"] and len(argv) == 7
+      and argv[4].endswith("areas.json") and Path(argv[6]) == DATASET.resolve() and "--places-dir" not in argv, argv)
 FAKE.update(code=1, err="No places in the database.")
 status, ans, _ = call("/api/publish", {})
 check("3d publish that fails: 200, ok false, the error text", status == 200 and ans["ok"] is False

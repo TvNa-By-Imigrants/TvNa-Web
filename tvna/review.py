@@ -1,8 +1,8 @@
 """What the team does by hand, with the same rules for the commands and the review page:
 - 5b: save a person's review of one place in a clip (only review fields; checked like stage5b_validate_clips.py);
 - 6: a saved edit also updates the place record for the fields the website shares (sync_place);
-- 5d: the photo rules (1 to 5 photos; the actions are in tvna_photos.py).
-Every message the team sees is in review/texts_en.json."""
+- 5d: the photo rules (1 to 5 photos; the actions are in tvna/photos.py).
+Every message the team sees is in tvna/web/static/texts_en.json."""
 import functools
 import hashlib
 import http.client
@@ -14,9 +14,9 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from stage5b_validate_clips import PLACEHOLDERS, check_place
-from stage5c_match_places import add_aliases
-from tvna_common import (
+from tvna.stages.stage5b_validate_clips import PLACEHOLDERS, check_place
+from tvna.stages.stage5c_match_places import add_aliases
+from tvna.common import (
     BASE_DIR,
     CATEGORIES,
     IMAGE_MAX_BYTES,
@@ -29,7 +29,7 @@ from tvna_common import (
     text_or_none,
 )
 
-TEXTS_FILE = BASE_DIR / "review" / "texts_en.json"
+TEXTS_FILE = BASE_DIR / "tvna" / "web" / "static" / "texts_en.json"
 MAX_PHOTOS = 5
 PHOTO_WIDTH = 1200
 SOURCES = ["Google Maps", "Shop's own page", "Own photo"]

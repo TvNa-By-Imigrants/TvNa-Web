@@ -14,7 +14,7 @@ import psycopg
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-import stage6_build_final_dataset as s6  # noqa: E402
+import tvna.stages.stage6_build_final_dataset as s6  # noqa: E402
 from fake_stores import FakeFinalStore  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
@@ -401,11 +401,11 @@ check("P1 photos published in order with url, source and credit only (no sha256)
 check('P2 photos [] / null / "" / missing: left out, warned once each with the 5d command',
       all(f"tvna_p_000{i}" not in rec for i in (2, 3, 4, 5))
       and all(out.count(f'tvna_p_000{i} "{n}": no photo yet, so not published. Add 1 to 5: '
-                        f"python stage5d_add_photo.py tvna_p_000{i}") == 1
+                        f"python -m tvna.stages.stage5d_add_photo tvna_p_000{i}") == 1
               for i, n in [(2, "Empty List"), (3, "Null Photos"), (4, "Empty Text"), (5, "No Photos Key")]), (rec, out))
 check("P3 a mistake in the photo list (6 photos, an http link, not a list): left out, points to the checker",
       all(f"tvna_p_000{i}" not in rec for i in (6, 7, 8))
-      and all(f'tvna_p_000{i} "{n}": 1 photo problem, so not published. See: python stage5d_check_photos.py' in out
+      and all(f'tvna_p_000{i} "{n}": 1 photo problem, so not published. See: python -m tvna.stages.stage5d_check_photos' in out
               for i, n in [(6, "Six Photos"), (7, "Http Photo"), (8, "Text Photos")])
       and "7 verified places left out for photos (above)" in out, out)
 check("P4 only places with photos published; no creator or place_id warning because of the left-out ones",

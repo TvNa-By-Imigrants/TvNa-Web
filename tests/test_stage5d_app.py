@@ -32,10 +32,10 @@ def local_only(self, address):
     return real_connect(self, address)
 socket.socket.connect = local_only
 
-import review_app as app  # noqa: E402
-import tvna_review as tr  # noqa: E402
+import tvna.web.app as app  # noqa: E402
+import tvna.review as tr  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore  # noqa: E402
-from tvna_common import load_areas  # noqa: E402
+from tvna.common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 STATIC, MEDIA = WORK / "review", WORK / "media"
@@ -108,7 +108,7 @@ CLOUD_PORT = cloud_server.server_port
 os.environ["CLOUDINARY_CLOUD_NAME"] = "fake-cloud"
 os.environ["CLOUDINARY_API_KEY"] = "fake-key-123"
 os.environ["CLOUDINARY_API_SECRET"] = SECRET
-import tvna_common as tc
+import tvna.common as tc
 tc.CLOUDINARY_API = f"http://127.0.0.1:{CLOUD_PORT}/v1_1"
 
 def place_entry(place_id, name, aliases=(), maps=None, area="Chamkar Mon", photos=None):

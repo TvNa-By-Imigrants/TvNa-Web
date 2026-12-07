@@ -1,12 +1,12 @@
 """5d photo actions on a place in the dev database (PlaceStore): same rules and messages as the file-based
-helpers in tvna_review.py (the review app still uses those until step 10, then they go)."""
+helpers in tvna/review.py (the review app still uses those until step 10, then they go)."""
 import hashlib
 import tempfile
 from pathlib import Path
 from typing import List
 
-from tvna_common import PLACE_ID, cloudinary_keys, cloudinary_upload, make_jpg, text_or_none
-from tvna_review import (
+from tvna.common import PLACE_ID, cloudinary_keys, cloudinary_upload, make_jpg, text_or_none
+from tvna.review import (
     MAX_PHOTOS,
     PHOTO_FOLDER,
     PHOTO_WIDTH,

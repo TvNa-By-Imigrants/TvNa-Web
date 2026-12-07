@@ -6,6 +6,7 @@ Python 3.12. Turns TikTok videos about Phnom Penh places into `data/results/fina
 - `source .venv/bin/activate` first. Keys in `.env` (never commit).
 - Tests: `python tests/run_all.py` must say `Total: N/N passed` before every push. Offline, no TikTok/Gemini calls.
 - Checks here = `python tests/run_all.py` only. No lint, typecheck, format or build set up.
+- Code is in `tvna/`. Run from the repo root: `python -m tvna.stages.<stage file name>`, review page `python -m tvna.web.app`.
 - Stages: `stage1` … `stage6` run in order. One clip file per video: `data/clips/PP-NNN.json`.
 
 ## Data rules

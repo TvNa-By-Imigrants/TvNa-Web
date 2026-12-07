@@ -9,7 +9,7 @@ const FORM_FIELDS = ["place_name", "place_name_alt", "area", "google_maps_url", 
   "price_range", "opening_hours", "menu_items", "speaker_opinion", "cleaner_note"];
 const MAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 const PLACE_ID_RE = /^tvna_p_[0-9a-z]+$/;
-// A full Maps link carries its place code in the text (mirrors MAPS_PLACE_CODE in tvna_common.py). A short Share
+// A full Maps link carries its place code in the text (mirrors MAPS_PLACE_CODE in tvna/common.py). A short Share
 // link (maps.app.goo.gl) has none, so it can't be verified - the Google link rule.
 const MAPS_CODE_RE = /(?:!1s|[?&]ftid=)0x[0-9a-f]+:0x[0-9a-f]+|[?&](?:query_place_id|cid)=[^&#]+/i;
 function mapsLinkStable(url) { return typeof url === "string" && MAPS_CODE_RE.test(url); }

@@ -1,5 +1,5 @@
-"""Offline checks for db/import_dev.py: the migration runner, plus the JSON -> row mapping that
-db/store.py uses. No database connection here: migrations and saves are run by hand.
+"""Offline checks for tvna/db/import_dev.py: the migration runner, plus the JSON -> row mapping that
+tvna/db/store.py uses. No database connection here: migrations and saves are run by hand.
 """
 import contextlib
 import io
@@ -11,8 +11,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-sys.path.insert(0, str(PIPE / "db"))
-import import_dev as d  # noqa: E402
+import tvna.db.import_dev as d  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-db-"))
 results = []
@@ -128,7 +127,7 @@ check("I4 number: null/non-number -> None", d.number_or_none(None) is None
 check("I5 number: int/float -> float", d.number_or_none(1) == 1.0 and d.number_or_none(0.67) == 0.67)
 
 # J. first migration: rerunnable, and every planned table is there
-schema = (PIPE / "db" / "migrations" / "001_initial.sql").read_text(encoding="utf-8")
+schema = (PIPE / "tvna" / "db" / "migrations" / "001_initial.sql").read_text(encoding="utf-8")
 tables = ["areas", "places", "place_aliases", "photos", "clips", "clip_fields"]
 check("J1 schema: creates the tvna schema if missing", "CREATE SCHEMA IF NOT EXISTS tvna" in schema)
 check("J2 schema: all six tables, rerunnable",
@@ -138,7 +137,7 @@ check("J3 schema: no CREATE TABLE without IF NOT EXISTS",
       [line for line in schema.splitlines() if line.startswith("CREATE TABLE")])
 
 # J4. final_dataset migration: the published table, rerunnable, with the category GIN index
-schema5 = (PIPE / "db" / "migrations" / "005_final_dataset.sql").read_text(encoding="utf-8")
+schema5 = (PIPE / "tvna" / "db" / "migrations" / "005_final_dataset.sql").read_text(encoding="utf-8")
 columns = ["place_id", "place_name", "area", "google_maps_url", "popularity", "category", "price_range",
            "area_description", "opening_hours", "menu_items", "photos", "mentions", "published_at"]
 check("J4 schema 005: final_dataset, every column, rerunnable",

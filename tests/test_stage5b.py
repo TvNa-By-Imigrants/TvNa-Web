@@ -12,8 +12,8 @@ import psycopg
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-import db.store as db_store  # noqa: E402
-import stage5b_validate_clips as s5b  # noqa: E402
+import tvna.db.store as db_store  # noqa: E402
+import tvna.stages.stage5b_validate_clips as s5b  # noqa: E402
 
 MISSING = object()
 
@@ -103,7 +103,7 @@ def one(place, name="PP-001"):
 code, out = one(good_place())
 check("1 correct verified place: ready, no problems, exit 0, says the 5c command",
       code == 0 and "problems (0)" in out and "ready (1)" in out and 'PP-001  "Beans Barley"' in out
-      and "Next: python stage5c_match_places.py" in out, out)
+      and "Next: python -m tvna.stages.stage5c_match_places" in out, out)
 for url in ["https://www.google.com/maps/place/Beans/@11.5,104.9/data=!3m5!1s0x3109514b45efb075:0x7d368129ef112630",
             "https://google.com/maps?cid=123", "https://maps.google.com/?cid=1",
             "https://maps.google.com/?ftid=0x3109514b45efb075:0x7d368129ef112630"]:

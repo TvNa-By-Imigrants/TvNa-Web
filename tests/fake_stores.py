@@ -3,8 +3,8 @@ import contextlib
 import copy
 import json
 
-from db.store import FINAL_COLUMNS, FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, plan_changes
-from tvna_common import name_key, text_or_none
+from tvna.db.store import FINAL_COLUMNS, FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, plan_changes
+from tvna.common import name_key, text_or_none
 
 
 class FakeClipStore:

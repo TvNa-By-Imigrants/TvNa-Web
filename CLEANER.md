@@ -65,7 +65,7 @@ Mac / Linux:
 cd TvNa-Web
 git pull
 source .venv/bin/activate
-python review_app.py
+python -m tvna.web.app
 ```
 
 Windows (PowerShell):
@@ -74,7 +74,7 @@ Windows (PowerShell):
 cd TvNa-Web
 git pull
 .venv\Scripts\Activate.ps1
-python review_app.py
+python -m tvna.web.app
 ```
 
 Open **http://127.0.0.1:8765** in your browser. It runs on your computer only. Stop it with `Ctrl+C`.
@@ -82,7 +82,7 @@ Open **http://127.0.0.1:8765** in your browser. It runs on your computer only. S
 | You see | Fix |
 |---|---|
 | `command not found: python` / `No module named ...` | Activate the venv first (the `source` / `Activate.ps1` line) |
-| Port already in use | `python review_app.py --port 8766`, then open that port |
+| Port already in use | `python -m tvna.web.app --port 8766`, then open that port |
 | Windows: scripts are disabled | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then try again |
 
 ## 3. The team's flow

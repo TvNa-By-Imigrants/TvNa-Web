@@ -214,10 +214,10 @@ _Last updated: 2026-12-03_
 | 5c. Match places (one file per place; one person at a time) | `stage5c_match_places.py` | ✅ |
 | 5d. Photos for new places (1–5, on Cloudinary) | `stage5d_add_photo.py`, checked by `stage5d_check_photos.py` | ✅ (waiting for the Cloudinary keys) |
 | 6. Final dataset (with photos, video links and covers) | `stage6_build_final_dataset.py` | ✅ |
-| R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `review_app.py` + `review/` | ✅ |
-| B. Dev database (schema + migrations) | `db/migrations/*.sql`, `db/import_dev.py` | ✅ (dev DB; final_dataset table added 2026-12-05) |
+| R. Review page: do 5b–6 in the browser (one page, one clip at a time) | `tvna/web/app.py` + `tvna/web/static/` | ✅ |
+| B. Dev database (schema + migrations) | `tvna/db/migrations/*.sql`, `tvna/db/import_dev.py` | ✅ (dev DB; final_dataset table added 2026-12-05) |
 
-**The review page (Step R):** `python review_app.py` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `stage5c_match_places.py [clip ids]` matches many clips at once. At **Publish** the page first shows a preview card for each place (what the website will get), with an **Edit** button that sends it back to Clean. For a place that **already has a published row**, photos are handled in the Match step's Compare box (small previews, click to enlarge, **Add photo** opens the Photo window, max 5; a new photo reaches the row at the next Publish), so the Photo look-back shows no "Add photos" button for it. `/api/clips` marks such a place with `place_published` (true when its real `place_id` has a row in `tvna.final_dataset`; `published` still means this clip's own mention is on the row). A published clip can be edited too: turn on **Show done**, open it, change a field and click **Save and publish** (it rebuilds the website on save).
+**The review page (Step R):** `python -m tvna.web.app` opens a local page (this computer only, `http://127.0.0.1:8765`). It is one page with a sidebar of clips; you pick a clip and take it through its current step in order — **Clean** (5b: verify or reject each place) → **Match** (5c: give each verified place a place id, or make a new place) → **Photo** (5d: add 1–5 photos) → **Publish** (6: build the whole dataset). A clip leaves the list only once it is published (read from `final_dataset.json`). Clips and places are read from the dev database (no `--clips-dir` / `--places-dir` any more); `--dataset` points the "published" list at another file. Saving a review, Match, Photo and Publish all work on the database (step 10). The sidebar has no clip-range boxes any more (real clip ids are not numbers); use the filters. "Match" on the page is per place; the command `python -m tvna.stages.stage5c_match_places [clip ids]` matches many clips at once. At **Publish** the page first shows a preview card for each place (what the website will get), with an **Edit** button that sends it back to Clean. For a place that **already has a published row**, photos are handled in the Match step's Compare box (small previews, click to enlarge, **Add photo** opens the Photo window, max 5; a new photo reaches the row at the next Publish), so the Photo look-back shows no "Add photos" button for it. `/api/clips` marks such a place with `place_published` (true when its real `place_id` has a row in `tvna.final_dataset`; `published` still means this clip's own mention is on the row). A published clip can be edited too: turn on **Show done**, open it, change a field and click **Save and publish** (it rebuilds the website on save).
 
 **Coming next:**
 1. Dev database (Track B): B0–B2 done (connect, schema, import). Next is B3: the review page reads from the dev DB behind a flag, falling back to the JSON files.
@@ -277,7 +277,7 @@ This makes `python` mean the project's Python 3.12 with our exact packages (`req
 ### Cleaners: open the review page
 
 ```sh
-python review_app.py
+python -m tvna.web.app
 ```
 
 Open `http://127.0.0.1:8765`. It runs on your own computer only; clips and photos are shared through the database and Cloudinary. Stop it with `Ctrl+C`.
@@ -290,22 +290,24 @@ Open `http://127.0.0.1:8765`. It runs on your own computer only; clips and photo
 
 ## How to run
 
+Run every command from the `pipeline/` folder. `python -m tvna.stages.…` runs a file inside the `tvna` folder.
+
 ```sh
 source .venv/bin/activate
 git pull                                                   # get the team's latest work (5c needs it)
 
-python stage1_new_clip.py --from-file links.txt --check-only   # 1. see what is new / duplicate / bad (creates nothing)
-python stage1_new_clip.py --from-file links.txt                # 1. create clips in the dev DB for the new videos only
-python stage2_get_audio.py PP-005 PP-006                       # 2. clip ids from the dev DB
-python stage3_transcribe.py PP-005 PP-006                     # 3. clip ids from the dev DB
-python stage4_extract_places.py PP-005 PP-006                  # 4. clip ids from the dev DB
+python -m tvna.stages.stage1_new_clip --from-file links.txt --check-only   # 1. see what is new / duplicate / bad (creates nothing)
+python -m tvna.stages.stage1_new_clip --from-file links.txt                # 1. create clips in the dev DB for the new videos only
+python -m tvna.stages.stage2_get_audio PP-005 PP-006                       # 2. clip ids from the dev DB
+python -m tvna.stages.stage3_transcribe PP-005 PP-006                     # 3. clip ids from the dev DB
+python -m tvna.stages.stage4_extract_places PP-005 PP-006                  # 4. clip ids from the dev DB
 
 # 5b. team review, by hand (see Stage 5b), then check it:
-python stage5b_validate_clips.py                           # 5b. check the review in the DB (changes nothing)
-python stage5c_match_places.py PP-005 PP-006               # 5c. clip ids from the dev DB (no ids = every clip), one person at a time
-python stage5d_check_photos.py                             # 5d. which new places need photos (changes nothing)
-python stage5d_add_photo.py tvna_p_0002 front.jpg inside.jpg --source "Google Maps" --credit "Dara S."   # 5d.
-python stage6_build_final_dataset.py                       # 6. clip ids from the dev DB (no ids = every clip)
+python -m tvna.stages.stage5b_validate_clips                           # 5b. check the review in the DB (changes nothing)
+python -m tvna.stages.stage5c_match_places PP-005 PP-006               # 5c. clip ids from the dev DB (no ids = every clip), one person at a time
+python -m tvna.stages.stage5d_check_photos                             # 5d. which new places need photos (changes nothing)
+python -m tvna.stages.stage5d_add_photo tvna_p_0002 front.jpg inside.jpg --source "Google Maps" --credit "Dara S."   # 5d.
+python -m tvna.stages.stage6_build_final_dataset                       # 6. clip ids from the dev DB (no ids = every clip)
 ```
 
 - Every command prints the next one. Copy it.
@@ -322,15 +324,15 @@ Every stage uses the shared **dev database** (not files). There is no practice f
 
 ```sh
 source .venv/bin/activate
-python stage1_new_clip.py "<a TikTok link about a Phnom Penh place>"   # prints the new clip id, e.g. PP-1a2b...
-python stage2_get_audio.py <clip id>
-python stage3_transcribe.py <clip id>
-python stage4_extract_places.py <clip id>
-python review_app.py                                    # 5b–6 in the browser: Clean, Match, Photo, Publish
-python stage5b_validate_clips.py <clip id>
-python stage5c_match_places.py <clip id>                # 5c (or "Match" on the review page)
-python stage5d_add_photo.py <place id> <a photo of the place> --source "Own photo" --credit "<your name>"
-python stage6_build_final_dataset.py <clip id>          # 6 (or "Publish" on the review page)
+python -m tvna.stages.stage1_new_clip "<a TikTok link about a Phnom Penh place>"   # prints the new clip id, e.g. PP-1a2b...
+python -m tvna.stages.stage2_get_audio <clip id>
+python -m tvna.stages.stage3_transcribe <clip id>
+python -m tvna.stages.stage4_extract_places <clip id>
+python -m tvna.web.app                                    # 5b–6 in the browser: Clean, Match, Photo, Publish
+python -m tvna.stages.stage5b_validate_clips <clip id>
+python -m tvna.stages.stage5c_match_places <clip id>                # 5c (or "Match" on the review page)
+python -m tvna.stages.stage5d_add_photo <place id> <a photo of the place> --source "Own photo" --credit "<your name>"
+python -m tvna.stages.stage6_build_final_dataset <clip id>          # 6 (or "Publish" on the review page)
 ```
 
 - Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the photo stays there, under `tvna/places/`). Stages 5b, 5c and 6 cost nothing.
@@ -364,30 +366,29 @@ python stage6_build_final_dataset.py <clip id>          # 6 (or "Publish" on the
 ```
 TvNa-Web/
 ├── README.md                     ← you are here
-├── stage1_new_clip.py … stage6_build_final_dataset.py   ← one script per stage (5d: stage5d_add_photo.py, stage5d_check_photos.py)
-├── tvna_common.py                ← shared helpers
-├── tvna_review.py                ← photo rules and the review save rules (5b, 5d)
-├── review/texts_en.json          ← every message the team sees in 5d and the review page (English)
+├── tvna/                         ← all the Python code
+│   ├── stages/                   ← one script per stage (5d: stage5d_add_photo.py, stage5d_check_photos.py)
+│   ├── web/                      ← the review page: app.py (server) + static/ (page files, texts_en.json = every message)
+│   ├── db/                       ← store.py (read/write the dev DB), import_dev.py, migrations/ (numbered .sql files, applied once each)
+│   ├── common.py                 ← shared helpers
+│   ├── review.py                 ← photo rules and the review save rules (5b, 5d)
+│   └── photos.py                 ← add, move and remove photos (5d)
+├── scripts/run_links.py          ← stages 1–4 for a file of links
 ├── requirements.txt / requirements.lock.txt              ← packages (install from the lock file)
 ├── .env.example                  ← copy to .env, add your key
 ├── data/
 │   ├── reference/                ← fixed lists, set once
 │   │   └── areas.json            ← the 14 Phnom Penh districts
-│   ├── clips/                    ← one file per video: PP-001.json … (stages 1–5b work here)
 │   ├── audio/                    ← WAVs from stage 2 (not in git)
 │   ├── gemini_answers/           ← Gemini's first answer from stage 4 (never edit)
-│   ├── places/                   ← made by 5c: one file per real place, tvna_p_….json (the team may edit names here; 5d adds photos)
 │   └── results/
 │       └── final_dataset.json    ← made by 6 (the website reads this)
 ├── templates/                    ← empty JSON templates
-├── db/                           ← dev Postgres (Track B)
-│   ├── migrations/               ← numbered .sql files, applied once each (001 tables, 004 category list, 005 final_dataset)
-│   └── import_dev.py             ← applies the pending migrations (safe to run twice; its row mapping is used by db/store.py)
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
 ```
 
-The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `db/migrations/` creates it and `python db/import_dev.py` applies the pending migrations (safe to run twice; see `docs/database-plan.md`). The importer no longer copies JSON files into the DB (removed 2026-12-05). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
+The JSON files in git **are** the data: `git pull` gives you everyone's clips. Photos and covers are on Cloudinary; the files keep only their links. A **dev Postgres mirror** lives in the `tvna` schema on `tvna-research`: `tvna/db/migrations/` creates it and `python -m tvna.db.import_dev` applies the pending migrations (safe to run twice; see `docs/database-plan.md`). The importer no longer copies JSON files into the DB (removed 2026-12-05). The website repo, TvNa-Prototype, has its own Postgres database; loading our places into it is a later step.
 
 **When a condition is not met, where does the file go?**
 - **Bad link, or a duplicate in stage 1:** no file is made at all.
@@ -410,7 +411,7 @@ https://vt.tiktok.com/ZSpfUj3du/
 ```
 
 ```sh
-python stage1_new_clip.py --from-file links.txt --check-only
+python -m tvna.stages.stage1_new_clip --from-file links.txt --check-only
 ```
 
 **How duplicates are found:** every TikTok link has the video's number (`/video/7706878472664222982`). Stage 1 takes that number from each link (short links are expanded first) and compares it with every clip's `source.video_id` in the dev database, and with the links above it in the file. A match creates nothing, so no tokens are spent on it. The database is shared, so no `git pull` is needed for this check.
@@ -432,7 +433,7 @@ Fix the bad links in the file.
 
 Without `--check-only`, the new ones are created (`line 3 -> PP-005: …`) and it prints the stage 2 command. One bad link doesn't stop the others. Run the same file again: everything is a duplicate, nothing is created.
 
-One link also works: `python stage1_new_clip.py "<link>"` (add `--posted-at 2026-10-22` if you know the date; otherwise stage 2 fills it).
+One link also works: `python -m tvna.stages.stage1_new_clip "<link>"` (add `--posted-at 2026-10-22` if you know the date; otherwise stage 2 fills it).
 
 | Try this | You should see |
 |---|---|
@@ -447,12 +448,12 @@ One link also works: `python stage1_new_clip.py "<link>"` (add `--posted-at 2026
 **In:** the clip in the dev DB (`source.url`), by clip id. **Out:** `data/audio/PP-002.wav` (16 kHz mono), `audio_file`, `source.caption`, `source.cover_url`, `source.posted_at` in the database.
 
 ```
-python stage2_get_audio.py PP-002 PP-003
+python -m tvna.stages.stage2_get_audio PP-002 PP-003
 PP-002: saved data/audio/PP-002.wav (16 kHz, mono, 73.3 s)
   caption: This yet-to-discover restaurant, has such a dope Tteobokki.  …
   posted_at: 2026-11-11 (from TikTok)
   cover: https://res.cloudinary.com/<cloud name>/image/upload/v…/tvna/covers/PP-002.jpg
-Next: python stage3_transcribe.py PP-002 PP-003
+Next: python -m tvna.stages.stage3_transcribe PP-002 PP-003
 ```
 
 - **DB move:** stage 2 takes clip ids and saves the clip in the dev DB.
@@ -481,7 +482,7 @@ PP-002: saved transcript (30 lines, gemini-3.6-flash)
   ហែម ភូក ក៏ ឆ្ងាញ់
   បាទ ថ្ងៃ នេះ ទៅ ទៅ ៗ
   សម្រាប់ អ្នក ដែល ចូលចិត្ត ញ៉ាំ អី នៅ កន្លែង ដែល ជន ជាតិ ដើម គេ បើក ហ្មង ណា
-Next: python stage4_extract_places.py PP-002
+Next: python -m tvna.stages.stage4_extract_places PP-002
 ```
 
 - **DB move:** stages 3 and 4 take clip ids, so this `Next:` line runs.
@@ -499,7 +500,7 @@ Next: python stage4_extract_places.py PP-002
 ```
 PP-002: 1 place found (gemini-3.6-flash)
   - Hanjan Coffee (restaurant): needs_review, name from caption; also called Hanjang Coffee & Eatery
-Next: python stage5b_validate_clips.py PP-002
+Next: python -m tvna.stages.stage5b_validate_clips PP-002
 ```
 
 **Names:** the creator types the caption, so its spelling is usually right; speech-to-text can mishear.
@@ -535,13 +536,13 @@ data/clips/PP-002.json            ← after the team fixed it in 5b
 
 ## Stage 5b: team review
 
-**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it. You do it on the review page (`python review_app.py`, see [Setup](#cleaners-open-the-review-page)); the clips live in the shared dev database.
+**Only `verified` places reach the website.** Every place Gemini found waits here until a person checks it. You do it on the review page (`python -m tvna.web.app`, see [Setup](#cleaners-open-the-review-page)); the clips live in the shared dev database.
 
 ### 1. Find a clip
 
 In the sidebar, use the **Show** filters (All, Clean, Match, Photo, Publish, Rejected) and click a clip. The page opens one place at a time. You see the caption, the words spoken in the video (yellow = about this place), the flags and the form to fill. A clip leaves the list once it is published.
 
-To see the list in the terminal instead (it changes nothing): `python stage5b_validate_clips.py`, or add a clip, like `python stage5b_validate_clips.py PP-002`. It shows what still needs review, what is ready, what is rejected, and any mistakes.
+To see the list in the terminal instead (it changes nothing): `python -m tvna.stages.stage5b_validate_clips`, or add a clip, like `python -m tvna.stages.stage5b_validate_clips PP-002`. It shows what still needs review, what is ready, what is rejected, and any mistakes.
 
 ### 2. What the status and flags mean
 
@@ -586,7 +587,7 @@ If the page says the clip "changed since you opened it", someone else saved it. 
 
 ### 4. Check your work
 
-When your clips are done, run `python stage5b_validate_clips.py`. It should say `problems (0)`. Every place should be ready (verified), rejected, or held back with a note. Next step: **Match** on the same page.
+When your clips are done, run `python -m tvna.stages.stage5b_validate_clips`. It should say `problems (0)`. Every place should be ready (verified), rejected, or held back with a note. Next step: **Match** on the same page.
 
 ---
 
@@ -613,10 +614,10 @@ waiting for review (1):
 **In:** places with **0 photos**: new places from 5c, and places made before 5d existed (e.g. Beans Barley). `stage5d_check_photos.py` lists them all. **Out:** 1–5 photos saved on the place in the dev DB. Photo 1 is the main one on the website. A place needs at least 1 to be published (stage 6 leaves it out until then).
 
 ```sh
-python stage5d_check_photos.py        # problems / need photos (with the name and Maps link) / ready
-python stage5d_add_photo.py tvna_p_0002 front.jpg "https://lh3.googleusercontent.com/..." --source "Google Maps" --credit "Dara S."
-python stage5d_add_photo.py tvna_p_0002 --move 3 --to 1     # make photo 3 the main one
-python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (asks first; the picture stays on Cloudinary)
+python -m tvna.stages.stage5d_check_photos        # problems / need photos (with the name and Maps link) / ready
+python -m tvna.stages.stage5d_add_photo tvna_p_0002 front.jpg "https://lh3.googleusercontent.com/..." --source "Google Maps" --credit "Dara S."
+python -m tvna.stages.stage5d_add_photo tvna_p_0002 --move 3 --to 1     # make photo 3 the main one
+python -m tvna.stages.stage5d_add_photo tvna_p_0002 --remove 2          # a wrong photo (asks first; the picture stays on Cloudinary)
 ```
 
 - **A photo** is a file or an **image link** (on Google Maps: open the photo, right-click → *Copy image address*). A web page link is refused and says this.
@@ -643,7 +644,7 @@ python stage5d_add_photo.py tvna_p_0002 --remove 2          # a wrong photo (ask
 
 ## Stage 6: final dataset
 
-**In:** the clips and places in the dev DB + `areas.json` (`python stage6_build_final_dataset.py [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** one record per place, written to the dev DB table `tvna.final_dataset` (no ids only) and to `data/results/final_dataset.json`:
+**In:** the clips and places in the dev DB + `areas.json` (`python -m tvna.stages.stage6_build_final_dataset [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** one record per place, written to the dev DB table `tvna.final_dataset` (no ids only) and to `data/results/final_dataset.json`:
 
 - **one name** (`place_name` from the place file); other names never reach the website
 - **one district** in `area` (text, or `null`): the one in the place file, else the first one from the clips. Clips naming other districts → a warning (one district per branch: Capstone 2)

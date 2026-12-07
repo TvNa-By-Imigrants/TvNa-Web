@@ -1,4 +1,4 @@
-"""Offline checks for the Compare routes in review_app.py (the Publish step): GET /api/places/<id>/compare reads a
+"""Offline checks for the Compare routes in tvna/web/app.py (the Publish step): GET /api/places/<id>/compare reads a
 published place's row beside what a clip's matched field says, with every good and bad input. No database and no
 network beyond 127.0.0.1: fake stores and an in-memory FakeFinalStore."""
 import json
@@ -12,8 +12,8 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
-import review_app as app  # noqa: E402
-import stage5c_match_places as s5c  # noqa: E402
+import tvna.web.app as app  # noqa: E402
+import tvna.stages.stage5c_match_places as s5c  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 
 CLIPS, PLACES, FINAL = FakeClipStore(), FakePlaceStore(), FakeFinalStore()
@@ -58,7 +58,7 @@ FINAL.replace([{
     "mentions": [{"clip_id": "PP-100", "speaker_opinion": "Good"}]}])
 
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json",
-                          static_dir=PIPE / "review", final=FINAL)
+                          static_dir=PIPE / "tvna/web/static", final=FINAL)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"

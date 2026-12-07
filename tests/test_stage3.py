@@ -15,8 +15,8 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import psycopg  # noqa: E402
 from google.genai import errors, types  # noqa: E402
-import db.store as db_store  # noqa: E402
-import stage3_transcribe as s3  # noqa: E402
+import tvna.db.store as db_store  # noqa: E402
+import tvna.stages.stage3_transcribe as s3  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 AUDIO = WORK / "audio"
@@ -69,7 +69,7 @@ def fake_client(**kw):
     return FAKE
 s3.gemini_client = fake_client
 SLEEPS = []
-import tvna_common  # noqa: E402
+import tvna.common as tvna_common  # noqa: E402
 tvna_common.time.sleep = SLEEPS.append
 
 class FakeStore:
@@ -158,7 +158,7 @@ check("1 normal: nothing else changed", c["fields"] is None and c["audio_file"] 
       and list(c.keys()) == list(json.loads((PIPE / "templates/tvna_clip_template.json").read_text()).keys()))
 check("1 normal: preview + model + Next", "saved transcript (4 lines, gemini-3.8-flash)" in out
       and "  សួស្តី ថ្ងៃនេះ" in out and "  ..." in out and "line four" not in out
-      and "Next: python stage4_extract_places.py" in out and not SLEEPS, out)
+      and "Next: python -m tvna.stages.stage4_extract_places" in out and not SLEEPS, out)
 show("normal run", out)
 
 # 2. again -> skipped
@@ -206,7 +206,7 @@ code, out = run(p6)
 check("6 all busy: 6 tries, waits 10/30/10/30, clip unchanged, says run again later",
       code == 1 and len(FAKE.models.calls) == 6 and SLEEPS == [10, 30, 10, 30] and snap(p6) == raw
       and "Gemini is busy (tried gemini-3.8-flash, gemini-3.6-flash). Try this clip again later." in out
-      and "To try only the failed clip again: python stage3_transcribe.py" in out, out)
+      and "To try only the failed clip again: python -m tvna.stages.stage3_transcribe" in out, out)
 show("every model busy", out)
 
 # 7. timeout / no answer -> retried like busy
@@ -289,7 +289,7 @@ for i, reply in enumerate(("[no speech]", "[No speech].")):
     check(f"10b music only ({reply!r}): saved as '[no speech]', clear message, Next still shown",
           code == 0 and load(pm)["stt"]["transcript"] == "[no speech]"
           and f"PP-03{i}: no speech (music only). Saved the transcript as [no speech]." in out
-          and "Next: python stage4_extract_places.py" in out, out)
+          and "Next: python -m tvna.stages.stage4_extract_places" in out, out)
 reset()
 code, out = run(pm)
 check("10b music-only clip: skipped next time, no API call", "Skipped" in out and not FAKE.models.calls, out)

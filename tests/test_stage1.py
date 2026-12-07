@@ -13,8 +13,8 @@ from pathlib import Path
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import psycopg  # noqa: E402
-import tvna_common as tc  # noqa: E402
-import stage1_new_clip as s1  # noqa: E402
+import tvna.common as tc  # noqa: E402
+import tvna.stages.stage1_new_clip as s1  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 MISSING = object()
@@ -120,7 +120,7 @@ check("1 full link -> new clip in the database (PP- + uuid), link cleaned, creat
 check('2 new clip has caption null (stage 2 fills it) and the template\'s other fields',
       "caption" in c1.get("source", {}) and c1["source"]["caption"] is None and c1.get("audio_file") is None, c1)
 check("2b output: Created <id>, then Next with the id (no file path)",
-      f"Created {cid1}" in out and f"Next: python stage2_get_audio.py {cid1}" in out and ".json" not in out, out)
+      f"Created {cid1}" in out and f"Next: python -m tvna.stages.stage2_get_audio {cid1}" in out and ".json" not in out, out)
 
 # R. the same video again: refused, nothing created, no network
 before = STORE.snapshot()
@@ -237,7 +237,7 @@ check("F2 new clips: clean link, video_id, creator, posted_at null, collected_at
       and ca["source"]["collected_at"] == s1.date.today().isoformat() and bool(tc.CLIP_ID.fullmatch(cidA)), (ca, cb))
 check("F2 report names the clips; Next lists both ids; other clips not changed; exit 1 for the bad links",
       f"line 3 -> {cidA}: " + A in out and f"line 6 -> {cidB}: " + B + " (expanded from https://vt.tiktok.com/ZSnewB/)" in out
-      and "stage2_get_audio.py " in out and cidA in out.split("Next:")[-1] and cidB in out.split("Next:")[-1]
+      and "stage2_get_audio " in out and cidA in out.split("Next:")[-1] and cidB in out.split("Next:")[-1]
       and all(STORE.clips.get(clip_id) == clip for clip_id, clip in before.items()) and code == 1, out)
 
 before = STORE.snapshot()
@@ -253,7 +253,7 @@ code, out = run("--from-file", GOOD)
 cc = created_clip("https://www.tiktok.com/@c/video/7100000000000000010")
 check("F4 all links fine: exit 0, new clip created, no network",
       code == 0 and bool(tc.CLIP_ID.fullmatch(cc.get("clip_id", "")))
-      and not NET and "Next: python stage2_get_audio.py" in out, out)
+      and not NET and "Next: python -m tvna.stages.stage2_get_audio" in out, out)
 
 before = STORE.snapshot()
 for kind, path in [("empty file", links_file("empty.txt", [])),

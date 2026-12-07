@@ -1,4 +1,4 @@
-"""Offline checks for PlaceStore in db/store.py: a place dict goes to database rows and comes back the same.
+"""Offline checks for PlaceStore in tvna/db/store.py: a place dict goes to database rows and comes back the same.
 
 No database connection: the row mapping is checked directly and the PlaceStore calls use a fake cursor.
 """
@@ -11,9 +11,8 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-sys.path.insert(0, str(PIPE / "db"))
-import import_dev as d  # noqa: E402
-import store as s  # noqa: E402
+import tvna.db.import_dev as d  # noqa: E402
+import tvna.db.store as s  # noqa: E402
 
 results = []
 

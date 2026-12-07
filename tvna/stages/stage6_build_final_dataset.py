@@ -18,8 +18,8 @@ A place no longer published is deleted. published_at moves only for rows written
 With clip ids the build is partial, so only the JSON file is written and the table is left alone.
 
 Usage:
-    python stage6_build_final_dataset.py                   # every clip -> tvna.final_dataset + data/results/final_dataset.json
-    python stage6_build_final_dataset.py PP-<id> PP-<id>   # only those clips -> data/results/final_dataset.json
+    python -m tvna.stages.stage6_build_final_dataset                   # every clip -> tvna.final_dataset + data/results/final_dataset.json
+    python -m tvna.stages.stage6_build_final_dataset PP-<id> PP-<id>   # only those clips -> data/results/final_dataset.json
 """
 import argparse
 import json
@@ -29,8 +29,8 @@ from typing import List, Optional
 
 import psycopg
 
-from db.store import FinalDatasetStore, PlaceStore, clip_store
-from tvna_common import (
+from tvna.db.store import FinalDatasetStore, PlaceStore, clip_store
+from tvna.common import (
     AREAS_FILE,
     FINAL_DATASET_FILE,
     ClipError,
@@ -45,7 +45,7 @@ from tvna_common import (
     save_json,
     text_or_none,
 )
-from tvna_review import photo_problems, photos_of
+from tvna.review import photo_problems, photos_of
 
 LIST_FIELDS = ["category", "price_range", "area", "area_description", "opening_hours", "menu_items"]
 CHECK_FIELDS = ["category", "price_range", "opening_hours"]
@@ -73,9 +73,9 @@ def photo_warning(place) -> Optional[str]:
     count, problems = photo_problems(place)
     if problems:
         return (f"{who}: {len(problems)} photo problem{'s' if len(problems) > 1 else ''}, so not published. "
-                "See: python stage5d_check_photos.py")
+                "See: python -m tvna.stages.stage5d_check_photos")
     if not count:
-        return (f"{who}: no photo yet, so not published. Add 1 to 5: python stage5d_add_photo.py {place_id} "
+        return (f"{who}: no photo yet, so not published. Add 1 to 5: python -m tvna.stages.stage5d_add_photo {place_id} "
                 '<photo file or image link> --source "Google Maps" --credit "<who>"')
     return None
 
@@ -132,7 +132,7 @@ def main():
             clips = read_clips(store, args.clips)
             places = {e["place_id"]: e for e in PlaceStore(store.conn).all()}
             if not places:
-                sys.exit("No places in the database. Run stage 5c first: python stage5c_match_places.py")
+                sys.exit("No places in the database. Run stage 5c first: python -m tvna.stages.stage5c_match_places")
             build(clips, places, areas, args.output, None if args.clips else FinalDatasetStore(store.conn))
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")

@@ -12,9 +12,9 @@ from types import SimpleNamespace
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 from google.genai import errors  # noqa: E402
-import db.store as db_store  # noqa: E402
-import tvna_common  # noqa: E402
-import stage4_extract_places as s4  # noqa: E402
+import tvna.db.store as db_store  # noqa: E402
+import tvna.common as tvna_common  # noqa: E402
+import tvna.stages.stage4_extract_places as s4  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 ANSWERS = WORK / "answers"
@@ -160,7 +160,7 @@ check("1 normal: stt untouched, saved once, place_id stays null",
       c["stt"]["transcript"] == TRANSCRIPT and STORE.saves == 2 and c["fields"][0]["place_id"] is None, c["stt"])
 check("1 normal: prints places + Next stage 5b",
       "PP-002: 1 place found (gemini-3.6-flash)" in out and "  - Tea Kingdom (cafe): auto_added" in out
-      and "Next: python stage5b_validate_clips.py PP-002" in out, out)
+      and "Next: python -m tvna.stages.stage5b_validate_clips PP-002" in out, out)
 show("normal run", out)
 
 # 2. again -> skipped; --force -> redone
@@ -271,16 +271,16 @@ check("8d bad id: says what an id looks like", code == 1 and "is not like PP-001
 reset()
 code, out = run(clip("PP-012"), clip("PP-013", transcript=None))
 check("9 several: summary, exit 1, Next stage 5b", code == 1 and "Done: 1 made, 0 skipped, 1 failed (PP-013)" in out
-      and "Next: python stage5b_validate_clips.py PP-012" in out, out)
+      and "Next: python -m tvna.stages.stage5b_validate_clips PP-012" in out, out)
 retry = out.split("To try only the failed clip again: ")[-1].strip()
-check("9 retry line: only the failed clip, same options", retry == f"python stage4_extract_places.py "
+check("9 retry line: only the failed clip, same options", retry == f"python -m tvna.stages.stage4_extract_places "
       f"PP-013 --answers-dir {ANSWERS}", retry)
 reset(plan={"gemini-3.6-flash": [answer(place())] + [BUSY()] * 3, "gemini-3.8-flash": [BUSY()] * 3})
 done, busy = clip("PP-014"), clip("PP-015")
 code, out = run(done, busy, "--force")
 retry = out.split("To try only the failed clip again: ")[-1].strip()
 check("9 busy with --force: retry line keeps --force and leaves out the clip that worked (so it isn't redone)",
-      code == 1 and retry == f"python stage4_extract_places.py {busy} --force --answers-dir {ANSWERS}"
+      code == 1 and retry == f"python -m tvna.stages.stage4_extract_places {busy} --force --answers-dir {ANSWERS}"
       and "Run the same command again" not in out, out)
 
 # 11. --force guard: places the team reviewed are never redone
@@ -590,7 +590,7 @@ for i, bad_field in enumerate([{"place_name_alt": ["Tea King", None, 5]}, {"plac
     code, out = run(q, ok)
     check(f"D5 JSON-text answer with a wrong type ({next(iter(bad_field))}): that clip fails cleanly, the next one "
           "still runs", code == 1 and "did not answer in the expected format. Try this clip again." in out
-          and snap(q) == raw and load(ok)["fields"] and f"To try only the failed clip again: python stage4_extract_places.py {q}" in out,
+          and snap(q) == raw and load(ok)["fields"] and f"To try only the failed clip again: python -m tvna.stages.stage4_extract_places {q}" in out,
           out)
 check("D6 prompt prefers the English name, caption's spelling; caption has no segment ids",
       "English name if one is said or written" in s4.SYSTEM and "between <caption> and </caption>" in s4.SYSTEM
