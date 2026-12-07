@@ -1,4 +1,4 @@
-"""Offline checks for the review page's own logic with SEVERAL places in a clip (review/review.js run in node, no
+"""Offline checks for the review page's own logic with SEVERAL places in a clip (tvna/web/static/review.js run in node, no
 browser): each place's step, the clip's step, which place opens next, which clip comes next, real ids.
 Not checked here: how the page looks (open it in a browser for that)."""
 import json

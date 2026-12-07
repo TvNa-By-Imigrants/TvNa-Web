@@ -1,4 +1,4 @@
-"""Offline checks for FinalDatasetStore in db/store.py: a stage 6 record goes to table values, replace() adds,
+"""Offline checks for FinalDatasetStore in tvna/db/store.py: a stage 6 record goes to table values, replace() adds,
 updates and deletes in one transaction, get() reads one published row, and update_team_fields() saves the 8 team
 fields guarded by published_at. No database connection: the SQL calls use a fake cursor.
 """
@@ -10,8 +10,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-sys.path.insert(0, str(PIPE / "db"))
-import store as s  # noqa: E402
+import tvna.db.store as s  # noqa: E402
 
 MISSING = object()
 results = []

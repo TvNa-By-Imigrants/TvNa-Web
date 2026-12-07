@@ -6,10 +6,10 @@ https://www.tiktok.com/@user/video/<id> and its video id is compared with every 
 (and, with --from-file, with the links above it). A video that is already there is not added.
 
 Usage:
-    python stage1_new_clip.py "https://www.tiktok.com/@user/video/7593339174695046416"
-    python stage1_new_clip.py "https://vt.tiktok.com/ZSpfUj3du/" --posted-at 2026-10-22
-    python stage1_new_clip.py --from-file links.txt --check-only   # report only, nothing created
-    python stage1_new_clip.py --from-file links.txt                # one link per line; blank and # lines ignored
+    python -m tvna.stages.stage1_new_clip "https://www.tiktok.com/@user/video/7593339174695046416"
+    python -m tvna.stages.stage1_new_clip "https://vt.tiktok.com/ZSpfUj3du/" --posted-at 2026-10-22
+    python -m tvna.stages.stage1_new_clip --from-file links.txt --check-only   # report only, nothing created
+    python -m tvna.stages.stage1_new_clip --from-file links.txt                # one link per line; blank and # lines ignored
 """
 import argparse
 import contextlib
@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 
 import psycopg
 
-from db.store import DbStore
-from tvna_common import TEMPLATES_DIR, connect_db, follow_redirects, load_json, new_clip_id
+from tvna.db.store import DbStore
+from tvna.common import TEMPLATES_DIR, connect_db, follow_redirects, load_json, new_clip_id
 
 TEMPLATE_FILE = TEMPLATES_DIR / "tvna_clip_template.json"
 TIKTOK_VIDEO_URL = re.compile(r"tiktok\.com/(@[^/?#]+)/video/(\d+)")
@@ -120,7 +120,7 @@ def one_link(args):
     print(f"  url:       {url}")
     print(f"  creator:   {creator}")
     print(f"  posted_at: {args.posted_at or 'null (stage 2 fills it from TikTok)'}")
-    print(f"Next: python stage2_get_audio.py {clip_id}")
+    print(f"Next: python -m tvna.stages.stage2_get_audio {clip_id}")
 
 
 def link_file(args):
@@ -175,7 +175,7 @@ def link_file(args):
     if args.check_only and new:
         print("Run again without --check-only to create them.")
     if created:
-        print(f"Next: python stage2_get_audio.py {' '.join(created)}")
+        print(f"Next: python -m tvna.stages.stage2_get_audio {' '.join(created)}")
     if bad:
         sys.exit("Fix the bad links in the file." if args.check_only else
                  "Fix the bad links in the file, then run again (the clips just created are skipped as duplicates).")

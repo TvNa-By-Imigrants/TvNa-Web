@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Apply the pending SQL migrations to the dev Postgres database.
 
-The .sql files in db/migrations are applied once each, in version order, and recorded in
+The .sql files in tvna/db/migrations are applied once each, in version order, and recorded in
 tvna.schema_migrations. A change to an existing table goes in a NEW numbered file: an
 applied file is never run again.
 
 The JSON import this script used to do was removed on 2026-12-05: the dev DB is the
 source of truth, so re-importing old files would overwrite what the team changed in the
 review app. The row mapping below (row functions + INSERT statements) stays here because
-db/store.py uses it to save clips and places.
+tvna/db/store.py uses it to save clips and places.
 
 Usage:
     source .venv/bin/activate
-    python db/import_dev.py --dry-run     # list the migration files, no connection
-    python db/import_dev.py               # apply the pending ones to DATABASE_URL from .env
+    python -m tvna.db.import_dev --dry-run     # list the migration files, no connection
+    python -m tvna.db.import_dev               # apply the pending ones to DATABASE_URL from .env
 
 Options:
     --database-url URL   default: DATABASE_URL from .env
-    --migrations-dir DIR default: db/migrations (numbered .sql files, applied once each, in order)
+    --migrations-dir DIR default: tvna/db/migrations (numbered .sql files, applied once each, in order)
 """
 import argparse
 import sys
@@ -28,10 +28,7 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
-PIPE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PIPE))
-
-from tvna_common import (  # noqa: E402
+from tvna.common import (
     ENV_FILE,
     as_list,
     category_list,

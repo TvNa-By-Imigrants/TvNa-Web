@@ -15,7 +15,7 @@ Each place keeps one district (area, text). A clip that names another district i
 Places and clips are saved in one transaction (places first), so a clip never points to a missing place.
 
 Usage:
-    python stage5c_match_places.py PP-<id> PP-<id>      (no ids = every clip in the database)
+    python -m tvna.stages.stage5c_match_places PP-<id> PP-<id>      (no ids = every clip in the database)
 """
 import argparse
 import json
@@ -24,8 +24,8 @@ from typing import Dict, List, Optional, Set, Tuple
 
 import psycopg
 
-from db.store import PlaceStore, clip_store, write_clip, write_place
-from tvna_common import (
+from tvna.db.store import PlaceStore, clip_store, write_clip, write_place
+from tvna.common import (
     AREAS_FILE,
     ClipError,
     as_list,
@@ -347,7 +347,7 @@ def print_report(result: dict) -> None:
     if report["unclear"]:
         print(f'For each unclear place: write the place_id in the clip if it is the same place, or "{NEW}" if not. '
               "Then run this again.")
-    print("Next: python stage6_build_final_dataset.py")
+    print("Next: python -m tvna.stages.stage6_build_final_dataset")
 
 
 def read_clips(store, clip_ids: List[str]) -> List[dict]:

@@ -15,10 +15,10 @@ import psycopg
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-import tvna_common as tc  # noqa: E402
-import stage1_new_clip as s1  # noqa: E402
-import db.store as db_store  # noqa: E402
-import stage5c_match_places as s5c  # noqa: E402
+import tvna.common as tc  # noqa: E402
+import tvna.stages.stage1_new_clip as s1  # noqa: E402
+import tvna.db.store as db_store  # noqa: E402
+import tvna.stages.stage5c_match_places as s5c  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 
@@ -216,7 +216,7 @@ HJ, AL = pid(a), pid(b)
 check("1 no places yet: 2 new places (fresh ids), saved, Next stage 6 (no git)",
       bool(tc.PLACE_ID.fullmatch(HJ)) and bool(tc.PLACE_ID.fullmatch(AL)) and HJ != AL
       and sorted(snap()) == sorted([HJ, AL])
-      and "new (2):" in out and "Next: python stage6_build_final_dataset.py" in out and "data/clips" not in out.split("Next:")[1]
+      and "new (2):" in out and "Next: python -m tvna.stages.stage6_build_final_dataset" in out and "data/clips" not in out.split("Next:")[1]
       and "git" not in out.split("Next:")[1], out)
 template = json.loads((PIPE / "templates/tvna_places_template.json").read_text())
 check("1 a new place has the template's keys, in order, and photos []",

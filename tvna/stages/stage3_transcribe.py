@@ -3,9 +3,9 @@
 Khmer is written in Khmer script and English in English letters, without translation.
 
 Usage:
-    python stage3_transcribe.py PP-002
-    python stage3_transcribe.py PP-002 PP-003
-    python stage3_transcribe.py PP-002 --force      # transcribe again
+    python -m tvna.stages.stage3_transcribe PP-002
+    python -m tvna.stages.stage3_transcribe PP-002 PP-003
+    python -m tvna.stages.stage3_transcribe PP-002 --force      # transcribe again
 """
 import argparse
 import sys
@@ -16,8 +16,8 @@ from pathlib import Path
 import psycopg
 from google.genai import types
 
-from db.store import DbStore, clip_store
-from tvna_common import (
+from tvna.db.store import DbStore, clip_store
+from tvna.common import (
     AUDIO_DIR,
     NO_SPEECH,
     ClipError,
@@ -55,13 +55,13 @@ Rules:
 def find_wav(clip: dict, audio_dir: Path, clip_id: str) -> Path:
     name = clip.get("audio_file")
     if not name:
-        raise ClipError(f"No audio for this clip. Run stage 2 first: python stage2_get_audio.py {clip_id}")
+        raise ClipError(f"No audio for this clip. Run stage 2 first: python -m tvna.stages.stage2_get_audio {clip_id}")
     if Path(name).name != name or not name.endswith(".wav"):
         raise ClipError(f"audio_file {name!r} should be a file name like PP-002.wav. Fix the clip file.")
     wav = audio_dir / name
     if not wav.is_file():
         raise ClipError(f"No audio: {display_path(wav)} is missing. "
-                        f"Run stage 2 first: python stage2_get_audio.py {clip_id}")
+                        f"Run stage 2 first: python -m tvna.stages.stage2_get_audio {clip_id}")
     return wav
 
 
@@ -152,7 +152,7 @@ def main():
     try:
         with clip_store(connect_db) as store:
             run_each_id(args.clips, lambda clip_id: transcribe_clip(client, store, clip_id, args.audio_dir, models, args.force),
-                        "python stage4_extract_places.py {clips}")
+                        "python -m tvna.stages.stage4_extract_places {clips}")
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")
 

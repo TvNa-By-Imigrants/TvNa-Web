@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step R: the review page's local server. Serves the page in review/ and a small JSON API, so the team can do
 5b, 5c and 5d in a browser instead of editing JSON. Only on this computer (127.0.0.1); saves go through tvna_review,
-with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Clips and places live in the dev database. Every message is in review/texts_en.json.
+with the same checks as stage5b_validate_clips.py and stage5d_add_photo.py. Clips and places live in the dev database. Every message is in tvna/web/static/texts_en.json.
 
 API:
     GET  /api/clips                              every clip: id, caption start, its places with group, photo count,
@@ -25,11 +25,11 @@ API:
                                                  beside what this clip's matched field says, and the new values
     POST /api/places/tvna_p_0001/compare         {"published_at": "...", "fields": {...}} -> save the 8 team fields
                                                  of the published row (version-guarded; 409 if it changed meanwhile)
-    GET  /api/texts                              review/texts_en.json
+    GET  /api/texts                              tvna/web/static/texts_en.json
     GET  /api/choices                            districts, categories, statuses, reviewers
 
 Usage:
-    python review_app.py [--port 8765] [--areas data/reference/areas.json]
+    python -m tvna.web.app [--port 8765] [--areas data/reference/areas.json]
                          [--dataset data/results/final_dataset.json]
 """
 import argparse
@@ -47,20 +47,20 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 
-import stage5c_match_places as s5c
-import stage6_build_final_dataset as s6
-import tvna_photos
-import tvna_review as tr
-from db.store import FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, FinalDatasetStore, clip_store, place_store
-from stage4_extract_places import split_transcript
-from stage5b_validate_clips import check_place, fields_to_fill, is_maps_link
-from tvna_common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
+import tvna.stages.stage5c_match_places as s5c
+import tvna.stages.stage6_build_final_dataset as s6
+import tvna.photos as tvna_photos
+import tvna.review as tr
+from tvna.db.store import FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, FinalDatasetStore, clip_store, place_store
+from tvna.stages.stage4_extract_places import split_transcript
+from tvna.stages.stage5b_validate_clips import check_place, fields_to_fill, is_maps_link
+from tvna.common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
                          has_maps_code, is_verified, load_areas, load_json, maps_key, match_district, name_key,
                          name_score, norm, text_or_none)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-STATIC_DIR = BASE_DIR / "review"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".svg": "image/svg+xml", ".woff2": "font/woff2"}
@@ -374,7 +374,7 @@ def run_match(server, body) -> dict:
 
 
 PUBLISH_LOCK = threading.Lock()  # one build at a time (stage 6 writes the whole dataset file)
-STAGE6 = BASE_DIR / "stage6_build_final_dataset.py"
+STAGE6 = "tvna.stages.stage6_build_final_dataset"
 
 
 def run_publish(server, body) -> dict:
@@ -390,7 +390,7 @@ def run_publish(server, body) -> dict:
         raise ApiError(409, "api.publish_busy")
     try:
         proc = subprocess.run(
-            [sys.executable, str(STAGE6), "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
+            [sys.executable, "-m", STAGE6, "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
             capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
         return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
                 "error": proc.stderr.strip() or None}

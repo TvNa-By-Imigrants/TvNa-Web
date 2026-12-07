@@ -16,7 +16,7 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
-import review_app as app  # noqa: E402
+import tvna.web.app as app  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore  # noqa: E402
 
 results = []

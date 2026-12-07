@@ -7,3 +7,8 @@ data/audio/*
 !data/audio/.gitkeep
 *.mp4
 *.wav
+*.log
+.claude/*.lock
+# local input lists for scripts/run_links.py
+ids.txt
+links.txt

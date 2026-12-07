@@ -4,6 +4,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-07: Code moved into the `tvna/` package
+
+**Decision:** all Python code is in `tvna/` (`stages/`, `web/`, `db/`, plus `common.py`, `review.py`, `photos.py`); the page files are in `tvna/web/static/`; helper scripts are in `scripts/`. Commands are now `python -m tvna.stages.<name>`, `python -m tvna.web.app` and `python -m tvna.db.import_dev`, run from the repo root. Older entries use the old file names.
+
+**Why:** about 13 code files sat side by side in the top folder. Move only: no change in behaviour or data shapes.
+
 ## 2026-12-06: Photos of a published place live in the Compare box (new key `place_published`)
 
 **Decision:**

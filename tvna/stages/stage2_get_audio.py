@@ -8,9 +8,9 @@ A clip that already has its WAV but no caption or cover gets those only (no down
 A cover that can't be saved (no Cloudinary keys in .env, no internet) is printed and tried on the next run.
 
 Usage:
-    python stage2_get_audio.py PP-002
-    python stage2_get_audio.py PP-002 PP-003
-    python stage2_get_audio.py PP-002 --force      # make the WAV again
+    python -m tvna.stages.stage2_get_audio PP-002
+    python -m tvna.stages.stage2_get_audio PP-002 PP-003
+    python -m tvna.stages.stage2_get_audio PP-002 --force      # make the WAV again
 """
 import argparse
 import os
@@ -29,8 +29,8 @@ import psycopg
 import yt_dlp
 from yt_dlp.networking import Request
 
-from db.store import DbStore, clip_store
-from tvna_common import (AUDIO_DIR, IMAGE_MAX_BYTES, ClipError, cloudinary_keys, cloudinary_upload,
+from tvna.db.store import DbStore, clip_store
+from tvna.common import (AUDIO_DIR, IMAGE_MAX_BYTES, ClipError, cloudinary_keys, cloudinary_upload,
                          connect_db, display_path, load_clip, make_jpg, run_each_id)
 
 CLEAN_TIKTOK_URL = re.compile(r"https://www\.tiktok\.com/@[^/?#]+/video/\d+")
@@ -319,7 +319,7 @@ def main():
     try:
         with clip_store(connect_db) as store:
             run_each_id(args.clips, lambda clip_id: get_audio(store, clip_id, args.audio_dir, args.force),
-                        "python stage3_transcribe.py {clips}")
+                        "python -m tvna.stages.stage3_transcribe {clips}")
     except psycopg.Error as e:
         sys.exit(f"Database error: {e}\nStopped the run.")
 

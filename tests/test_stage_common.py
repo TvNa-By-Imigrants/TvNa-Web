@@ -1,4 +1,4 @@
-"""Offline checks for the shared DB helpers in tvna_common.py: no connection, no network.
+"""Offline checks for the shared DB helpers in tvna/common.py: no connection, no network.
 
 database_url() picks the URL (given -> environment -> .env) and exits with the setup message when
 there is none; connect_db() hands it to psycopg with connect_timeout=15 and imports psycopg only
@@ -13,7 +13,7 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-import tvna_common as tc  # noqa: E402
+import tvna.common as tc  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-common-"))
 ENV = WORK / ".env"
@@ -88,7 +88,7 @@ check("B1 connect_db: psycopg gets the URL, connect_timeout=15 and the keepalive
                                                     "keepalives_interval": 10, "keepalives_count": 3})],
       fake.calls)
 
-probe = subprocess.run([sys.executable, "-c", "import sys, tvna_common; print('psycopg' in sys.modules)"],
+probe = subprocess.run([sys.executable, "-c", "import sys, tvna.common; print('psycopg' in sys.modules)"],
                        cwd=PIPE, capture_output=True, text=True)
 check("B2 importing tvna_common does not import psycopg", probe.returncode == 0 and probe.stdout.strip() == "False",
       probe.stderr or probe.stdout)

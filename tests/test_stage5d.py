@@ -1,4 +1,4 @@
-"""Offline checks for stage 5d (tvna_photos.py, stage5d_add_photo.py, stage5d_check_photos.py):
+"""Offline checks for stage 5d (tvna/photos.py, stage5d_add_photo.py, stage5d_check_photos.py):
 a fake Cloudinary and a fake photo website on this computer, a fake PlaceStore (kept in temp .json files); data/ is never touched."""
 import base64
 import builtins
@@ -19,12 +19,12 @@ from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
-import tvna_common as tc  # noqa: E402
-import tvna_review as tr  # noqa: E402
-import tvna_photos as tp  # noqa: E402
+import tvna.common as tc  # noqa: E402
+import tvna.review as tr  # noqa: E402
+import tvna.photos as tp  # noqa: E402
 import psycopg  # noqa: E402
-import stage5d_add_photo as add  # noqa: E402
-import stage5d_check_photos as checker  # noqa: E402
+import tvna.stages.stage5d_add_photo as add  # noqa: E402
+import tvna.stages.stage5d_check_photos as checker  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 PLACES, MEDIA = WORK / "places", WORK / "media"
@@ -417,7 +417,7 @@ code, out = run(add, "tvna_p_0001", BIG, f"{WEB}/page.html", OTHERS[1], "--sourc
 check("C1 several photos: each tried, the bad one said, the rest added, summary, exit 1", code == 1
       and len(load(p)["photos"]) == 2 and "photo not added" in out and "This is a web page link" in out
       and "Done: 2 added, 1 not added." in out and "photos 2 of 5" in out, out)
-check("C1b the Next line: check, then stage 6; no git, no data/places", "Next: python stage5d_check_photos.py, then python stage6_build_final_dataset.py" in out
+check("C1b the Next line: check, then stage 6; no git, no data/places", "Next: python -m tvna.stages.stage5d_check_photos, then python -m tvna.stages.stage6_build_final_dataset" in out
       and "push" not in out and "data/places" not in out, out)
 code, out = run(add, "tvna_p_0001", "--remove", "1", answer="no")
 check("C2 --remove asks first; 'no' keeps it", code == 0 and len(load(p)["photos"]) == 2 and "Type yes" in out
@@ -463,7 +463,7 @@ check("K1 problems: more than 5, http link, bad source, empty credit, not an obj
       and "photo 5 is the same picture as photo 1" in out and "photos must be a list" in out, out)
 check("K2 need photos: [] / missing / null, with the name and Maps link to find them",
       "need photos (4):" in out and 'tvna_p_0002  "New Noodle Bar"  https://maps.app.goo.gl/x' in out
-      and "tvna_p_0003" in out and "tvna_p_0007" in out and "python stage5d_add_photo.py <place_id>" in out, out)
+      and "tvna_p_0003" in out and "tvna_p_0007" in out and "python -m tvna.stages.stage5d_add_photo <place_id>" in out, out)
 check("K2 a place with no name says so (not \"None\"); photos \"\" counts as none",
       'tvna_p_0009  "(no name: add place_name)"' in out and "None" not in out and "need photos (4):" in out, out)
 check("K3 ready: 1 to 5 good photos", "ready (1):" in out and 'tvna_p_0001  "Beans Barley"' in out, out)
@@ -481,7 +481,7 @@ check("K5 database error (checker and add command): says so, exit 1, no crash", 
 check("the Cloudinary secret is never printed", not any(SECRET in o for o in ALL_OUTPUT))
 check("no half-written (.part) file left", not list(WORK.rglob("*.part")))
 check("data/ not touched", {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()} == DATA_BEFORE)
-check("every message key used exists in review/texts_en.json",
+check("every message key used exists in tvna/web/static/texts_en.json",
       all(k in tr._texts() for k in ["photo.no_place_db", "photo.changed_db", "cli.next_check_db", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
                                      "photo.web_page", "photo.unreadable", "photo.duplicate",
                                      "photo.upload_failed", "photo.no_keys", "photo.bad_source", "photo.no_credit",

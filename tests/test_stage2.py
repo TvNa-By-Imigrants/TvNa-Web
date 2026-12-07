@@ -24,9 +24,9 @@ PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 import psycopg  # noqa: E402
 import yt_dlp  # noqa: E402
-import db.store as db_store  # noqa: E402
-import stage2_get_audio as s2  # noqa: E402
-import tvna_common as tc  # noqa: E402
+import tvna.db.store as db_store  # noqa: E402
+import tvna.stages.stage2_get_audio as s2  # noqa: E402
+import tvna.common as tc  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 AUDIO, MEDIA = WORK / "audio", WORK / "media"
@@ -216,7 +216,7 @@ check("1 normal: audio_file = PP-002.wav", c["audio_file"] == "PP-002.wav", c["a
 check("1 normal: posted_at in Cambodia time = 2026-10-22", c["source"]["posted_at"] == "2026-10-22", c["source"])
 check("1 normal: other fields unchanged", c["stt"]["transcript"] is None and c["source"]["creator"] == "@tester")
 check("1 normal: prints saved + posted_at + Next", "saved" in out and "posted_at: 2026-10-22 (from TikTok)" in out
-      and "Next: python stage3_transcribe.py PP-002" in out, out)
+      and "Next: python -m tvna.stages.stage3_transcribe PP-002" in out, out)
 check("1 normal: yt-dlp asks for the video file ('best', not the separate TikTok sound), quiet logger", FakeYDL.seen_opts["format"] == "best"
       and isinstance(FakeYDL.seen_opts["logger"], s2._QuietLogger))
 check("1 normal: no .part file left", not list(AUDIO.glob("*.part")))
@@ -357,7 +357,7 @@ code, out = run(p16d)
 FakeYDL.mode = "sound"
 check("16d caption read fails (video gone): message, skipped not failed, clip unchanged, stage 3 still next",
       code == 0 and snap(p16d) == raw and "couldn't read the caption. Download failed" in out
-      and "Skipped; nothing changed" in out and f"Next: python stage3_transcribe.py {p16d}" in out, out)
+      and "Skipped; nothing changed" in out and f"Next: python -m tvna.stages.stage3_transcribe {p16d}" in out, out)
 FakeYDL.caption = CAPTION
 
 # R. run it twice: every kind of value -> the 2nd run changes nothing and doesn't ask TikTok
@@ -483,7 +483,7 @@ FakeYDL.cover = "fail"
 code, out = run(pc)
 check("C6 cover download fails (old clip): message, skipped, exit 0, clip unchanged", code == 0 and snap(pc) == raw
       and "cover: not saved, couldn't download it (TransportError: timed out). The next run tries again." in out
-      and "Skipped; nothing changed" in out and "Next: python stage3_transcribe.py" in out, out)
+      and "Skipped; nothing changed" in out and "Next: python -m tvna.stages.stage3_transcribe" in out, out)
 FakeYDL.cover = "ok"
 code, out = run(pc)
 check("C6 next run (TikTok answers): cover saved", load(pc)["source"]["cover_url"] == cover_link("PP-201"), out)

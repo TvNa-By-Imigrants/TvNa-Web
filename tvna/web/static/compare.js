@@ -10,7 +10,7 @@ const COMPARE_LISTS = ["category", "price_range", "area_description", "opening_h
 const COMPARE_SHOWN = ["place_name", "area", ...COMPARE_LISTS];
 const compares = {};   // place_id -> one box's state, for the clip now open
 
-// Same compare form as norm() in tvna_common.py: capitals and spaces ignored.
+// Same compare form as norm() in tvna/common.py: capitals and spaces ignored.
 function compareKey(value) {
   return typeof value === "string" ? value.normalize("NFC").split(/\s+/).join("").toLowerCase() : "";
 }

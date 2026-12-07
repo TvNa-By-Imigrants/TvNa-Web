@@ -3,15 +3,15 @@
 Groups: problems (fix them; exit 1), need photos (new places with none yet: add 1 to 5), ready (1 to 5 photos).
 
 Usage:
-    python stage5d_check_photos.py
+    python -m tvna.stages.stage5d_check_photos
 """
 import sys
 
 import psycopg
 
-from db.store import place_store
-from tvna_common import connect_db
-from tvna_review import photo_problems, text
+from tvna.db.store import place_store
+from tvna.common import connect_db
+from tvna.review import photo_problems, text
 
 
 def name_of(place: dict) -> str:

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from urllib.parse import urljoin, urlsplit
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BASE_DIR / ".env"  # API keys, never in git
 DATA_DIR = BASE_DIR / "data"
 TEMPLATES_DIR = BASE_DIR / "templates"
@@ -167,7 +167,8 @@ def retry_command_id(failed: List[str], clip_ids: List[str]) -> str:
     """The command that was run, with only the clip ids that failed. Options such as --force are kept."""
     given = set(clip_ids)
     options = [a for a in sys.argv[1:] if a not in given]
-    return "python " + " ".join(shlex.quote(w) for w in [sys.argv[0], *failed, *options])
+    module = f"tvna.stages.{Path(sys.argv[0]).stem}"  # under -m, argv[0] is the file path
+    return " ".join(shlex.quote(w) for w in ["python", "-m", module, *failed, *options])
 
 
 def run_each_id(clip_ids: List[str], work: Callable[[str], str], next_command: str) -> None:

@@ -8,8 +8,8 @@ Lists, per place:
 Exits with 1 when there are problems, so nothing broken goes on to 5c by accident.
 
 Usage:
-    python stage5b_validate_clips.py              # every clip in the database
-    python stage5b_validate_clips.py PP-002 PP-003
+    python -m tvna.stages.stage5b_validate_clips              # every clip in the database
+    python -m tvna.stages.stage5b_validate_clips PP-002 PP-003
 """
 import argparse
 import difflib
@@ -21,8 +21,8 @@ from urllib.parse import urlsplit
 
 import psycopg
 
-from db.store import clip_store
-from tvna_common import (AREAS_FILE, CATEGORIES, ClipError, as_list, category_list, connect_db, has_maps_code,
+from tvna.db.store import clip_store
+from tvna.common import (AREAS_FILE, CATEGORIES, ClipError, as_list, category_list, connect_db, has_maps_code,
                          load_areas, load_clip, match_district)
 
 STATUSES = ["rejected", "needs_review", "auto_added", "verified"]
@@ -226,7 +226,7 @@ def report(problems, waiting, ready, rejected, not_yet):
     print(f"rejected ({rejected}), not at stage 4 yet ({not_yet} clip{'' if not_yet == 1 else 's'})")
     if problems:
         sys.exit("Fix the problems above, then run this again. Nothing was changed.")
-    print("Next: python stage5c_match_places.py data/clips/*.json")
+    print("Next: python -m tvna.stages.stage5c_match_places data/clips/*.json")
 
 
 if __name__ == "__main__":

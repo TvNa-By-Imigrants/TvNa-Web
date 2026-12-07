@@ -4,7 +4,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
-- The scripts are in the repo root (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
+- The stage scripts are in `tvna/stages/` (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
 - Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d and 6 read and save them there too (stage 6 still writes `final_dataset.json`). `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
@@ -312,7 +312,7 @@ A person changes the status to `verified` (or `rejected`) after checking. Only `
 5. Pick the district from areas.json, using the Maps address. Write it in `area` as text, e.g. `"Chamkar Mon"` (not a list). One district per place for now; for a branch, the district of the branch in the video.
 6. Can't find it? Leave both `null`, write what you tried in `cleaner_note`, and keep the status `needs_review` (held back, not on the website). Skip step 7's status.
 7. Write your name in `cleaned_by` and set the status: `verified` (it goes on to 5c and the website) or `rejected`.
-8. Check your work: `python stage5b_validate_clips.py` (or with clip ids, e.g. `PP-002`). It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
+8. Check your work: `python -m tvna.stages.stage5b_validate_clips` (or with clip ids, e.g. `PP-002`). It changes nothing and lists mistakes, e.g. a misspelled status (`"verfied"`), a district not spelled as in areas.json (`"7 Makara"` → `"Prampi Makara"`), or `"nothing"` instead of `null`. Fix until it shows `problems (0)`, then run 5c.
 
 **Google link rule.** A Maps link must carry the place's code in its text (`…!1s0x…:0x…` or `cid=`). The code is the same for every link to one place, so 5c and the Match page use it to tell two videos show the same place, even when the names differ. A short Share link has no code in its text, so `check_place` reports `google_maps_url has no place code` and the place can't be set to `verified`; the review page warns as soon as it is pasted. Nothing opens the link: no internet is used.
 

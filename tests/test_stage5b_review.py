@@ -9,9 +9,9 @@ from pathlib import Path
 PIPE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
-import tvna_review as tr  # noqa: E402
+import tvna.review as tr  # noqa: E402
 from fake_stores import FakeClipStore, StoredClip  # noqa: E402
-from tvna_common import load_areas  # noqa: E402
+from tvna.common import load_areas  # noqa: E402
 
 STORE = FakeClipStore()
 SAVES = []
