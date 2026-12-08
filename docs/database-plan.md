@@ -74,7 +74,7 @@ Clips are "mention-backing only" — they exist here so `final_dataset.mentions`
 Production data only changes when a team member clicks **Publish** in the review app. The pipeline never writes to prod automatically.
 
 Publish flow:
-1. Stage 6 builds the verified places, writes `tvna.final_dataset` in the dev DB (one transaction, step 2 of the move, 2026-12-05) and `data/results/final_dataset.json`.
+1. Stage 6 builds the verified places, writes `tvna.final_dataset` in the dev DB (one transaction, step 2 of the move, 2026-12-05). No file is written (since 2026-12-08).
 2. `stage7_publish_prod.py` reads that file and runs one transaction:
    - Upsert `areas`
    - Upsert `clips` (derived from `mentions[].clip_id` + creator/video_url/cover_url)
@@ -138,12 +138,11 @@ EOF
 Notes:
 - **Dev DB state 2026-12-05:** `005_final_dataset.sql` applied here; `tvna.final_dataset` exists (13 columns, GIN on `category`) and is empty until stage 6 writes it (step 2). The dev DB already had an applied `005_add_clip_fields_sub_category` (file gone); version names only need to be unique, so two `005_*` are fine.
 - **Dev DB state 2026-12-03:** the six `tvna` tables exist, but `tvna.schema_migrations` is absent (left as is by choice). The next `python db/import_dev.py` creates it and re-runs 001 (rerunnable). The 6 pre-fresh-start clips and 2 places were removed from the dev DB; only the new batch clip `PP-bfc138f1…` remains. `areas` keeps the 14 districts.
-- `data/results/final_dataset.json` is the stage 6 output. The published rows now also
+- (Until 2026-12-08 `data/results/final_dataset.json` was the stage 6 output; now only the table is written.) The published rows now also
   live in `tvna.final_dataset` (migration 005, 2026-12-05); stage 6 writes the table since
   2026-12-05 (step 2; not yet run on the dev DB), and the review app reads "published" from it in step 3. The
-  JSON file stays as an optional export. In the table a mention is slim (`clip_id`, `speaker_opinion`); the website
-  query (step 4) joins `mentions[].clip_id` to `tvna.clips` for creator, video link and cover. The JSON keeps the
-  full mention.
+  In the table a mention is slim (`clip_id`, `speaker_opinion`); the website
+  query (step 4) joins `mentions[].clip_id` to `tvna.clips` for creator, video link and cover.
 - `data/gemini_answers/` stays files only, as planned.
 
 ### B0 check (done)

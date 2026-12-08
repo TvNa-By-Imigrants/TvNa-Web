@@ -1,0 +1,302 @@
+"""Match verified places in clips to the places in the database (the rules are listed in stage 5c's docstring)."""
+import json
+from typing import Dict, List, Optional, Set, Tuple
+
+from tvna.common import (
+    as_list,
+    has_khmer,
+    is_rejected,
+    is_verified,
+    maps_key,
+    match_districts,
+    name_key,
+    name_score,
+    new_place_id,
+)
+from tvna.db.store import PlaceStore, write_clip, write_place
+
+NEW = "new"  # what the team writes in place_id for "a different place"
+SAME_SCORE = 95
+UNCLEAR_SCORE = 75
+MIN_INSIDE = 3  # a name at least this long that sits inside another name makes it "unclear"
+MAX_SUGGESTIONS = 3
+GROUPS = ["matched", "new", "unclear", "unknown_id", "waiting for review"]  # report order (also the review page's)
+
+
+class MatchError(Exception):
+    """A run can't start (e.g. a clip id that is not in the database). The message says why; nothing is changed.
+    The command stops with this message; the review page shows it as an error."""
+
+
+class MapsLinks:
+    """Place codes of Google Maps links. Each link is read once per run, and only when a clip place needs
+    comparing, so a run where every place already has a place_id reads none. Problems are kept for the report."""
+
+    def __init__(self):
+        self.keys: Dict[str, Optional[str]] = {}
+        self.problems: List[str] = []
+
+    def key(self, url: Optional[str]) -> Optional[str]:
+        if not isinstance(url, str) or not url.strip():
+            return None
+        if url not in self.keys:
+            try:
+                self.keys[url] = maps_key(url)
+            except ValueError as e:
+                self.problems.append(f"{url}: {e}. Checked by name instead.")
+                self.keys[url] = None
+        return self.keys[url]
+
+    def places_with(self, link: str, by_id: Dict[str, dict]) -> List[str]:
+        """place_ids of known places whose Maps link has this place code."""
+        return sorted(pid for pid, e in by_id.items() if self.key(e.get("google_maps_url")) == link)
+
+
+def name_keys(names) -> Set[str]:
+    return {name_key(n) for n in names if name_key(n)}
+
+
+def entry_names(entry: dict) -> List[str]:
+    return [entry.get("place_name"), *as_list(entry.get("aliases"))]
+
+
+def new_place_entry(place: dict, by_id: Dict[str, dict]) -> str:
+    """Start a new place file entry from a verified place, give it a fresh id, and add it to by_id.
+    The caller then calls remember() to copy the clip's names/district/link onto it. Returns the new place_id."""
+    place_id = new_place_id()
+    by_id[place_id] = {"place_id": place_id, "place_name": place["place_name"], "aliases": [], "area": None,
+                       "google_maps_url": place.get("google_maps_url") or None, "photos": []}
+    return place_id
+
+
+def add_aliases(entry, names):
+    entry["aliases"] = as_list(entry.get("aliases"))
+    known = name_keys(entry["aliases"])
+    added = []
+    for name in names:
+        if name_key(name) and name_key(name) not in known:
+            entry["aliases"].append(name)
+            known.add(name_key(name))
+            added.append(name)
+    return added
+
+
+def first_district(value, areas) -> Optional[str]:
+    """One district from text or an old list; None when there is none."""
+    found = match_districts(value, areas)[0]
+    return found[0] if found else None
+
+
+def set_area(entry, value, areas) -> List[str]:
+    """The place file keeps one district (text): its own, else this clip's. Every change is said, so it gets saved."""
+    old = entry.get("area")
+    kept, district = first_district(old, areas), first_district(value, areas)
+    if kept:
+        entry["area"] = kept
+        if isinstance(old, list):
+            dropped = [d for d in match_districts(old, areas)[0] if d != kept]
+            return ["district saved as text" + (f" (left out: {', '.join(dropped)})" if dropped else "")]
+        # e.g. the Khmer name or extra spaces typed by hand -> the name as in areas.json
+        return [] if old == kept else [f'district written as in areas.json: "{kept}" (was {json.dumps(old, ensure_ascii=False)})']
+    if district:
+        entry["area"] = district
+        was = f" (was {json.dumps(old, ensure_ascii=False)}, not a district)" if old else ""
+        return [f"district added: {district}{was}"]
+    if isinstance(old, list):
+        # An old list with no district: keep its first text (a hand-typed "BKK1" stays until a clip brings a district).
+        texts = [v for v in old if isinstance(v, str) and v.strip()]
+        entry["area"] = texts[0] if texts else None
+        return [f"area saved as text: {json.dumps(entry['area'], ensure_ascii=False)} "
+                f"(was {json.dumps(old, ensure_ascii=False)})"]
+    return []
+
+
+def other_district(entry, value, areas) -> List[str]:
+    """Said once, when the place is matched: this clip names a district that the place file doesn't keep."""
+    district = first_district(value, areas)
+    if district and entry.get("area") and district != entry["area"]:
+        return [f'another district "{district}", the place file keeps "{entry["area"]}" (branches: Capstone 2)']
+    return []
+
+
+def remember(entry: dict, place: dict, names: List[str], areas) -> List[str]:
+    """Save what this clip adds to the place file: names, districts, Maps link."""
+    notes = []
+    new_aliases = add_aliases(entry, names)
+    if new_aliases:
+        notes.append(f"new aliases: {', '.join(new_aliases)}")
+    notes += set_area(entry, place.get("area"), areas)
+    if place.get("google_maps_url") and not entry.get("google_maps_url"):
+        entry["google_maps_url"] = place["google_maps_url"]
+        notes.append("Maps link added")
+    return notes
+
+
+def website_name(entry: dict, place: dict) -> List[str]:
+    """A note when this clip calls the place something else: the website keeps showing the place file's name."""
+    ours = name_key(place.get("place_name"))
+    if ours and ours != name_key(entry.get("place_name")):
+        return [f'website name stays "{entry.get("place_name")}"']
+    return []
+
+
+def closest(names: List[str], by_id: Dict[str, dict]) -> List[Tuple[int, bool, bool, str, str]]:
+    """For each known place, its closest name: (score, one name inside the other, Khmer, place_id, name).
+    Best first."""
+    found = []
+    for place_id, entry in by_id.items():
+        best = None
+        for ours in names:
+            for theirs in entry_names(entry):
+                a, b = name_key(ours), name_key(theirs)
+                if not a or not b:
+                    continue
+                short, long_ = sorted((a, b), key=len)
+                inside = len(short) >= MIN_INSIDE and short in long_
+                candidate = (name_score(ours, theirs), inside, has_khmer(ours) or has_khmer(theirs), place_id, theirs)
+                if best is None or candidate[:2] > best[:2]:
+                    best = candidate
+        if best:
+            found.append(best)
+    return sorted(found, key=lambda c: c[:2], reverse=True)
+
+
+def describe(candidates) -> str:
+    return ", ".join(f'{pid} "{name}" ({"name inside the other" if inside and score < UNCLEAR_SCORE else f"{score}%"})'
+                     for score, inside, _, pid, name in candidates[:MAX_SUGGESTIONS])
+
+
+def find_match(place, names, name_index, by_id, links) -> Tuple[str, Optional[str], str, List[str]]:
+    """Returns (group, place_id, note, suggestions); group is "matched", "unclear" or "new".
+    suggestions: for an unclear place, the existing place_ids the team may choose from (the review page shows them)."""
+    link = links.key(place.get("google_maps_url"))
+    ids = links.places_with(link, by_id) if link else []
+    if ids:
+        if len(ids) == 1:
+            return "matched", ids[0], "same Google Maps link", []
+        return "unclear", None, f"same Google Maps link as {', '.join(ids)}", ids
+
+    ids = sorted(set().union(*(name_index.get(k, set()) for k in name_keys(names))))
+    if len(ids) > 1:
+        return "unclear", None, f"candidates {', '.join(ids)}", ids
+    if ids:
+        other = links.key(by_id[ids[0]].get("google_maps_url")) if link else None
+        if other and link != other:
+            return "unclear", None, (f"same name as {ids[0]}, but a different Google Maps link: another branch "
+                                     f"(write {ids[0]}) or a different place (write \"{NEW}\")?"), ids
+        return "matched", ids[0], "", []
+
+    candidates = closest(names, by_id)
+    sure = [c for c in candidates if c[0] >= SAME_SCORE]
+    if len(sure) == 1 and not sure[0][2]:
+        score, _, _, place_id, name = sure[0]
+        return "matched", place_id, f'fuzzy {score}% like "{name}"', []
+    maybe = [c for c in candidates if c[0] >= UNCLEAR_SCORE or c[1]]
+    if maybe:
+        khmer = " Khmer names are always checked by the team." if any(c[2] for c in sure) else ""
+        return "unclear", None, f"maybe {describe(maybe)}.{khmer}", [c[3] for c in maybe[:MAX_SUGGESTIONS]]
+    return "new", None, "", []
+
+
+def write_all(places: PlaceStore, place_entries: List[dict], clips: List[dict]) -> None:
+    """Save places, then clips, in ONE transaction: a clip never points to a missing place, any error undoes both."""
+    with places.conn.transaction(), places.conn.cursor() as cur:
+        for entry in place_entries:
+            write_place(cur, entry)
+        for clip in clips:
+            write_clip(cur, clip)
+
+
+def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True) -> dict:
+    """Give each verified place in `clips` (clip dicts) a place_id from the places in the store. This does the work the
+    command and the review page share: with apply=True it saves places, then clips, in one transaction; with
+    apply=False it changes nothing (a preview) but returns the same report, so the page can show it before saving.
+    Returns {"report" (group -> [entry]), "skipped", "maps_problems", "applied", "by_id"}.
+    Each entry: {"text" (the command's line), "clip_id", "number", "place_name", "place_id", "suggestions" [ids]}."""
+    by_id = {e["place_id"]: e for e in places.all()}
+    links = MapsLinks()
+    name_index: Dict[str, Set[str]] = {}
+
+    def index(entry):
+        for key in name_keys(entry_names(entry)):
+            name_index.setdefault(key, set()).add(entry["place_id"])
+
+    for entry in by_id.values():
+        index(entry)
+    report = {group: [] for group in GROUPS}
+    skipped = 0
+    changed_places = set()
+    changed_clips = []
+
+    def add(group, number, place, text, place_id=None, suggestions=()):
+        report[group].append({"text": text, "clip_id": clip["clip_id"], "number": number,
+                              "place_name": place.get("place_name"), "place_id": place_id,
+                              "suggestions": list(suggestions)})
+
+    for clip in clips:
+        clip_changed = False
+        for number, f in enumerate(clip.get("fields") or [], 1):
+            label = f'{clip["clip_id"]}  "{f.get("place_name")}"'
+            names = [f.get("place_name"), *as_list(f.get("place_name_alt"))]
+            set_by_team = f.get("place_id")
+            if is_rejected(f):
+                skipped += 1
+                continue
+            if not is_verified(f):
+                details = [f'verification_status {json.dumps(f.get("verification_status"), ensure_ascii=False)}']
+                if f.get("cleaned_by"):
+                    details.append('cleaned_by is filled: write "verified" if the place is checked')
+                if set_by_team:
+                    details.append(f"has place_id {set_by_team}, not published until verified")
+                add("waiting for review", number, f, f"{label} ({'; '.join(details)})")
+                continue
+            if set_by_team and set_by_team != NEW:
+                if set_by_team not in by_id:
+                    add("unknown_id", number, f, f"{label} -> {set_by_team} has no place "
+                        "in the database", place_id=set_by_team)
+                    continue
+                entry = by_id[set_by_team]
+                changes = remember(entry, f, names, areas)
+                if changes:
+                    index(entry)
+                    changed_places.add(set_by_team)
+                # District note every run (explains stage 6's warning); website name note only on a change.
+                notes = changes + other_district(entry, f.get("area"), areas) + (website_name(entry, f) if changes else [])
+                if notes:
+                    add("matched", number, f, f"{label} -> {set_by_team} (has a place_id; {'; '.join(notes)})",
+                        place_id=set_by_team)
+                else:
+                    skipped += 1
+                continue
+            if not f.get("place_name"):
+                skipped += 1
+                continue
+
+            if set_by_team == NEW:
+                group, place_id, why, suggestions = "new", None, "the team said: a different place", []
+            else:
+                group, place_id, why, suggestions = find_match(f, names, name_index, by_id, links)
+            if group == "unclear":
+                add("unclear", number, f, f"{label} -> {why} (left null)", suggestions=suggestions)
+                continue
+            if group == "new":
+                place_id = new_place_entry(f, by_id)
+            notes = ([why] if why else []) + remember(by_id[place_id], f, names, areas)
+            if group == "new":
+                notes = [n for n in notes if not n.startswith("new aliases")]
+            notes += other_district(by_id[place_id], f.get("area"), areas) + website_name(by_id[place_id], f)
+            add(group, number, f, f"{label} -> {place_id}" + (f" ({'; '.join(notes)})" if notes else ""),
+                place_id=place_id)
+            index(by_id[place_id])
+            f["place_id"] = place_id
+            changed_places.add(place_id)
+            clip_changed = True
+
+        if clip_changed:
+            changed_clips.append(clip)
+
+    if apply and (changed_places or changed_clips):
+        write_all(places, [by_id[place_id] for place_id in sorted(changed_places)], changed_clips)
+
+    return {"report": report, "skipped": skipped, "maps_problems": links.problems, "applied": apply,
+            "by_id": by_id}

@@ -57,7 +57,7 @@ def find_wav(clip: dict, audio_dir: Path, clip_id: str) -> Path:
     if not name:
         raise ClipError(f"No audio for this clip. Run stage 2 first: python -m tvna.stages.stage2_get_audio {clip_id}")
     if Path(name).name != name or not name.endswith(".wav"):
-        raise ClipError(f"audio_file {name!r} should be a file name like PP-002.wav. Fix the clip file.")
+        raise ClipError(f"audio_file {name!r} should be a file name like PP-002.wav. Run stage 2 again with --force.")
     wav = audio_dir / name
     if not wav.is_file():
         raise ClipError(f"No audio: {display_path(wav)} is missing. "

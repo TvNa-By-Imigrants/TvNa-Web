@@ -14,8 +14,8 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tvna.stages.stage5b_validate_clips import PLACEHOLDERS, check_place
-from tvna.stages.stage5c_match_places import add_aliases
+from tvna.checks import PLACEHOLDERS, check_place
+from tvna.matching import add_aliases
 from tvna.common import (
     BASE_DIR,
     CATEGORIES,

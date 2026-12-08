@@ -14,7 +14,7 @@ API:
     POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place + its id, written into the clip
     POST /api/match                              {"clip_ids": ["PP-002", ...] | null, "apply": bool} -> match report
                                                  (null or [] = every clip)
-    POST /api/publish                            build the whole dataset (stage 6) to --dataset -> {ok, output, error}
+    POST /api/publish                            build the whole dataset (stage 6) in the database -> {ok, output, error}
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
@@ -30,7 +30,6 @@ API:
 
 Usage:
     python -m tvna.web.app [--port 8765] [--areas data/reference/areas.json]
-                         [--dataset data/results/final_dataset.json]
 """
 import argparse
 import base64
@@ -47,14 +46,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 
-import tvna.stages.stage5c_match_places as s5c
-import tvna.stages.stage6_build_final_dataset as s6
 import tvna.photos as tvna_photos
 import tvna.review as tr
+from tvna import dataset, matching
+from tvna.checks import check_place, fields_to_fill, is_maps_link
 from tvna.db.store import FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, FinalDatasetStore, clip_store, place_store
-from tvna.stages.stage4_extract_places import split_transcript
-from tvna.stages.stage5b_validate_clips import check_place, fields_to_fill, is_maps_link
-from tvna.common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, FINAL_DATASET_FILE, PLACE_ID, as_list, connect_db,
+from tvna.transcript import split_transcript
+from tvna.common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, PLACE_ID, as_list, connect_db,
                          has_maps_code, is_verified, load_areas, load_json, maps_key, match_district, name_key,
                          name_score, norm, text_or_none)
 
@@ -192,7 +190,7 @@ def preview_clip(server, body, clip_id: str) -> dict:
     clips = [{**c, "fields": [f for f in (c.get("fields") or []) if isinstance(f, dict)]}
              for c in server.clips.all() if not c.get("duplicate_of")]
     places = {e["place_id"]: e for e in server.places.all()}
-    records, warnings, _ = s6.build_records(clips, places, server.areas)
+    records, warnings, _ = dataset.build_records(clips, places, server.areas)
     numbers = {}
     for number, place in enumerate(clip["fields"], 1):
         place_id = real_place_id(place.get("place_id")) if isinstance(place, dict) else None
@@ -365,20 +363,20 @@ def run_match(server, body) -> dict:
     try:
         clips = match_clip_list(server, request)
         try:
-            result = s5c.match_clips(clips, server.places, server.areas, apply=apply)
-        except s5c.MatchError as e:
+            result = matching.match_clips(clips, server.places, server.areas, apply=apply)
+        except matching.MatchError as e:
             raise ApiError(422, "api.as_is", message=str(e)) from None
         return match_response(result)
     finally:
         MATCH_LOCK.release()
 
 
-PUBLISH_LOCK = threading.Lock()  # one build at a time (stage 6 writes the whole dataset file)
+PUBLISH_LOCK = threading.Lock()  # one build at a time (stage 6 writes the whole dataset)
 STAGE6 = "tvna.stages.stage6_build_final_dataset"
 
 
 def run_publish(server, body) -> dict:
-    """POST /api/publish: build the whole website dataset (stage 6) to server.dataset_file, exactly like the command.
+    """POST /api/publish: build the whole website dataset (stage 6) into tvna.final_dataset, exactly like the command.
     Safe to run twice; a place with no photo is left out (its clip stays on the list). Returns the build's output."""
     try:
         request = json.loads(body or b"{}")
@@ -390,7 +388,7 @@ def run_publish(server, body) -> dict:
         raise ApiError(409, "api.publish_busy")
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", STAGE6, "--areas", str(server.areas_file), "--output", str(server.dataset_file)],
+            [sys.executable, "-m", STAGE6, "--areas", str(server.areas_file)],
             capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
         return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
                 "error": proc.stderr.strip() or None}
@@ -411,14 +409,14 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
     if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "place_id" not in request:
         raise ApiError(400, "api.bad_place_id_body")
     choice = request["place_id"]
-    if choice != s5c.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
+    if choice != matching.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
         raise ApiError(400, "api.bad_place_id", value=tr.show(choice))
     n = int(number)
     with tr.clip_lock(clip_id):
         clip = current_clip(server, clip_id, request["version"])
         place = verified_place(clip, n)
         current = place.get("place_id")
-        if choice != s5c.NEW and server.places.get(choice) is None:
+        if choice != matching.NEW and server.places.get(choice) is None:
             raise ApiError(404, "api.as_is", message=tr.text("photo.no_place_db", place_id=tr.show(choice)))
         if current == choice:
             return {"version": request["version"], "place_id": choice, "saved": False}
@@ -463,10 +461,10 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
                 raise ApiError(400, "api.new_place_no_name")
             by_id = {}
             names = [place.get("place_name"), *as_list(place.get("place_name_alt"))]
-            place_id = s5c.new_place_entry(place, by_id)
-            s5c.remember(by_id[place_id], place, names, server.areas)
+            place_id = matching.new_place_entry(place, by_id)
+            matching.remember(by_id[place_id], place, names, server.areas)
             place["place_id"] = place_id
-            s5c.write_all(server.places, [by_id[place_id]], [clip])
+            matching.write_all(server.places, [by_id[place_id]], [clip])
             return {"version": tr.clip_version(clip), "place_id": place_id, "saved": True}
     finally:
         MATCH_LOCK.release()
@@ -857,14 +855,13 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int, clips, places, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 dataset_file: Path = FINAL_DATASET_FILE, connect=None, final=None):
+                 connect=None, final=None):
         self.clips = clips      # DbStore
         self.places = places    # PlaceStore
         self._final = final     # FinalDatasetStore for tests; None -> built on the live place connection
         self.connect = connect  # opens a new database connection when the old one dies (None: no reconnect)
         self.reconnect_lock = threading.Lock()
         self.static_dir = Path(static_dir).resolve()
-        self.dataset_file = Path(dataset_file).resolve()
         self.areas_file = Path(areas_file).resolve()
         self.areas = load_areas(areas_file)
         super().__init__((HOST, port), Handler)
@@ -909,7 +906,6 @@ def main():
     ap = argparse.ArgumentParser(description="The review page, on this computer only.")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--areas", type=Path, default=AREAS_FILE)
-    ap.add_argument("--dataset", type=Path, default=FINAL_DATASET_FILE)
     args = ap.parse_args()
     try:
         with clip_store(connect_db) as clips, place_store(connect_db) as places:
@@ -920,7 +916,7 @@ def main():
 
 def run(args, clips, places, connect=None):
     try:
-        server = ReviewServer(args.port, clips, places, args.areas, dataset_file=args.dataset, connect=connect)
+        server = ReviewServer(args.port, clips, places, args.areas, connect=connect)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)

@@ -24,11 +24,7 @@ ENV_FILE = BASE_DIR / ".env"  # API keys, never in git
 DATA_DIR = BASE_DIR / "data"
 TEMPLATES_DIR = BASE_DIR / "templates"
 REFERENCE_DIR = DATA_DIR / "reference"  # fixed lists, set once
-RESULTS_DIR = DATA_DIR / "results"  # made by stages 5c and 6
 AREAS_FILE = REFERENCE_DIR / "areas.json"
-PLACES_DIR = DATA_DIR / "places"  # one file per place, <place_id>.json, made by stage 5c
-FINAL_DATASET_FILE = RESULTS_DIR / "final_dataset.json"
-CLIPS_DIR = DATA_DIR / "clips"
 AUDIO_DIR = DATA_DIR / "audio"
 GEMINI_ANSWERS_DIR = DATA_DIR / "gemini_answers"  # stage 4's places exactly as Gemini gave them, never edited
 
@@ -120,37 +116,6 @@ def connect_db(url: Optional[str] = None):
 
 class ClipError(Exception):
     """This clip can't be done. The message says why; the clip file is not changed."""
-
-
-def retry_command(failed: List[Path], clip_paths: List[Path]) -> str:
-    """The command that was run, with only the clips that failed. Options such as --force are kept."""
-    given = set(clip_paths)
-    options = [a for a in sys.argv[1:] if Path(a) not in given]
-    words = [sys.argv[0], *(display_path(p) for p in failed), *options]
-    return "python " + " ".join(shlex.quote(w) for w in words)
-
-
-def run_each(clip_paths: List[Path], work: Callable[[Path], str], next_command: str) -> None:
-    """Run work() on each clip; it returns "made" or "skipped", or raises ClipError.
-    One failing clip doesn't stop the others. Prints a summary, the next command ("{clips}" becomes
-    the clips that worked) and the command to try only the failed clips again; exits 1 if any failed."""
-    ok, failed, counts = [], [], {"made": 0, "skipped": 0}
-    for path in clip_paths:
-        try:
-            counts[work(path)] += 1
-            ok.append(display_path(path))
-        except ClipError as e:
-            print(f"{path.stem}: {e}\n  Nothing changed in {display_path(path)}.")
-            failed.append(path)
-
-    if len(clip_paths) > 1:
-        print(f"Done: {counts['made']} made, {counts['skipped']} skipped, {len(failed)} failed"
-              + (f" ({', '.join(p.stem for p in failed)})" if failed else ""))
-    if ok:
-        print(f"Next: {next_command.format(clips=' '.join(ok))}")
-    if failed:
-        print(f"To try only the failed clip{'s' if len(failed) > 1 else ''} again: {retry_command(failed, clip_paths)}")
-        sys.exit(1)
 
 
 def load_clip(store, clip_id: str) -> dict:
@@ -349,26 +314,6 @@ def new_clip_id() -> str:
 def new_place_id() -> str:
     """A fresh place id: tvna_p_ + a uuid4 hex. Generated locally, so creating a place needs no DB."""
     return f"{PLACE_ID_PREFIX}{uuid.uuid4().hex}"
-
-
-def place_file(folder, place_id: str) -> Path:
-    return Path(folder) / f"{place_id}.json"
-
-
-def load_places(folder) -> List[dict]:
-    """Every place file in the folder (none yet -> []). Raises ValueError naming the file that is wrong."""
-    places = []
-    for path in sorted(Path(folder).glob("*.json")):
-        if not PLACE_ID.fullmatch(path.stem):
-            raise ValueError(f"{display_path(path)}: a place file is named after its place_id, e.g. tvna_p_0001.json")
-        try:
-            place = load_json(path)
-        except (OSError, ValueError) as e:
-            raise ValueError(f"{display_path(path)}: {e}") from None
-        if not isinstance(place, dict) or place.get("place_id") != path.stem:
-            raise ValueError(f"{display_path(path)}: its place_id must be the file name ({path.stem})")
-        places.append(place)
-    return places
 
 
 def has_khmer(text: Optional[str]) -> bool:

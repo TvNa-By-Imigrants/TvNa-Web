@@ -12,12 +12,12 @@ let photoModalState = {
 
 function closePhotoModal() {
   const modal = $("photo-modal");
-  if (!modal) return;
+  if (!modal || photoModalState.busy) return;   // an upload, move or remove is still running
   modal.hidden = true;
-  const placeId = photoModalState.placeId;
+  const { placeId, data } = photoModalState;
   photoModalState = { placeId: null, data: null, files: [], progress: null, busy: false };
   // Let the page it opened from refresh (the place may now have enough photos to move on).
-  if (typeof onPhotosChanged === "function") onPhotosChanged(placeId);
+  if (typeof onPhotosChanged === "function") onPhotosChanged(placeId, data ? data.count : undefined);
 }
 
 async function removePhoto(placeId, number) {
@@ -246,6 +246,7 @@ function renderAddPhotoForm(placeId, data) {
 function renderPhotoModalBody() {
   const body = $("photo-modal-body");
   if (!body) return;
+  $("photo-modal-close").disabled = photoModalState.busy;
   const { placeId, data } = photoModalState;
   if (!data) {
     body.replaceChildren(el("p", { class: "hint", text: t("page.loading") }));
@@ -276,6 +277,8 @@ async function loadPhotoModal(placeId) {
     });
     renderPhotoModalBody();
   } catch (e) {
+    photoModalState.busy = false;
+    $("photo-modal-close").disabled = false;
     $("photo-modal-body").replaceChildren(
       el("p", { class: "error", text: t("page.photo_load_failed", { reason: e.message }) })
     );
@@ -298,7 +301,8 @@ function initPhotoWindow() {
     el("div", { class: "modal-card" },
       el("div", { class: "modal-head" },
         el("h2", { id: "photo-modal-title" }),
-        el("button", { type: "button", class: "small", text: t("page.photo_close"), onclick: closePhotoModal })),
+        el("button", { type: "button", id: "photo-modal-close", class: "small", text: t("page.photo_close"),
+          onclick: closePhotoModal })),
       el("div", { id: "photo-modal-body", class: "modal-body" })));
   document.body.append(modal);
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modal.hidden) closePhotoModal(); });

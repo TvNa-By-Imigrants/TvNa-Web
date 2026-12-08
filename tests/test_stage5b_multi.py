@@ -26,14 +26,14 @@ def local_only(self, address):
 socket.socket.connect = local_only
 
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
-connect(CLIPS, PLACES, s5c)
+connect(CLIPS, PLACES, matching)
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
-s5c.maps_key = lambda url: url  # a short link is never opened here; the same link = the same place
+matching.maps_key = lambda url: url  # a short link is never opened here; the same link = the same place
 
 results = []
 def check(name, cond, detail=""):
@@ -57,11 +57,9 @@ STATIC.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>x</title>", encoding="utf-8")
 LOG = io.StringIO()
 sys.stderr = LOG
-DATASET = WORK / "dataset.json"  # the repo's final_dataset.json is never read; "published" comes from the table
-DATASET.write_text("[]", encoding="utf-8")
 FINAL = FakeFinalStore()
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
-                          dataset_file=DATASET, final=FINAL)
+                          final=FINAL)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_port}"
 

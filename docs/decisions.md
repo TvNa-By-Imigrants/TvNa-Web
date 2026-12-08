@@ -4,6 +4,24 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-08: No "clips disagree" warning for category
+
+**Decision:** stage 6 warns about clips disagreeing only on `price_range` and `opening_hours`, not `category`.
+
+**Why:** `category` is a list since 2026-12-04, so one clip with "restaurant" and "cafe" was reported as a disagreement.
+
+## 2026-12-08: Shared logic is out of the stage files
+
+**Decision:** logic used by more than one place lives in `tvna/checks.py`, `tvna/transcript.py`, `tvna/matching.py` and `tvna/dataset.py`. A stage file holds only its command (arguments, database, report). Shared code and the review app do not import from `tvna/stages/`; the app still runs stage 6 as a command to publish.
+
+**Why:** the app and `review.py` borrowed functions from inside stage files. Move only: no change in behaviour.
+
+## 2026-12-08: Stage 6 writes only the database
+
+**Decision:** stage 6 (and the Publish button) writes `tvna.final_dataset` only. `data/results/final_dataset.json` is no longer written; `--output` and the review app's `--dataset` are removed. With clip ids stage 6 is a preview and writes nothing. The old file stays in the repo, not updated. `data/gemini_answers/` stays as files.
+
+**Why:** the file was built from the clips, so it did not have the team's Compare box edits and could differ from the table.
+
 ## 2026-12-07: Code moved into the `tvna/` package
 
 **Decision:** all Python code is in `tvna/` (`stages/`, `web/`, `db/`, plus `common.py`, `review.py`, `photos.py`); the page files are in `tvna/web/static/`; helper scripts are in `scripts/`. Commands are now `python -m tvna.stages.<name>`, `python -m tvna.web.app` and `python -m tvna.db.import_dev`, run from the repo root. Older entries use the old file names.

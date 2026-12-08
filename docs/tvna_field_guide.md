@@ -5,7 +5,7 @@ We use **4 kinds of JSON files** (the 5th template, `tvna_clip_place_template.js
 - The full process, stage by stage: [tvna_pipeline_explained.md](tvna_pipeline_explained.md).
 - How the files connect: `docs/tvna_data_model.mmd`.
 - The stage scripts are in `tvna/stages/` (`stage1_new_clip.py` … `stage6_build_final_dataset.py`); empty templates are in `templates/`.
-- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d and 6 read and save them there too (stage 6 still writes `final_dataset.json`). `areas.json` in `data/reference/`, `final_dataset.json` in `data/results/`.
+- Where the data is: clips in the dev database (`tvna.clips` + `tvna.clip_fields`), created by stage 1; places in the dev database too (stage 5c reads and saves both). Stages 5d and 6 read and save them there too (stage 6 writes `tvna.final_dataset`). `areas.json` is in `data/reference/`.
 - How to run each stage, and the team review steps: the [README](../README.md).
 
 Missing information is always `null` (never `""`, "N/A" or "Unknown").
@@ -137,7 +137,7 @@ Phnom Penh's 14 districts. Code and team **pick** from this list; nobody types a
 
 The English and the Khmer name both match. For example, ចំការមន becomes `"Chamkar Mon"`.
 
-### File 4: `final_dataset.json`, one record per place, for the website
+### 4: `tvna.final_dataset`, one record per place, for the website
 
 Made automatically in stage 6 from the 3 files above.
 
@@ -189,7 +189,7 @@ Stage 6 joins everything. For each `place_id` it finds all clips with that id:
 - `mentions` = one entry per clip: `clip_id`, `creator`, `video_url`, `cover_url`, `speaker_opinion`. A video or cover link that isn't `https://` becomes `null`, with a warning.
 - `category`, `price_range`, `area_description`, `opening_hours`, `menu_items` = **lists of unique values** from all clips.
 - `area` = **one district** (text, or `null`): the district in the place file, else the first one from the clips. If the clips name other districts (e.g. branches), the script warns and keeps the place file's one. One district per branch is for Capstone 2.
-- The script warns when clips disagree on `category`, `price_range` or `opening_hours`. The team checks these.
+- The script warns when clips disagree on `price_range` or `opening_hours`. The team checks these. Several categories are normal, so `category` gives no warning.
 - Only `verified` places with a `place_id` **and at least 1 photo** are published. Others are left out; one that has a `place_id` but isn't `verified`, or has no photo yet, gets a warning. If every verified place still needs a photo, stage 6 stops and keeps the old file.
 - A clip with no `creator` is still listed in `mentions`, but it does not count in `popularity`.
 
@@ -220,7 +220,7 @@ Stages 1–2 save the clip in the dev database (`tvna.clips`); stages 3–6 stil
 | 5b. Team review | Team | `area` (if empty), `google_maps_url`, missing values, `cleaned_by`, `cleaner_note`, status `verified` or `rejected` | edit the clip file; check it with `stage5b_validate_clips.py` (reads the dev DB) |
 | 5c. Match places | Script, then team | `place_id` (never the LLM; `verified` places only), the place files in `data/places/` | `stage5c_match_places.py` |
 | 5d. Photos | Team; script | `photos` in the place file of each **new** place (1–5, with `source` and `credit`) | `stage5d_add_photo.py`; check with `stage5d_check_photos.py` |
-| 6. Final dataset | Script | `final_dataset.json` (places with at least 1 photo) | `stage6_build_final_dataset.py` |
+| 6. Final dataset | Script | `tvna.final_dataset` (places with at least 1 photo) | `stage6_build_final_dataset.py` |
 
 In stage 4:
 - **LLM fills:** `place_name`, `place_name_alt`, `category`, `price_range`, `area`, `area_description`, `opening_hours`, `speaker_opinion`, `menu_items`, `notes`, `confidence`, `missing_reasons`, `evidence_text`, `segment_ids`.

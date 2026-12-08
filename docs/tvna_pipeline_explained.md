@@ -54,7 +54,7 @@ flowchart LR
 | 5b. Team review | **a person**, checked by a script | places not checked yet | missing fields filled; status `verified` or `rejected` | a person approves the place, and the check finds no mistakes |
 | 5c. Match places | script | `verified` places | a `place_id` for each; one place file per real place | the status is `verified` |
 | 5d. Photos | **a person**, checked by a script | new places (no photo yet) | 1 to 5 photos in the place file | each photo passes the checks (at most 20 MB, at most 5, not twice) |
-| 6. Final dataset | script | clip files + place files | `final_dataset.json` for the website | `verified`, has a `place_id` **and** at least 1 photo |
+| 6. Final dataset | script | clip files + place files | `tvna.final_dataset` for the website | `verified`, has a `place_id` **and** at least 1 photo |
 
 ---
 
@@ -244,7 +244,7 @@ Stage 1 asks "are these the **same video**?" (exact video number; a duplicate ge
 
 - **What it does:** joins all clips by `place_id` into **one record per place**: one name, **one district**, its photos, its categories and menu items, every creator's opinion (with the video link and its cover), and `popularity` (the number of **different creators** who posted about it).
 - **Input:** the clip files, the place files and `areas.json`.
-- **Output:** `data/results/final_dataset.json`, the file the website uses.
+- **Output:** the `tvna.final_dataset` table, which the website uses.
 - **Continues only if:** the place is `verified`, has a `place_id` and at least 1 photo.
 - **If not:** the place is left out, and a warning says why (for a missing photo, it gives the command to add one). If **every** verified place still needs a photo, stage 6 stops and keeps the old file, so the website never gets an empty file. Warnings also show where clips disagree (e.g. two different price ranges).
 - **One district:** `area` is the district in the place file, or else the first one from the clips. If clips name other districts (e.g. branches), a warning says which one the website shows. One district per branch is planned for Capstone 2.
@@ -276,7 +276,7 @@ data/
 ├── gemini_answers/       ← Gemini's first answer for each clip (never edited)
 ├── places/               ← one file per real place (verified places only), made by 5c; photos added by 5d
 └── results/
-    └── final_dataset.json ← the website file (verified places with a place_id and a photo), made by 6
+    └── final_dataset.json ← old export, no longer updated
 ```
 
 **The status is written inside the clip file, not shown by folders.** One video can show several places, and each place can have a different status (one `verified`, another `rejected`). So the clip file stays in `data/clips/`. A duplicate video never gets a clip (stage 1 refuses it).
@@ -292,7 +292,7 @@ data/
 | Not found on Google Maps | stays `needs_review` with a note (held back) | `data/clips/` (status inside) |
 | `verified`, but the match is unclear | `place_id` stays empty; a person picks it | `data/clips/` |
 | `verified` and matched, no photo yet | gets a `place_id`; waits for 5d, not published | `data/clips/` + `data/places/` |
-| `verified`, matched, with a photo | published | `data/clips/` + `data/places/` + `final_dataset.json` |
+| `verified`, matched, with a photo | published | `data/clips/` + `data/places/` + `tvna.final_dataset` |
 
 **Nothing is ever deleted.** Rejected places stay in their clip, copies are moved, and git keeps every earlier version.
 

@@ -35,14 +35,14 @@ os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-k
 
 import psycopg  # noqa: E402
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import BrokenStore, FakeClipStore, FakeFinalStore, FakePlaceStore, StoredClip, connect  # noqa: E402
 import tvna.review as tr  # noqa: E402
 from tvna.common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS, STATIC, PLACES = FakeClipStore(), WORK / "review", FakePlaceStore()
-connect(CLIPS, PLACES, s5c)
+connect(CLIPS, PLACES, matching)
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 NAME = "Dara Testname"
@@ -108,8 +108,6 @@ place_entry("tvna_p_0004", "Ha", photos=[PHOTO])
 place_entry("tvna_p_0005", "ហាងកាហ្វេ", photos="not a list")
 place_entry("tvna_p_0006", "Uratei BBQ", maps="https://www.google.com/maps/place/Uratei+BBQ/data=!3m5!1s0x3109514b45efb075:0x7d368129ef112630")
 
-DATASET = WORK / "dataset.json"  # where Publish writes the file (the build is faked); never read for "published"
-DATASET.write_text("[]", encoding="utf-8")
 FINAL = FakeFinalStore()  # the published rows: tvna_p_0004 is live with PP-011's mention, so its clip place drops off the list
 FINAL.set_mentions("tvna_p_0004", [{"clip_id": "PP-011"}])
 FINAL.set_mentions("tvna_p_0099", [])
@@ -117,7 +115,7 @@ FINAL.set_mentions("tvna_p_0099", [])
 LOG = io.StringIO()
 sys.stderr = LOG
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
-                          dataset_file=DATASET, final=FINAL)
+                          final=FINAL)
 PORT = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
@@ -251,8 +249,9 @@ check("8 the server still answers after it", status == 200)
 
 # 9. command line
 import argparse  # noqa: E402
+import copy  # noqa: E402
 try:
-    app.run(argparse.Namespace(port=PORT, areas=PIPE / "data/reference/areas.json", dataset=DATASET), CLIPS, PLACES)
+    app.run(argparse.Namespace(port=PORT, areas=PIPE / "data/reference/areas.json"), CLIPS, PLACES)
     busy = None
 except SystemExit as e:
     busy = str(e.code)
@@ -434,10 +433,10 @@ check("3c new place with an old version: 409", status == 409 and "changed since 
 clip_file("PP-013", [place(place_name="Atomic Spot", verification_status="verified", area="Chamkar Mon")])
 places_before, clips_before = PLACES.snapshot(), CLIPS.snapshot()
 real_clip_save, CLIPS.save = CLIPS.save, lambda clip: (_ for _ in ()).throw(psycopg.OperationalError("write failed"))
-s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+matching.write_clip = lambda cur, clip: CLIPS.save(clip)
 status, ans, _ = new_place("PP-013", 1, {"version": version(StoredClip(CLIPS, "PP-013"))})
 CLIPS.save = real_clip_save
-s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+matching.write_clip = lambda cur, clip: CLIPS.save(clip)
 check("3c new place: the place and the clip are written together (the clip fails -> no place, no clip change)",
       status == 503 and PLACES.snapshot() == places_before and CLIPS.snapshot() == clips_before, (status, ans))
 status, ans, _ = new_place("PP-099", 1, {"version": "x"})
@@ -459,9 +458,9 @@ argv = CALLS[0] if CALLS else []
 check("3d publish: 200, ok, the build's output", status == 200 and ans == {"ok": True, "output": "Built 1 places from 1 clips",
       "error": None}, (status, ans))
 check("3d publish calls stage 6 as a module", argv[1:3] == ["-m", app.STAGE6], argv)
-check("3d publish calls stage 6 with only --areas and --output (no clip paths, no --places-dir)",
-      [a for a in argv[3:] if a.startswith("--")] == ["--areas", "--output"] and len(argv) == 7
-      and argv[4].endswith("areas.json") and Path(argv[6]) == DATASET.resolve() and "--places-dir" not in argv, argv)
+check("3d publish calls stage 6 with only --areas (no clip paths, no output file)",
+      [a for a in argv[3:] if a.startswith("--")] == ["--areas"] and len(argv) == 5
+      and argv[4].endswith("areas.json"), argv)
 FAKE.update(code=1, err="No places in the database.")
 status, ans, _ = call("/api/publish", {})
 check("3d publish that fails: 200, ok false, the error text", status == 200 and ans["ok"] is False
@@ -476,7 +475,7 @@ status, ans, _ = call("/api/publish", raw=b"[1]")
 check("3d publish with a body that is not {...}: 400", status == 400, (status, ans))
 
 # 3e. preview (Step 2): the records stage 6 would build for one clip, read-only
-raw_dataset = DATASET.read_bytes()
+rows_before = copy.deepcopy(FINAL.rows)
 status, ans, _ = call("/api/clips/PP-011/preview")
 check("3e preview: 200, only this clip's publishable place, with its place number",
       status == 200 and [p["place_id"] for p in ans["places"]] == ["tvna_p_0004"]
@@ -486,7 +485,7 @@ check("3e preview: 200, only this clip's publishable place, with its place numbe
 check("3e preview: warnings about this clip's places (no photo, no place in the DB)",
       any("tvna_p_0002" in w and "no photo yet" in w for w in ans["warnings"])
       and any("tvna_p_0404" in w and "no place in the database" in w for w in ans["warnings"]), ans.get("warnings"))
-check("3e preview: the dataset file is not written", DATASET.read_bytes() == raw_dataset)
+check("3e preview: the published table is not written", FINAL.rows == rows_before)
 for clip_id, code, wanted in [("PP-002", 200, None), ("PP-ABC", 404, "not a clip id"),
                               ("PP-099", 404, "There is no clip PP-099"), ("PP-006", 404, "There is no clip PP-006"),
                               ("PP-003", 422, "has no places yet")]:

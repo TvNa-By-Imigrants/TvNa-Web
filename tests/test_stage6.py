@@ -94,9 +94,18 @@ FINAL = FakeFinalStore()
 s6.clip_store, s6.PlaceStore, s6.connect_db = fake_clip_store, FakePlaceStore, lambda: None
 s6.FinalDatasetStore = lambda conn: FINAL
 
+real_build = s6.build
+
+def build_and_keep(clips, places, areas, final_store=None):
+    """Stage 6 writes no file; keep what a successful run built in OUT, so the checks can read the records."""
+    real_build(clips, places, areas, final_store)
+    write(OUT, s6.build_records(clips, places, areas)[0])
+
+s6.build = build_and_keep
+
 def run(*ids, ids_given=True):
     ids = ids or ([p.stem for p in sorted(CLIPS.glob("*.json"))] if ids_given else [])
-    sys.argv = ["stage6_build_final_dataset.py", *ids, "--output", str(OUT)]
+    sys.argv = ["stage6_build_final_dataset.py", *ids]
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out):
         try:
@@ -366,6 +375,11 @@ check("B4 true / {...} in a list: left out and warned; the number kept as text",
 raw_out = OUT.read_bytes()
 code2, out2 = run()
 check("B5 2nd run: same output and report", code2 == 0 and OUT.read_bytes() == raw_out and out2 == out, out2)
+clip("PP-803", [place(place_id="tvna_p_0001", category=["restaurant", "cafe"])], creator="@third")
+code, out = run()
+r = load(OUT)[0] if OUT.exists() and load(OUT) else {}
+check("B6 several categories (one clip or many) are all kept, with no clips-disagree warning",
+      code == 0 and r.get("category") == ["cafe", "restaurant"] and "disagree on category" not in out, (r, out))
 
 # P. photos (from stage 5d) and each mention's video and cover links
 for f in CLIPS.glob("*.json"):
@@ -495,6 +509,8 @@ FAIL["db"] = False
 check("C5 database error: says so, exit 1, file not changed, no crash",
       code == 1 and "Database error" in out and "Stopped the run" in out and "Traceback" not in out
       and OUT.read_bytes() == raw_out, out)
+check("C5b stage 6 has no file output left", "save_json" not in vars(s6) and "--output" not in s6.__doc__
+      and "final_dataset.json" not in s6.__doc__)
 check("C6 no stage 6 command asks for a file path or --places-dir any more",
       "--places-dir" not in s6.__doc__ and "data/clips" not in s6.__doc__ and "*.json" not in s6.__doc__)
 
@@ -591,7 +607,7 @@ check("F8 run again after the refresh: nothing more changes", "0 added, 0 change
 # clip ids given: partial build, so the table is left alone
 before, stamps = copy.deepcopy(FINAL.rows), dict(FINAL.published_at)
 code, out = run("PP-971")
-check("F9 clip ids given: only the file is written, the table is not touched",
+check("F9 clip ids given: only a preview, the table is not touched",
       code == 0 and FINAL.rows == before and FINAL.published_at == stamps and len(load(OUT)) == 1
       and "database: not written" in out, out)
 

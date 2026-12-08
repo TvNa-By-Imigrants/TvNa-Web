@@ -8,7 +8,6 @@ Usage:
 import argparse
 import json
 import sys
-import tempfile
 from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
@@ -16,7 +15,7 @@ sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
 
 TRANSCRIPT = ("Today we visit two places in Phnom Penh.\n"
@@ -38,7 +37,7 @@ def main():
     ap.add_argument("--port", type=int, default=8766)
     args = ap.parse_args()
     clips, places = FakeClipStore(), FakePlaceStore()
-    connect(clips, places, s5c)
+    connect(clips, places, matching)
     clip = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     clip["clip_id"] = "PP-demo0001"
     clip["source"].update(url="https://www.tiktok.com/@demo/video/0000000000000000001", video_id="0000000000000000001",
@@ -56,9 +55,8 @@ def main():
     # an existing place, so the Match step has a "same place?" suggestion for place 2
     places.save({"place_id": "tvna_p_demo0001", "place_name": "Sample Noodle House 2", "aliases": [],
                  "area": "Chamkar Mon", "google_maps_url": None, "photos": []})
-    dataset = Path(tempfile.mkdtemp(prefix="tvna-demo-")) / "final_dataset.json"
     try:
-        server = app.ReviewServer(args.port, clips, places, app.AREAS_FILE, dataset_file=dataset)
+        server = app.ReviewServer(args.port, clips, places, app.AREAS_FILE)
     except OSError:
         sys.exit(f"Port {args.port} is busy. Try --port {args.port + 1}.")
     print(f"Demo (in memory, nothing is saved): http://127.0.0.1:{server.server_port}/#PP-demo0001\nCtrl-C to stop.",
