@@ -1,0 +1,80 @@
+{
+  "clip_id": "PP-84cbcc348bd14595bae4d0590aaabcde",
+  "extraction": {
+    "method": "llm",
+    "model": "gemini-3.6-flash",
+    "prompt_version": "v6"
+  },
+  "fields": [
+    {
+      "place_id": null,
+      "place_name": "Ureatei Lite TTP",
+      "place_name_alt": [
+        "Uratei Like"
+      ],
+      "category": [
+        "restaurant"
+      ],
+      "price_range": "$5.4",
+      "area": null,
+      "area_description": "📍ម្ដុំទួលទំពូង",
+      "google_maps_url": null,
+      "opening_hours": null,
+      "speaker_opinion": "សាច់អាំងជប៉ុនមួយឈុតត្រឹមតែ ៥.៤ ដុល្លារ មានសាច់ បន្លែ បាយ ទឹកស៊ុប និងគីមឈី ឆ្អែតល្មមសម្រាប់ម្នាក់ឯង។ ទឹកជ្រលក់ប្លែកឆ្ងាញ់ត្រូវចិត្តខ្លាំង (rate 11/10) បរិយាកាសល្អ មាន oyster ញ៉ាំជាមួយទឹកត្រីកោះកុង មីអ៊ូដុង ស្លាបមាន់បំពង ព្រមទាំងមានថែមជាការ៉េម និងកាហ្វេទឹកដោះគោទៀតផង។",
+      "menu_items": [
+        "សាច់អាំង",
+        "oyster",
+        "មីអ៊ូដុង",
+        "គីមបាប់",
+        "ស្លាបមាន់បំពង",
+        "ការ៉េម",
+        "កាហ្វេទឹកដោះគោ"
+      ],
+      "completeness": 0.67,
+      "missing_fields": [
+        "area"
+      ],
+      "verification_status": "needs_review",
+      "cleaned_by": null,
+      "cleaner_note": null,
+      "notes": null,
+      "confidence": {
+        "place_name": "high",
+        "category": "high",
+        "price_range": "high",
+        "area": null
+      },
+      "missing_reasons": {
+        "area": "district not mentioned (only Toul Tom Poung neighborhood)",
+        "opening_hours": "not mentioned"
+      },
+      "evidence_text": "អញ្ចឹងហាងដែលខ្ញុំមកនៅថ្ងៃនេះ គឺមានឈ្មោះថា Uratei Like",
+      "segment_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "flags": [
+        "name_from_caption"
+      ]
+    }
+  ]
+}
