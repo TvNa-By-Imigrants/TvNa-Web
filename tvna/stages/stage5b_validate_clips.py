@@ -226,7 +226,7 @@ def report(problems, waiting, ready, rejected, not_yet):
     print(f"rejected ({rejected}), not at stage 4 yet ({not_yet} clip{'' if not_yet == 1 else 's'})")
     if problems:
         sys.exit("Fix the problems above, then run this again. Nothing was changed.")
-    print("Next: python -m tvna.stages.stage5c_match_places data/clips/*.json")
+    print("Next: python -m tvna.stages.stage5c_match_places")
 
 
 if __name__ == "__main__":
