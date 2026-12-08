@@ -316,6 +316,20 @@ python -m tvna.stages.stage6_build_final_dataset                       # 6. clip
 - `--force` redoes a clip. Stages 3 and 4 never redo a clip the team already reviewed, even with `--force`.
 - Every stage is safe to **run twice**: the second run changes nothing and makes no TikTok or Gemini call (one exception: a short `vt.tiktok.com` link asks TikTok once which video it is). Adding the same photo twice is refused. `--remove` and `--move` in 5d are hand edits by photo number: they print the new list, so check it instead of running them again.
 
+### Many links at once (stages 1–4)
+
+Put the TikTok links in a text file, one per line (blank lines and `#` lines are ignored), then:
+
+```sh
+python -m tvna.stages.stage1_new_clip --from-file links.txt --check-only   # optional: preview, creates nothing
+python scripts/run_links.py links.txt                                      # no file name = links.txt
+```
+
+- It calls TikTok and Gemini and saves to the dev DB.
+- Only **new** videos are run. A video already in the DB is skipped, even if its stages 2–4 never finished: run those by hand with its clip id.
+- If a clip fails in stage 2, 3 or 4, the script stops after that stage and prints the clip ids. Fix the problem, then run that stage and the ones after it by hand with those ids (finished work is skipped).
+- Next: review the clips on the page (`python -m tvna.web.app`).
+
 ---
 
 ## Test stages 1–6 yourself
