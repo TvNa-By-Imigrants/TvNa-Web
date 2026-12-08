@@ -4,6 +4,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-08: Shared logic is out of the stage files
+
+**Decision:** logic used by more than one place lives in `tvna/checks.py`, `tvna/transcript.py`, `tvna/matching.py` and `tvna/dataset.py`. A stage file holds only its command (arguments, database, report). Shared code and the review app do not import from `tvna/stages/`; the app still runs stage 6 as a command to publish.
+
+**Why:** the app and `review.py` borrowed functions from inside stage files. Move only: no change in behaviour.
+
 ## 2026-12-08: Stage 6 writes only the database
 
 **Decision:** stage 6 (and the Publish button) writes `tvna.final_dataset` only. `data/results/final_dataset.json` is no longer written; `--output` and the review app's `--dataset` are removed. With clip ids stage 6 is a preview and writes nothing. The old file stays in the repo, not updated. `data/gemini_answers/` stays as files.

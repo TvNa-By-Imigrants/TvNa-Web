@@ -27,14 +27,14 @@ def local_only(self, address):
 socket.socket.connect = local_only
 
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 from tvna.common import load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 STATIC = WORK / "review"
 CLIPS, PLACES = FakeClipStore(), FakePlaceStore()
-connect(CLIPS, PLACES, s5c)
+connect(CLIPS, PLACES, matching)
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 

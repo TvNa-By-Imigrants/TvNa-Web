@@ -371,6 +371,10 @@ TvNa-Web/
 │   ├── web/                      ← the review page: app.py (server) + static/ (page files, texts_en.json = every message)
 │   ├── db/                       ← store.py (read/write the dev DB), import_dev.py, migrations/ (numbered .sql files, applied once each)
 │   ├── common.py                 ← shared helpers
+│   ├── checks.py                 ← the rules a reviewed place must pass (5b and the review page)
+│   ├── transcript.py             ← split a transcript into sentences (4 and the review page)
+│   ├── matching.py               ← match places to the database (5c and the review page)
+│   ├── dataset.py                ← build the published records (6 and the review page)
 │   ├── review.py                 ← photo rules and the review save rules (5b, 5d)
 │   └── photos.py                 ← add, move and remove photos (5d)
 ├── scripts/run_links.py          ← stages 1–4 for a file of links

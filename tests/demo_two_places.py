@@ -15,7 +15,7 @@ sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import FakeClipStore, FakePlaceStore, connect  # noqa: E402
 
 TRANSCRIPT = ("Today we visit two places in Phnom Penh.\n"
@@ -37,7 +37,7 @@ def main():
     ap.add_argument("--port", type=int, default=8766)
     args = ap.parse_args()
     clips, places = FakeClipStore(), FakePlaceStore()
-    connect(clips, places, s5c)
+    connect(clips, places, matching)
     clip = json.loads((PIPE / "templates/tvna_clip_template.json").read_text(encoding="utf-8"))
     clip["clip_id"] = "PP-demo0001"
     clip["source"].update(url="https://www.tiktok.com/@demo/video/0000000000000000001", video_id="0000000000000000001",

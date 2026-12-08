@@ -35,14 +35,14 @@ os.environ.update(CLOUDINARY_CLOUD_NAME="fake-cloud", CLOUDINARY_API_KEY="fake-k
 
 import psycopg  # noqa: E402
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import BrokenStore, FakeClipStore, FakeFinalStore, FakePlaceStore, StoredClip, connect  # noqa: E402
 import tvna.review as tr  # noqa: E402
 from tvna.common import CATEGORIES, load_areas  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 CLIPS, STATIC, PLACES = FakeClipStore(), WORK / "review", FakePlaceStore()
-connect(CLIPS, PLACES, s5c)
+connect(CLIPS, PLACES, matching)
 AREAS = load_areas(PIPE / "data/reference/areas.json")
 DATA_BEFORE = {p: p.stat().st_mtime_ns for p in (PIPE / "data").rglob("*") if p.is_file()}
 NAME = "Dara Testname"
@@ -433,10 +433,10 @@ check("3c new place with an old version: 409", status == 409 and "changed since 
 clip_file("PP-013", [place(place_name="Atomic Spot", verification_status="verified", area="Chamkar Mon")])
 places_before, clips_before = PLACES.snapshot(), CLIPS.snapshot()
 real_clip_save, CLIPS.save = CLIPS.save, lambda clip: (_ for _ in ()).throw(psycopg.OperationalError("write failed"))
-s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+matching.write_clip = lambda cur, clip: CLIPS.save(clip)
 status, ans, _ = new_place("PP-013", 1, {"version": version(StoredClip(CLIPS, "PP-013"))})
 CLIPS.save = real_clip_save
-s5c.write_clip = lambda cur, clip: CLIPS.save(clip)
+matching.write_clip = lambda cur, clip: CLIPS.save(clip)
 check("3c new place: the place and the clip are written together (the clip fails -> no place, no clip change)",
       status == 503 and PLACES.snapshot() == places_before and CLIPS.snapshot() == clips_before, (status, ans))
 status, ans, _ = new_place("PP-099", 1, {"version": "x"})

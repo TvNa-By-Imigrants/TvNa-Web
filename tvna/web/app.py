@@ -46,13 +46,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 
-import tvna.stages.stage5c_match_places as s5c
-import tvna.stages.stage6_build_final_dataset as s6
 import tvna.photos as tvna_photos
 import tvna.review as tr
+from tvna import dataset, matching
+from tvna.checks import check_place, fields_to_fill, is_maps_link
 from tvna.db.store import FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, FinalDatasetStore, clip_store, place_store
-from tvna.stages.stage4_extract_places import split_transcript
-from tvna.stages.stage5b_validate_clips import check_place, fields_to_fill, is_maps_link
+from tvna.transcript import split_transcript
 from tvna.common import (AREAS_FILE, BASE_DIR, CATEGORIES, CLIP_ID, PLACE_ID, as_list, connect_db,
                          has_maps_code, is_verified, load_areas, load_json, maps_key, match_district, name_key,
                          name_score, norm, text_or_none)
@@ -191,7 +190,7 @@ def preview_clip(server, body, clip_id: str) -> dict:
     clips = [{**c, "fields": [f for f in (c.get("fields") or []) if isinstance(f, dict)]}
              for c in server.clips.all() if not c.get("duplicate_of")]
     places = {e["place_id"]: e for e in server.places.all()}
-    records, warnings, _ = s6.build_records(clips, places, server.areas)
+    records, warnings, _ = dataset.build_records(clips, places, server.areas)
     numbers = {}
     for number, place in enumerate(clip["fields"], 1):
         place_id = real_place_id(place.get("place_id")) if isinstance(place, dict) else None
@@ -364,8 +363,8 @@ def run_match(server, body) -> dict:
     try:
         clips = match_clip_list(server, request)
         try:
-            result = s5c.match_clips(clips, server.places, server.areas, apply=apply)
-        except s5c.MatchError as e:
+            result = matching.match_clips(clips, server.places, server.areas, apply=apply)
+        except matching.MatchError as e:
             raise ApiError(422, "api.as_is", message=str(e)) from None
         return match_response(result)
     finally:
@@ -410,14 +409,14 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
     if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "place_id" not in request:
         raise ApiError(400, "api.bad_place_id_body")
     choice = request["place_id"]
-    if choice != s5c.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
+    if choice != matching.NEW and not (isinstance(choice, str) and PLACE_ID.fullmatch(choice)):
         raise ApiError(400, "api.bad_place_id", value=tr.show(choice))
     n = int(number)
     with tr.clip_lock(clip_id):
         clip = current_clip(server, clip_id, request["version"])
         place = verified_place(clip, n)
         current = place.get("place_id")
-        if choice != s5c.NEW and server.places.get(choice) is None:
+        if choice != matching.NEW and server.places.get(choice) is None:
             raise ApiError(404, "api.as_is", message=tr.text("photo.no_place_db", place_id=tr.show(choice)))
         if current == choice:
             return {"version": request["version"], "place_id": choice, "saved": False}
@@ -462,10 +461,10 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
                 raise ApiError(400, "api.new_place_no_name")
             by_id = {}
             names = [place.get("place_name"), *as_list(place.get("place_name_alt"))]
-            place_id = s5c.new_place_entry(place, by_id)
-            s5c.remember(by_id[place_id], place, names, server.areas)
+            place_id = matching.new_place_entry(place, by_id)
+            matching.remember(by_id[place_id], place, names, server.areas)
             place["place_id"] = place_id
-            s5c.write_all(server.places, [by_id[place_id]], [clip])
+            matching.write_all(server.places, [by_id[place_id]], [clip])
             return {"version": tr.clip_version(clip), "place_id": place_id, "saved": True}
     finally:
         MATCH_LOCK.release()

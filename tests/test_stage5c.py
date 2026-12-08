@@ -19,6 +19,7 @@ import tvna.common as tc  # noqa: E402
 import tvna.stages.stage1_new_clip as s1  # noqa: E402
 import tvna.db.store as db_store  # noqa: E402
 import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="tvna-test-"))
 
@@ -158,7 +159,7 @@ def fake_write_clip(cur, clip):
 def fake_clip_store(connect):
     yield FakeClipStore()
 
-s5c.write_place, s5c.write_clip, s5c.clip_store = fake_write_place, fake_write_clip, fake_clip_store
+matching.write_place, matching.write_clip, s5c.clip_store = fake_write_place, fake_write_clip, fake_clip_store
 s5c.PlaceStore = lambda conn: FakePlaceStore()
 s5c.connect_db = lambda: CONN
 

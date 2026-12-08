@@ -13,11 +13,11 @@ sys.path.insert(0, str(PIPE))
 sys.path.insert(0, str(PIPE / "tests"))
 
 import tvna.web.app as app  # noqa: E402
-import tvna.stages.stage5c_match_places as s5c  # noqa: E402
+from tvna import matching  # noqa: E402
 from fake_stores import FakeClipStore, FakeFinalStore, FakePlaceStore, connect  # noqa: E402
 
 CLIPS, PLACES, FINAL = FakeClipStore(), FakePlaceStore(), FakeFinalStore()
-connect(CLIPS, PLACES, s5c)
+connect(CLIPS, PLACES, matching)
 
 results = []
 

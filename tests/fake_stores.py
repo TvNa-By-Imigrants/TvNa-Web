@@ -162,9 +162,9 @@ class FakeConn:
         return FakeCursor()
 
 
-def connect(clips, places, s5c):
-    """Give both fakes one shared fake connection and make stage 5c's write_place / write_clip write into them,
+def connect(clips, places, matching):
+    """Give both fakes one shared fake connection and make matching's write_place / write_clip write into them,
     so match (apply) and new place can be tested offline, including the one-transaction rule."""
     clips.conn = places.conn = FakeConn(clips, places)
-    s5c.write_place = lambda cur, place: places.save(place)
-    s5c.write_clip = lambda cur, clip: clips.save(clip)
+    matching.write_place = lambda cur, place: places.save(place)
+    matching.write_clip = lambda cur, clip: clips.save(clip)
