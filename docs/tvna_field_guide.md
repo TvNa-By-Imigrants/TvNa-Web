@@ -189,7 +189,7 @@ Stage 6 joins everything. For each `place_id` it finds all clips with that id:
 - `mentions` = one entry per clip: `clip_id`, `creator`, `video_url`, `cover_url`, `speaker_opinion`. A video or cover link that isn't `https://` becomes `null`, with a warning.
 - `category`, `price_range`, `area_description`, `opening_hours`, `menu_items` = **lists of unique values** from all clips.
 - `area` = **one district** (text, or `null`): the district in the place file, else the first one from the clips. If the clips name other districts (e.g. branches), the script warns and keeps the place file's one. One district per branch is for Capstone 2.
-- The script warns when clips disagree on `category`, `price_range` or `opening_hours`. The team checks these.
+- The script warns when clips disagree on `price_range` or `opening_hours`. The team checks these. Several categories are normal, so `category` gives no warning.
 - Only `verified` places with a `place_id` **and at least 1 photo** are published. Others are left out; one that has a `place_id` but isn't `verified`, or has no photo yet, gets a warning. If every verified place still needs a photo, stage 6 stops and keeps the old file.
 - A clip with no `creator` is still listed in `mentions`, but it does not count in `popularity`.
 

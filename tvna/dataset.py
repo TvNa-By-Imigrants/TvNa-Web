@@ -6,7 +6,7 @@ from tvna.common import is_rejected, is_verified, match_districts, norm, text_or
 from tvna.review import photo_problems, photos_of
 
 LIST_FIELDS = ["category", "price_range", "area", "area_description", "opening_hours", "menu_items"]
-CHECK_FIELDS = ["category", "price_range", "opening_hours"]
+CHECK_FIELDS = ["price_range", "opening_hours"]  # not category: a place can have several
 
 
 def add_unique(values, new) -> list:

@@ -4,6 +4,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-08: No "clips disagree" warning for category
+
+**Decision:** stage 6 warns about clips disagreeing only on `price_range` and `opening_hours`, not `category`.
+
+**Why:** `category` is a list since 2026-12-04, so one clip with "restaurant" and "cafe" was reported as a disagreement.
+
 ## 2026-12-08: Shared logic is out of the stage files
 
 **Decision:** logic used by more than one place lives in `tvna/checks.py`, `tvna/transcript.py`, `tvna/matching.py` and `tvna/dataset.py`. A stage file holds only its command (arguments, database, report). Shared code and the review app do not import from `tvna/stages/`; the app still runs stage 6 as a command to publish.

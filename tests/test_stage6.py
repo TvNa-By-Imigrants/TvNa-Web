@@ -375,6 +375,11 @@ check("B4 true / {...} in a list: left out and warned; the number kept as text",
 raw_out = OUT.read_bytes()
 code2, out2 = run()
 check("B5 2nd run: same output and report", code2 == 0 and OUT.read_bytes() == raw_out and out2 == out, out2)
+clip("PP-803", [place(place_id="tvna_p_0001", category=["restaurant", "cafe"])], creator="@third")
+code, out = run()
+r = load(OUT)[0] if OUT.exists() and load(OUT) else {}
+check("B6 several categories (one clip or many) are all kept, with no clips-disagree warning",
+      code == 0 and r.get("category") == ["cafe", "restaurant"] and "disagree on category" not in out, (r, out))
 
 # P. photos (from stage 5d) and each mention's video and cover links
 for f in CLIPS.glob("*.json"):
