@@ -1,6 +1,6 @@
 # TvNa data pipeline
 
-Python 3.12. Turns TikTok videos about Phnom Penh places into `data/results/final_dataset.json`. Details: `README.md`, `docs/decisions.md`, `docs/tvna_field_guide.md`.
+Python 3.12. Turns TikTok videos about Phnom Penh places into the `tvna.final_dataset` table in the dev database. Details: `README.md`, `docs/decisions.md`, `docs/tvna_field_guide.md`.
 
 ## Run
 - `source .venv/bin/activate` first. Keys in `.env` (never commit).

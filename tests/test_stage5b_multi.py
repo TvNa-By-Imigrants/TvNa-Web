@@ -57,11 +57,9 @@ STATIC.mkdir()
 (STATIC / "index.html").write_text("<!doctype html><title>x</title>", encoding="utf-8")
 LOG = io.StringIO()
 sys.stderr = LOG
-DATASET = WORK / "dataset.json"  # the repo's final_dataset.json is never read; "published" comes from the table
-DATASET.write_text("[]", encoding="utf-8")
 FINAL = FakeFinalStore()
 server = app.ReviewServer(0, CLIPS, PLACES, PIPE / "data/reference/areas.json", static_dir=STATIC,
-                          dataset_file=DATASET, final=FINAL)
+                          final=FINAL)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_port}"
 

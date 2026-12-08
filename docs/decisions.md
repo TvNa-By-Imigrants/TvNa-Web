@@ -4,6 +4,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 
 ---
 
+## 2026-12-08: Stage 6 writes only the database
+
+**Decision:** stage 6 (and the Publish button) writes `tvna.final_dataset` only. `data/results/final_dataset.json` is no longer written; `--output` and the review app's `--dataset` are removed. With clip ids stage 6 is a preview and writes nothing. The old file stays in the repo, not updated. `data/gemini_answers/` stays as files.
+
+**Why:** the file was built from the clips, so it did not have the team's Compare box edits and could differ from the table.
+
 ## 2026-12-07: Code moved into the `tvna/` package
 
 **Decision:** all Python code is in `tvna/` (`stages/`, `web/`, `db/`, plus `common.py`, `review.py`, `photos.py`); the page files are in `tvna/web/static/`; helper scripts are in `scripts/`. Commands are now `python -m tvna.stages.<name>`, `python -m tvna.web.app` and `python -m tvna.db.import_dev`, run from the repo root. Older entries use the old file names.

@@ -24,9 +24,7 @@ ENV_FILE = BASE_DIR / ".env"  # API keys, never in git
 DATA_DIR = BASE_DIR / "data"
 TEMPLATES_DIR = BASE_DIR / "templates"
 REFERENCE_DIR = DATA_DIR / "reference"  # fixed lists, set once
-RESULTS_DIR = DATA_DIR / "results"  # made by stage 6
 AREAS_FILE = REFERENCE_DIR / "areas.json"
-FINAL_DATASET_FILE = RESULTS_DIR / "final_dataset.json"
 AUDIO_DIR = DATA_DIR / "audio"
 GEMINI_ANSWERS_DIR = DATA_DIR / "gemini_answers"  # stage 4's places exactly as Gemini gave them, never edited
 

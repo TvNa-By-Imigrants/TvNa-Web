@@ -9,11 +9,11 @@
 
 ## Data pipeline
 
-Turns **TikTok videos about places in Phnom Penh** into `data/results/final_dataset.json`: one record per place, for the TvNa website.
+Turns **TikTok videos about places in Phnom Penh** into the `tvna.final_dataset` table in the dev database: one record per place, for the TvNa website.
 
 **Scope:** TikTok videos only. Places in Phnom Penh only.
 
-> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4, the 5b check, 5c, 5d and 6 now use the dev DB (clip ids; photos are saved on the place there; stage 6 still writes `data/results/final_dataset.json`); the review page reads and saves in the dev DB too (step 10). Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. The real check of 1–4 passed on 2026-12-03; the review page has not had a real write run yet. See `docs/plan-stage-db.md`.
+> **2026-12-03 — clips are moving to the dev database, one stage at a time.** Stages 1–4, the 5b check, 5c, 5d and 6 now use the dev DB (clip ids; photos are saved on the place there; stage 6 writes `tvna.final_dataset`, no file since 2026-12-08); the review page reads and saves in the dev DB too (step 10). Stage 5a (dedupe) was removed: stage 1 already refuses a video that is in the DB. The real check of 1–4 passed on 2026-12-03; the review page has not had a real write run yet. See `docs/plan-stage-db.md`.
 
 **Contents:** [Words you'll see](#words-youll-see) · [The pipeline in one picture](#the-pipeline-in-one-picture) · [How a clip file grows](#how-a-clip-file-grows) · [The status of a place](#the-status-of-a-place) · [The 5 JSON files](#the-5-json-files-templates) · [How `place_id` works](#how-place_id-works) · [Where we are now](#where-we-are-now) · [Setup](#setup-once-per-computer) · [How to run](#how-to-run) · [Test stages 1–6 yourself](#test-stages-16-yourself) · [Stages 1–6](#stage-1-add-videos) · [Team review (5b)](#stage-5b-team-review) · [Photos (5d)](#stage-5d-photos-for-new-places) · [The team's flow](#the-teams-flow) · [Team rules](#team-rules)
 
@@ -58,7 +58,7 @@ Each video is **one clip**. Stage 1 saves it in the dev database; every stage fi
 | **5b. Team review** | **people** | places that are not `verified` yet | fills what is missing, then sets `verification_status` to `verified` or `rejected` |
 | **5c. Match** | script | `verified` places | `fields[].place_id` in the clip; one row per real place in the dev DB |
 | **5d. Photos** | **people** + script (Cloudinary) | new places (0 photos) | 1–5 photos in the place file: `photos: [{url, source, credit, sha256}]` |
-| **6. Final dataset** | script | clips + `data/places/` + `areas.json` | `data/results/final_dataset.json` (only `verified` places with at least 1 photo; with photos, video links and covers) |
+| **6. Final dataset** | script | clips + `data/places/` + `areas.json` | `tvna.final_dataset` table (only `verified` places with at least 1 photo; with photos, video links and covers) |
 
 Stages 2, 3 and 4 cost time and Gemini tokens, so duplicates are stopped **before** them, in stage 1.
 
@@ -134,10 +134,10 @@ Each file type has an empty template in `templates/`. You never copy them by han
 | `tvna_clip_place_template.json` | one object in a clip's `fields` list (one per place in the video) | stage 4 | 5b, 5c, 6 |
 | `tvna_places_template.json` | one file per **real** place, `data/places/<place_id>.json` (names, district, Maps link, `photos`) | stage 5c | stage 6 (the website name) |
 | `tvna_areas_template.json` | `data/reference/areas.json`: the 14 districts (fixed, nobody runs it) | the team, once | stages 4, 5c, 6 check districts against it |
-| `tvna_final_dataset_template.json` | `data/results/final_dataset.json`: one record per place, for the website | stage 6 | the website |
+| `tvna_final_dataset_template.json` | a `tvna.final_dataset` row: one record per place, for the website | stage 6 | the website |
 
 ```
-clip file (one per video) ──5c──► place file (one per real place) ──6──► final_dataset.json (website)
+clip file (one per video) ──5c──► place file (one per real place) ──6──► tvna.final_dataset (website)
    fields[] = places in it            all names of the place                one record per place
                                           ▲
                               areas.json (districts) is checked by 4, 5c, 6
@@ -151,7 +151,7 @@ A **clip** is one video. A **place** is one real shop. Many videos can show the 
 
 ```
 PP-005.json  "Beans Barley", also "Beans Bali"        (@motokhiev.bydm) ─┐
-                                                                          ├─► tvna_p_0001 ─► one record in final_dataset.json
+                                                                          ├─► tvna_p_0001 ─► one row in tvna.final_dataset
 PP-007.json  "Beans Barley", also "Beans and Barley"  (@pengpos)        ─┘                  popularity = 2 creators
 ```
 
@@ -160,7 +160,7 @@ PP-007.json  "Beans Barley", also "Beans and Barley"  (@pengpos)        ─┘  
 **Where it lives:** the same `place_id` is written in 3 files:
 - the clip: `fields[].place_id` (which shop is this place?)
 - its place file, `data/places/<place_id>.json`: the shop itself: website name, all other names (`aliases`), district, Maps link, photos
-- `data/results/final_dataset.json`: one record per `place_id`
+- `tvna.final_dataset`: one record per `place_id`
 
 **Who sets it:** only stage 5c, and only for `verified` places. Gemini never does. You type one only when 5c asks (below).
 
@@ -336,7 +336,7 @@ python -m tvna.stages.stage6_build_final_dataset <clip id>          # 6 (or "Pub
 ```
 
 - Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the photo stays there, under `tvna/places/`). Stages 5b, 5c and 6 cost nothing.
-- Stage 6 builds the published places from the whole DB and writes them to `tvna.final_dataset` (dev DB, one transaction) and to `data/results/final_dataset.json`. With clip ids it writes only the file. Copy the file elsewhere with `--output <file>` if you only want to look.
+- Stage 6 builds the published places from the whole DB and writes them to `tvna.final_dataset` (dev DB, one transaction) No file is written. With clip ids it is only a preview (counts and warnings) and nothing is written.
 
 **After each stage, look in the DB (or on the review page):**
 
@@ -349,7 +349,7 @@ python -m tvna.stages.stage6_build_final_dataset <clip id>          # 6 (or "Pub
 | 5b | `cleaned_by` = your name, `"verified"` |
 | 5c | a new place (`tvna_p_...`); the clip's `place_id` is that id |
 | 5d | the place has `photos`: one entry with a `https://res.cloudinary.com/…` link, your source and credit |
-| 6 | `data/results/final_dataset.json` has one record with your place, its photo, `popularity: 1` |
+| 6 | `tvna.final_dataset` has one row with your place, its photo, `popularity: 1` |
 
 **Then try these:**
 
@@ -382,7 +382,7 @@ TvNa-Web/
 │   ├── audio/                    ← WAVs from stage 2 (not in git)
 │   ├── gemini_answers/           ← Gemini's first answer from stage 4 (never edit)
 │   └── results/
-│       └── final_dataset.json    ← made by 6 (the website reads this)
+│       └── final_dataset.json    ← old export, no longer updated (2026-12-08)
 ├── templates/                    ← empty JSON templates
 ├── docs/                         ← field guide, decisions, database plan, diagrams
 └── tests/                        ← offline checks: python tests/run_all.py
@@ -644,7 +644,7 @@ python -m tvna.stages.stage5d_add_photo tvna_p_0002 --remove 2          # a wron
 
 ## Stage 6: final dataset
 
-**In:** the clips and places in the dev DB + `areas.json` (`python -m tvna.stages.stage6_build_final_dataset [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** one record per place, written to the dev DB table `tvna.final_dataset` (no ids only) and to `data/results/final_dataset.json`:
+**In:** the clips and places in the dev DB + `areas.json` (`python -m tvna.stages.stage6_build_final_dataset [PP-id ...]`, no ids = every clip that is not a `duplicate_of`). **Out:** one record per place, written to the dev DB table `tvna.final_dataset` (no ids only):
 
 - **one name** (`place_name` from the place file); other names never reach the website
 - **one district** in `area` (text, or `null`): the one in the place file, else the first one from the clips. Clips naming other districts → a warning (one district per branch: Capstone 2)
@@ -657,11 +657,12 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 
 **The table `tvna.final_dataset`:** a run with no clip ids writes it in **one transaction**: new places are added from the clips; a place that **already has a row keeps its 8 team fields** (`place_name`, `category`, `price_range`, `area`, `area_description`, `google_maps_url`, `opening_hours`, `menu_items`) and only its `popularity`, `photos` and `mentions` are refreshed from the clips; and places no longer published (or no longer verified) are **deleted**. So once a place is published the table is the master for those 8 fields — a later clip, or a fix in Clean, does not change them (the team shapes them in the Compare box; see `docs/decisions.md`, 2026-12-05). A place whose row did not change keeps its `published_at`, so running twice changes nothing. The row has the same fields as the file, except a mention holds only `clip_id` and `speaker_opinion` (creator, video link and cover are read from `tvna.clips`). If no verified place has a photo yet it stops before touching the table or the file; if no place is verified at all, the table is emptied. With clip ids the build is partial, so only the file is written and the table is not touched. The output ends with `database: N added, N changed, N removed, N unchanged`.
 
-The **file** `data/results/final_dataset.json` is still rebuilt from the clips every run (it is a legacy output, being phased out), so after the first publish it can differ from the table on the 8 kept fields. The table is the source of truth.
 
 **On the review page:** the Publish step shows the preview before you build, and an edit of a published place rebuilds the file on save (see [The team's flow](#the-teams-flow)). The preview is read-only and uses every clip, so its records and warnings match the build.
 
-> **Website team:** since 2026-11-18 the file is at **`data/results/final_dataset.json`** (it was `data/final_dataset.json`). It has **no `place_name_alt`** (since 2026-11-17). Use `place_name`. `area` is **one district as text** (e.g. `"Chamkar Mon"`) or `null`, not a list, in every file (since 2026-11-18). New on 2026-11-28: `photos` (`[{url, source, credit}]`, 1–5, the first is the main one) and, in each mention, `video_url` and `cover_url` (or `null`); a place with no photo yet is not in the file. Fields: `templates/tvna_final_dataset_template.json`.
+> **Website team:** since 2026-12-08 stage 6 writes only the `tvna.final_dataset` table. `data/results/final_dataset.json` is no longer updated. Read the table; a mention there keeps `clip_id` and `speaker_opinion`, so join `tvna.clips` for creator, video link and cover.
+>
+> Earlier changes: since 2026-11-18 the file is at **`data/results/final_dataset.json`** (it was `data/final_dataset.json`). It has **no `place_name_alt`** (since 2026-11-17). Use `place_name`. `area` is **one district as text** (e.g. `"Chamkar Mon"`) or `null`, not a list, in every file (since 2026-11-18). New on 2026-11-28: `photos` (`[{url, source, credit}]`, 1–5, the first is the main one) and, in each mention, `video_url` and `cover_url` (or `null`); a place with no photo yet is not in the file. Fields: `templates/tvna_final_dataset_template.json`.
 
 ---
 
@@ -677,7 +678,7 @@ Everything after stage 4 is done on the review page, one clip at a time, in this
 2. **Clean (5b):** verify, reject or save each place (see [Stage 5b](#stage-5b-team-review)).
 3. **Match (5c):** give each verified place a place id: pick the same place from the place files, or make a **New place**. Say in the team chat before you start; **one person at a time** (see [How `place_id` works](#how-place_id-works)).
 4. **Photo (5d):** add 1 to 5 photos for each new place, with a source and a credit. A verified place with no photo is left out until it gets one.
-5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the whole website dataset and write `data/results/final_dataset.json`. One person at a time, after everyone is done. Safe to run again.
+5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the whole website dataset into `tvna.final_dataset`. One person at a time, after everyone is done. Safe to run again.
 6. **Fix a published place:** turn on **Show done**, open the clip and pick the place. Change the field and click **Save and publish**; the website is rebuilt (up to 3 minutes). Name, district and Maps link also update the place record (the old name is kept as another name). If the rebuild fails, the page says so and offers **Retry publish**; your edit is already saved.
 
 The terminal commands in [How to run](#how-to-run) do the same steps for many clips at once.

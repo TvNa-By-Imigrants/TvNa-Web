@@ -8,7 +8,6 @@ Usage:
 import argparse
 import json
 import sys
-import tempfile
 from pathlib import Path
 
 PIPE = Path(__file__).resolve().parent.parent
@@ -56,9 +55,8 @@ def main():
     # an existing place, so the Match step has a "same place?" suggestion for place 2
     places.save({"place_id": "tvna_p_demo0001", "place_name": "Sample Noodle House 2", "aliases": [],
                  "area": "Chamkar Mon", "google_maps_url": None, "photos": []})
-    dataset = Path(tempfile.mkdtemp(prefix="tvna-demo-")) / "final_dataset.json"
     try:
-        server = app.ReviewServer(args.port, clips, places, app.AREAS_FILE, dataset_file=dataset)
+        server = app.ReviewServer(args.port, clips, places, app.AREAS_FILE)
     except OSError:
         sys.exit(f"Port {args.port} is busy. Try --port {args.port + 1}.")
     print(f"Demo (in memory, nothing is saved): http://127.0.0.1:{server.server_port}/#PP-demo0001\nCtrl-C to stop.",
