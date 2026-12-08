@@ -863,24 +863,35 @@ function photoBody(summary) {
 }
 
 // Called by the photo window when it closes: the clip may now have enough photos to publish.
-async function onPhotosChanged(placeId) {
+async function onPhotosChanged(placeId, count) {
   if (!state.openClip) return;
   const box = compares[placeId];
   if (box && $(`cmp-${placeId}`)) { await compareLoadPhotos(box); return; }   // the Compare box keeps its unsaved edits
   const watch = state.editPhotos;
   state.editPhotos = null;
+  if (!watch || watch.placeId !== placeId) { await showPhotoCount(placeId, count); return; }
   await loadList();
   if (!state.openClip) return;
-  if (watch && watch.placeId === placeId) {
-    // Photos of a published place: a change needs a rebuild of the website (same as Save and publish).
-    const now = (summaryOf(state.openClip)?.places || []).find((p) => p.place_id === placeId);
-    if (now && now.photo_count !== watch.count) {
-      await openClip(state.openClip, true);
-      await publishAfterPhotos();
-      return;
-    }
-  }
+  // Photos of a published place: a change needs a rebuild of the website (same as Save and publish).
+  const now = (summaryOf(state.openClip)?.places || []).find((p) => p.place_id === placeId);
+  const changed = now && now.photo_count !== watch.count;
   await openClip(state.openClip, true);
+  if (changed) await publishAfterPhotos();
+}
+
+// The full list takes seconds, so draw the new count first and redraw only if the server disagrees.
+async function showPhotoCount(placeId, count) {
+  const clipId = state.openClip;
+  if (typeof count === "number") {
+    state.clips.flatMap((c) => c.places || []).filter((p) => p.place_id === placeId)
+      .forEach((p) => { p.photo_count = count; });
+  }
+  state.viewStep = null;
+  renderList();
+  renderDetail();
+  const drawn = JSON.stringify(summaryOf(clipId));
+  await loadList();
+  if (state.openClip === clipId && JSON.stringify(summaryOf(clipId)) !== drawn) renderDetail();
 }
 
 // --- the Publish step (6): build the whole website dataset ---

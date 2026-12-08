@@ -11,7 +11,7 @@ const context = vm.createContext({
   location: { hash: "" }, fetch: () => Promise.reject(new Error("offline")), console,
 });
 const dir = path.join(__dirname, "..", "tvna", "web", "static");
-for (const file of ["common.js", "compare.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
+for (const file of ["common.js", "compare.js", "photo-window.js", "review.js"]) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
 
 const run = (code) => vm.runInContext(code, context);
 const out = {};
@@ -256,8 +256,40 @@ const moves = (c) => same(c, [["go", "PP-z"]]);
   await run("onPhotosChanged('tvna_p_ph')");
   out["compare photos: closing the photo window with a Compare box open reloads only its photos, not the clip"] =
     run("reloaded") === 1 && run("opened") === 0;
-  await run("onPhotosChanged('tvna_p_other')");
-  out["compare photos: any other place still reloads the clip as before"] = run("opened") === 1;
+  // any other place: the new count shows before the slow list answers, and the clip is not reloaded
+  context.photoClip = () => ({ clip_id: "PP-a", places: [P(1, "ready", { place_id: ID, photo_count: 0 })] });
+  context.ID = ID;
+  const closePhotos = async (count, serverCount) => {
+    let answer;
+    context.slowList = () => new Promise((done) => { answer = done; });
+    run("loadList = async () => { await slowList(); state.clips = [photoClip()]; state.clips[0].places[0].photo_count = serverCount; }");
+    context.serverCount = serverCount;
+    run("state.clips = [photoClip()]; rendered = 0; opened = 0");
+    context.closing = run(`onPhotosChanged(ID, ${count})`);
+    const early = { step: run("clipStep(state.clips[0])"), drawn: run("rendered") };
+    answer();
+    await context.closing;
+    return { early, drawn: run("rendered"), opened: run("opened"), step: run("clipStep(state.clips[0])") };
+  };
+  const added = await closePhotos(1, 1);
+  out["photo window closed after adding: Publish step is known and drawn before the list answers"] =
+    added.early.step === "publish" && added.early.drawn === 1;
+  out["photo window closed: the server agrees, so no second redraw and no clip reload"] =
+    added.drawn === 1 && added.opened === 0;
+  const stale = await closePhotos(undefined, 1);
+  out["photo window closed before the photos loaded (no count): the server's answer redraws the step"] =
+    stale.early.step === "photo" && stale.drawn === 2 && stale.step === "publish";
+
+  // the photo window can't be closed while it is working
+  run("closed = 0; onPhotosChanged = async () => { closed += 1; }; photoModalState = { placeId: ID, data: { count: 1 }, files: [], busy: true }");
+  run("closePhotoModal()");
+  out["photo window: Close does nothing while an upload is running"] =
+    run("closed") === 0 && run("photoModalState.placeId === ID && photoModalState.busy") === true;
+  run("photoModalState.busy = false; closePhotoModal()");
+  out["photo window: Close works once the upload is done"] = run("closed") === 1 && run("photoModalState.placeId") === null;
+  run("api = async () => { throw new Error('offline'); }; photoModalState = { placeId: ID, data: null, files: [], busy: true }");
+  await run("loadPhotoModal(ID)");
+  out["photo window: if reloading the photos fails it unlocks, so it can be closed"] = run("photoModalState.busy") === false;
 
   // Photo step: after adding photos the clip stays there until Next
   run("state.photoWait = 'PP-w'");
