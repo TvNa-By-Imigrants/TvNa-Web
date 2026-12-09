@@ -215,7 +215,7 @@ function renderAddPhotoForm(placeId, data) {
   }) : null;
 
   const creditInput = el("input", {
-    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"), required: true
+    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"),
   });
   if ($("p-credit")) creditInput.value = $("p-credit").value;
 
