@@ -560,3 +560,10 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - A photo's `credit` may be `null` (empty box in the Photos window, no `--credit` in stage 5d). Source is still required.
 - Why: the team often can't tell who posted a photo. The database column and the final_dataset template already allowed `null`, so no data shape change.
 - Removed: the credit check in the Photos window, `add_photo`, the web API and `photo_problems` (so an empty credit no longer blocks publishing).
+
+## 2026-12-09: Fewer database round trips in the review page
+- **Why:** the dev database is remote (about 0.3 s per query). A click made 15–20 queries one after another (a save took about 8 s).
+- **Reads:** `DbStore` and `PlaceStore` read a clip or place with its fields, aliases and photos in one query (JSON inside the row), not 2–3. Same data back (checked against the old code on the real DB).
+- **Writes:** a clip or place save sends its statements in one pipeline inside the transaction.
+- **Cache:** the review page keeps the places list and the published rows for 30 s (`CACHE_SECONDS`). Any save through the page clears it first. A teammate's change (or a command run in a terminal) can show up up to 30 s late in the clip list and the Match search. Match, save and publish never use the cache.
+- No data shape change. Not changed yet: Publish still starts its own process; the page still reloads the clip list after a save.

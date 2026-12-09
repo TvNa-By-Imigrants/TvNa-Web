@@ -169,17 +169,14 @@ class DbStore:
         self.conn = conn
 
     def _clips(self, where: str = "", params: tuple = ()) -> list:
+        # the fields come inside the clip row (JSON), so one query = one round trip
         with self.conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(f"SELECT * FROM tvna.clips {where} ORDER BY clip_id", params)
+            cur.execute(
+                "SELECT c.*, COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.position) FROM tvna.clip_fields f "
+                f"WHERE f.clip_id = c.clip_id), '[]') AS field_rows FROM tvna.clips c {where} ORDER BY c.clip_id",
+                params)
             clips = cur.fetchall()
-            if not clips:
-                return []
-            cur.execute("SELECT * FROM tvna.clip_fields WHERE clip_id = ANY(%s) ORDER BY clip_id, position",
-                        ([c["clip_id"] for c in clips],))
-            by_clip = {}
-            for f in cur.fetchall():
-                by_clip.setdefault(f["clip_id"], []).append(f)
-        return [clip_from_rows(c, by_clip.get(c["clip_id"], [])) for c in clips]
+        return [clip_from_rows(c, c["field_rows"]) for c in clips]
 
     def get(self, clip_id: str):
         """The clip dict, or None when there is no such clip."""
@@ -198,7 +195,7 @@ class DbStore:
         return row[0] if row else None
 
     def save(self, clip: dict) -> None:
-        with self.conn.transaction(), self.conn.cursor() as cur:
+        with self.conn.transaction(), self.conn.pipeline(), self.conn.cursor() as cur:
             write_clip(cur, clip)
 
 
@@ -209,21 +206,15 @@ class PlaceStore:
         self.conn = conn
 
     def _places(self, where: str = "", params: tuple = ()) -> list:
+        # aliases and photos come inside the place row (JSON), so one query = one round trip
+        child = ("COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.position) FROM tvna.{table} t "
+                 "WHERE t.place_id = p.place_id), '[]')")
         with self.conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(f"SELECT * FROM tvna.places {where} ORDER BY place_id", params)
+            cur.execute(f"SELECT p.*, {child.format(table='place_aliases')} AS alias_rows, "
+                        f"{child.format(table='photos')} AS photo_rows FROM tvna.places p {where} ORDER BY p.place_id",
+                        params)
             places = cur.fetchall()
-            if not places:
-                return []
-            ids = [p["place_id"] for p in places]
-            children = {}
-            for table in ("place_aliases", "photos"):
-                cur.execute(f"SELECT * FROM tvna.{table} WHERE place_id = ANY(%s) ORDER BY place_id, position", (ids,))
-                grouped = {}
-                for r in cur.fetchall():
-                    grouped.setdefault(r["place_id"], []).append(r)
-                children[table] = grouped
-        return [place_from_rows(p, children["place_aliases"].get(p["place_id"], []),
-                                children["photos"].get(p["place_id"], [])) for p in places]
+        return [place_from_rows(p, p["alias_rows"], p["photo_rows"]) for p in places]
 
     def get(self, place_id: str):
         """The place dict, or None when there is no such place."""
@@ -242,7 +233,7 @@ class PlaceStore:
                 if key in {name_key(n) for n in [p["place_name"], *p["aliases"]]}]
 
     def save(self, place: dict) -> None:
-        with self.conn.transaction(), self.conn.cursor() as cur:
+        with self.conn.transaction(), self.conn.pipeline(), self.conn.cursor() as cur:
             write_place(cur, place)
 
 

@@ -147,6 +147,10 @@ class FakeConn:
         return FakeCursor(self.log, self.one)
 
     @contextlib.contextmanager
+    def pipeline(self):
+        yield
+
+    @contextlib.contextmanager
     def transaction(self):
         self.log.append(("begin",))
         yield

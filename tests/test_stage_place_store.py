@@ -131,13 +131,13 @@ class FakeCursor:
         self.conn.log.append(("executemany", " ".join(sql.split())[:32], list(rows)))
 
     def fetchall(self):
-        table = re.search(r"FROM tvna\.(\w+)", self.last)
-        if not table:
+        if "FROM tvna.places p" not in self.last:
             return []
-        rows = self.conn.tables.get(table.group(1), [])
-        if "WHERE place_id = %s" in self.last and table.group(1) == "places":
+        rows = self.conn.tables["places"]
+        if "WHERE place_id = %s" in self.last:
             rows = [r for r in rows if r["place_id"] == self.conn.log[-1][2][0]]
-        return list(rows)
+        child = lambda table, r: [c for c in self.conn.tables[table] if c["place_id"] == r["place_id"]]
+        return [{**r, "alias_rows": child("place_aliases", r), "photo_rows": child("photos", r)} for r in rows]
 
 
 class FakeConn:
@@ -151,6 +151,10 @@ class FakeConn:
 
     def cursor(self, row_factory=None):
         return FakeCursor(self)
+
+    @contextlib.contextmanager
+    def pipeline(self):
+        yield
 
     @contextlib.contextmanager
     def transaction(self):
