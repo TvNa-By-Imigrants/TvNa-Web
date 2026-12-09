@@ -294,11 +294,13 @@ check("10 6th photo: refused (5 at most), no upload, file unchanged", len(load(p
 p2 = place("tvna_p_0002")
 raw2 = p2.read_bytes()
 for label, source, credit, wanted in [("source not in the list", "google", "Dara", "source must be one of"),
-                                      ('source "Other:" with nothing after', "Other: ", "Dara", "source must be one of"),
-                                      ("no credit", "Google Maps", "  ", "credit is needed"),
-                                      ("credit null", "Google Maps", None, "credit is needed")]:
+                                      ('source "Other:" with nothing after', "Other: ", "Dara", "source must be one of")]:
     err = add_one(BIG, source, credit, "tvna_p_0002")
     check(f"11 {label}: refused, file unchanged", wanted in err and p2.read_bytes() == raw2, err)
+for label, credit in [("credit null", None), ("credit blank", "  ")]:
+    err = add_one(BIG, "Google Maps", credit, "tvna_p_0002")
+    check(f"11 {label}: added with credit null", not err and load(p2)["photos"][-1]["credit"] is None, err)
+    e2 = load(p2); e2["photos"] = []; p2.write_text(json.dumps(e2)); raw2 = p2.read_bytes()
 for bad in ["tvna_p_9999", "../evil", "", None]:
     err = add_one(BIG, place_id=bad)
     check(f"12 place id {bad!r}: no such place, says so", "There is no place" in err and "in the database" in err, err)
@@ -451,15 +453,15 @@ place("tvna_p_0003", place_name="No Photos Key")
 e = load(PLACES / "tvna_p_0003.json"); del e["photos"]; (PLACES / "tvna_p_0003.json").write_text(json.dumps(e))
 place("tvna_p_0004", place_name="Too Many", photos=[dict(good, sha256=str(i) * 64, url=f"https://r/{i}.jpg") for i in range(6)])
 place("tvna_p_0005", place_name="Bad Entries", photos=[dict(good, url="http://insecure/x.jpg"), dict(good, source="google", sha256="2" * 64),
-                                                        dict(good, credit="", sha256="3" * 64), "https://just-a-link.jpg", dict(good)])
+                                                        dict(good, source="", sha256="3" * 64), "https://just-a-link.jpg", dict(good)])
 place("tvna_p_0006", place_name="Not A List", photos="https://x.jpg")
 place("tvna_p_0007", place_name="Null Photos", photos=None)
 place("tvna_p_0009", place_name=None, photos="")
 before = {f: f.read_bytes() for f in PLACES.glob("*.json")}
 code, out = run(checker)
-check("K1 problems: more than 5, http link, bad source, empty credit, not an object, same picture twice, not a list; exit 1",
+check("K1 problems: more than 5, http link, bad source, empty source, not an object, same picture twice, not a list; exit 1",
       code == 1 and "problems (3):" in out and "6 photos: the most is 5" in out and "url must be an https:// link" in out
-      and 'source must be one of' in out and "credit is empty" in out and "must be {\"url\", \"source\", \"credit\"}" in out
+      and 'source must be one of' in out and "must be {\"url\", \"source\", \"credit\"}" in out
       and "photo 5 is the same picture as photo 1" in out and "photos must be a list" in out, out)
 check("K2 need photos: [] / missing / null, with the name and Maps link to find them",
       "need photos (4):" in out and 'tvna_p_0002  "New Noodle Bar"  https://maps.app.goo.gl/x' in out
@@ -484,7 +486,7 @@ check("data/ not touched", {p: p.stat().st_mtime_ns for p in (PIPE / "data").rgl
 check("every message key used exists in tvna/web/static/texts_en.json",
       all(k in tr._texts() for k in ["photo.no_place_db", "photo.changed_db", "cli.next_check_db", "photo.full", "photo.no_file", "photo.too_big", "photo.download_failed",
                                      "photo.web_page", "photo.unreadable", "photo.duplicate",
-                                     "photo.upload_failed", "photo.no_keys", "photo.bad_source", "photo.no_credit",
+                                     "photo.upload_failed", "photo.no_keys", "photo.bad_source",
                                      "photo.bad_number"]))
 
 for server in servers:

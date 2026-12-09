@@ -177,7 +177,7 @@ check("4 POST photo by base64: second photo source is Own photo", res["photos"][
 
 # 5. POST validation checks
 s, res = call("/api/places/tvna_p_0001/photos", {"source": "Google Maps"})
-check("5 POST without credit: 400", s == 400 and "credit" in res["error"].lower())
+check("5 POST without a photo: 400", s == 400)
 
 s, res = call("/api/places/tvna_p_0001/photos", {"credit": "Someone"})
 check("5 POST without url/data: 400", s == 400)

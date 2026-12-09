@@ -555,3 +555,8 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - A named clip adds its mention; other ready clips on the same place do not. Clips already on the place's row are read again so popularity and old mentions stay right. Only the named clips' places are written. Same 8-team-fields rule as before.
 - **Never deletes:** un-publishing (lost photo or `verified`) still happens only in the full run (no ids), run by hand.
 - No data shape change. `FinalDatasetStore.replace(records, prune=True)`: per-clip publish passes `prune=False`.
+
+## 2026-12-09: Photo credit is optional
+- A photo's `credit` may be `null` (empty box in the Photos window, no `--credit` in stage 5d). Source is still required.
+- Why: the team often can't tell who posted a photo. The database column and the final_dataset template already allowed `null`, so no data shape change.
+- Removed: the credit check in the Photos window, `add_photo`, the web API and `photo_problems` (so an empty credit no longer blocks publishing).

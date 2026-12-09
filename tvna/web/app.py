@@ -522,8 +522,6 @@ def add_place_photo(server, body, place_id: str) -> dict:
         raise ApiError(400, "api.bad_body")
     source = request.get("source") or "Google Maps"
     credit = tr.text_or_none(request.get("credit"))
-    if not credit:
-        raise ApiError(400, "api.as_is", message=tr.text("photo.no_credit"))
 
     data = request.get("data")
     url = request.get("url")

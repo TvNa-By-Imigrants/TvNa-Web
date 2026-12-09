@@ -45,8 +45,6 @@ def add_photo(store, place_id: str, image: str, source: str, credit: str) -> dic
         raise PhotoError(text("photo.full", max=MAX_PHOTOS))
     source = check_source(source)
     credit = text_or_none(credit)
-    if not credit:
-        raise PhotoError(text("photo.no_credit"))
     keys = cloudinary_keys()
     if not keys:
         raise PhotoError(text("photo.no_keys"))

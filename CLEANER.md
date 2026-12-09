@@ -94,7 +94,7 @@ Clean ─► Match ─► Photo ─► Publish
 1. **Split the clips.** Say in the team chat which clips you take (use the sidebar filters).
 2. **Clean:** pick a clip, then verify, reject (needs a note) or save each place. Pick your name in **Cleaned by**.
 3. **Match:** give each verified place a place id, or make a **New place**. Tell the team chat first: **one person at a time**.
-4. **Photo:** add 1 to 5 photos for each new place, with a source and a credit.
+4. **Photo:** add 1 to 5 photos for each new place, with a source (credit is optional).
 5. **Publish:** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the website file. One person at a time, after everyone is done.
 6. **Fix a published place:** turn on **Show done**, open the clip, pick the place, change the field and click **Save and publish**. The website is rebuilt on save (up to 3 minutes); name, district and Maps link also update the place (the old name stays as another name). If the rebuild fails, click **Retry publish**; the edit is already saved.
 
@@ -106,7 +106,7 @@ If the page says a clip "changed", a teammate saved it: reload and check before 
 - Districts exactly as in `data/reference/areas.json` ("Boeung Keng Kang", not "Boeng Keng Kang").
 - Only a person verifies a place. Only verified places get a place id and reach the website.
 - The caption's spelling of a name wins over the spoken one.
-- Photos: 1 to 5 per place, photo 1 is the main one, always with source and credit.
+- Photos: 1 to 5 per place, photo 1 is the main one, always with a source; credit is optional.
 - Never edit `data/gemini_answers/`. Never delete clips.
 - Never commit `.env`, videos or audio files. Never share a key.
 - Clips and photos live in the shared database and Cloudinary: **no git step** for your cleaning work.

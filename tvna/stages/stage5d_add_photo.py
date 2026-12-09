@@ -16,7 +16,7 @@ import sys
 import psycopg
 
 from tvna.db.store import place_store
-from tvna.common import connect_db
+from tvna.common import connect_db, text_or_none
 from tvna.photos import add_photo, get_place, move_photo, peek_photo, remove_photo
 from tvna.review import MAX_PHOTOS, PhotoError, photos_of, text
 
@@ -86,7 +86,7 @@ def run(args, store):
             add_photo(store, args.place_id, image, args.source, args.credit)
             count = len(photos_of(get_place(store, args.place_id)))
             print(text("photo.added", place_id=args.place_id, number=count, source=args.source.strip(),
-                       credit=args.credit.strip()))
+                       credit=text_or_none(args.credit)))
         except PhotoError as e:
             failed += 1
             print(text("cli.failed", place_id=args.place_id, image=image, reason=e))

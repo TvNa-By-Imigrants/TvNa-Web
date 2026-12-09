@@ -94,11 +94,6 @@ function onWindowPaste(e) {
 async function uploadPhoto(placeId) {
   if (photoModalState.busy) return;
   const credit = textOrNull($("p-credit") ? $("p-credit").value : "");
-  if (!credit) {
-    alert(t("page.photo_credit_needed"));
-    if ($("p-credit")) $("p-credit").focus();
-    return;
-  }
   const sourceSelect = $("p-source");
   let source = sourceSelect ? sourceSelect.value : "Google Maps";
   if (source === "Other:") {

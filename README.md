@@ -640,7 +640,7 @@ python -m tvna.stages.stage5d_add_photo tvna_p_0002 --remove 2          # a wron
 
 - **A photo** is a file or an **image link** (on Google Maps: open the photo, right-click → *Copy image address*). A web page link is refused and says this.
 - **Each photo is checked:** JPG, PNG, WebP or HEIC; 20 MB at most; not the same picture twice; 5 at most. Then it becomes a 1200 px JPG **without hidden photo data** (no GPS, no camera info), goes to Cloudinary as `tvna/places/<place_id>-<code>`, and is saved as `{url, source, credit, sha256}`. `sha256` is the picture's fingerprint, used to refuse the same picture twice.
-- **`--source`:** `"Google Maps"`, `"Shop's own page"`, `"Own photo"` or `"Other: <where>"`. **`--credit`:** who took or posted it (needed). Google Maps photos belong to the person who posted them, so the source and credit let us find and swap them later.
+- **`--source`:** `"Google Maps"`, `"Shop's own page"`, `"Own photo"` or `"Other: <where>"`. **`--credit`:** who took or posted it (optional). Google Maps photos belong to the person who posted them, so the source and credit let us find and swap them later.
 - Several photos in one command: each is tried, a bad one is said and skipped, the rest are added (exit code 1 if any failed).
 - A place file changed by someone else during an upload is refused: `git pull` and add the photo again.
 - Commit and push the place files right after.
