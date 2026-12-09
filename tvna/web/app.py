@@ -14,7 +14,7 @@ API:
     POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place + its id, written into the clip
     POST /api/match                              {"clip_ids": ["PP-002", ...] | null, "apply": bool} -> match report
                                                  (null or [] = every clip)
-    POST /api/publish                            build the whole dataset (stage 6) in the database -> {ok, output, error}
+    POST /api/publish                            {"clips": ["PP-002", ...]} publish only those clips (stage 6) -> {ok, output, error}
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -66,6 +67,7 @@ MAX_BODY = 64 * 1024
 MAX_PHOTO_BODY = 30 * 1024 * 1024  # up to 20 MB raw photo in base64
 CAPTION_CHARS = 100
 SEARCH_LIMIT = 10
+CACHE_SECONDS = 30  # how long the page keeps the places and published rows before asking the database again
 SEARCH_SCORE = 70  # lower than 5c's "unclear" (75): this box is for a person to look, not to decide
 CONTAINED_MIN = 3
 SECURITY_HEADERS = {
@@ -116,13 +118,13 @@ def real_place_id(value):
 def published_mentions(server) -> set:
     """(place_id, clip_id) pairs already in tvna.final_dataset: a clip's place is published when this clip's mention is
     in the place's row (a new clip on an already-published place still waits for its Publish)."""
-    return server.final.published_mentions()
+    return server.cached("published", server.final.published_mentions)
 
 
 def photo_counts(server) -> dict:
     """place_id -> photo count, for the places in the database (count None when a place's photos are unreadable)."""
     counts = {}
-    for place in server.places.all():
+    for place in server.cached("places", server.places.all):
         place_id = place.get("place_id")
         if isinstance(place_id, str):
             counts[place_id] = tr.photo_problems(place)[0]
@@ -189,7 +191,7 @@ def preview_clip(server, body, clip_id: str) -> dict:
     # A clip file the page can still read may hold a field that is not {...}; stage 6 never sees those, so skip them.
     clips = [{**c, "fields": [f for f in (c.get("fields") or []) if isinstance(f, dict)]}
              for c in server.clips.all() if not c.get("duplicate_of")]
-    places = {e["place_id"]: e for e in server.places.all()}
+    places = {e["place_id"]: e for e in server.cached("places", server.places.all)}
     records, warnings, _ = dataset.build_records(clips, places, server.areas)
     numbers = {}
     for number, place in enumerate(clip["fields"], 1):
@@ -282,7 +284,7 @@ def find_places(server, query) -> dict:
     link = text_or_none((asked.get("maps") or [None])[0])
     link_code = maps_code(link)
     found = []
-    for place in server.places.all():
+    for place in server.cached("places", server.places.all):
         alike = likeness(place, names, link, link_code)
         if alike["why"]:
             count, _ = tr.photo_problems(place)
@@ -376,19 +378,23 @@ STAGE6 = "tvna.stages.stage6_build_final_dataset"
 
 
 def run_publish(server, body) -> dict:
-    """POST /api/publish: build the whole website dataset (stage 6) into tvna.final_dataset, exactly like the command.
-    Safe to run twice; a place with no photo is left out (its clip stays on the list). Returns the build's output."""
+    """POST /api/publish {"clips": ["PP-002", ...]}: publish only those clips into tvna.final_dataset (stage 6 with
+    clip ids): their places are added or refreshed, no other clip is published, nothing is deleted. Safe to run twice;
+    a place with no photo is left out (its clip stays on the list). Returns the build's output."""
     try:
         request = json.loads(body or b"{}")
     except ValueError:
         raise ApiError(400, "api.bad_json") from None
-    if not isinstance(request, dict):
-        raise ApiError(400, "api.bad_body")
+    clips = request.get("clips") if isinstance(request, dict) else None
+    if not isinstance(clips, list) or not clips or not all(isinstance(c, str) for c in clips):
+        raise ApiError(400, "api.bad_publish_body")
+    for clip_id in clips:
+        clip_of(server, clip_id)
     if not PUBLISH_LOCK.acquire(blocking=False):
         raise ApiError(409, "api.publish_busy")
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", STAGE6, "--areas", str(server.areas_file)],
+            [sys.executable, "-m", STAGE6, *clips, "--areas", str(server.areas_file)],
             capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
         return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
                 "error": proc.stderr.strip() or None}
@@ -518,8 +524,6 @@ def add_place_photo(server, body, place_id: str) -> dict:
         raise ApiError(400, "api.bad_body")
     source = request.get("source") or "Google Maps"
     credit = tr.text_or_none(request.get("credit"))
-    if not credit:
-        raise ApiError(400, "api.as_is", message=tr.text("photo.no_credit"))
 
     data = request.get("data")
     url = request.get("url")
@@ -764,8 +768,12 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body(route) if method == "POST" else urlsplit(self.path).query.encode()  # GET: its query
             self.check_from_here(method)
             if route.startswith("/api/"):
-                self.send(200, json.dumps(self.call_api_again(method, route, body), ensure_ascii=False).encode(),
-                          STATIC_TYPES[".json"])
+                try:
+                    data = self.call_api_again(method, route, body)
+                finally:
+                    if method != "GET":
+                        self.server.cache.clear()  # even a failed save may have changed some rows
+                self.send(200, json.dumps(data, ensure_ascii=False).encode(), STATIC_TYPES[".json"])
             elif method != "GET":
                 raise ApiError(405, "api.wrong_method", method=method)
             else:
@@ -855,12 +863,14 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int, clips, places, areas_file: Path, static_dir: Path = STATIC_DIR,
-                 connect=None, final=None):
+                 connect=None, final=None, cache_seconds: float = 0):
         self.clips = clips      # DbStore
         self.places = places    # PlaceStore
         self._final = final     # FinalDatasetStore for tests; None -> built on the live place connection
         self.connect = connect  # opens a new database connection when the old one dies (None: no reconnect)
         self.reconnect_lock = threading.Lock()
+        self.cache_seconds = cache_seconds  # 0 = always read the database (tests); run() passes CACHE_SECONDS
+        self.cache = {}         # name -> (time, value): places and published rows, read often and changed rarely
         self.static_dir = Path(static_dir).resolve()
         self.areas_file = Path(areas_file).resolve()
         self.areas = load_areas(areas_file)
@@ -871,6 +881,16 @@ class ReviewServer(ThreadingHTTPServer):
         """The published rows (tvna.final_dataset). Built on the place store's live connection, so a reconnect
         reaches it too; a test can pass its own store to ReviewServer(final=...)."""
         return self._final if self._final is not None else FinalDatasetStore(self.places.conn)
+
+    def cached(self, name: str, read):
+        """read() at most once per cache_seconds. Any save through this page clears it (Handler.answer), so only
+        a teammate's change can show up late."""
+        found = self.cache.get(name)
+        if found and time.monotonic() - found[0] < self.cache_seconds:
+            return found[1]
+        value = read()
+        self.cache[name] = (time.monotonic(), value)
+        return value
 
     def reconnect(self, dead) -> None:
         """Replace the connection that just failed, so the next request works. Two requests failing together
@@ -916,7 +936,7 @@ def main():
 
 def run(args, clips, places, connect=None):
     try:
-        server = ReviewServer(args.port, clips, places, args.areas, connect=connect)
+        server = ReviewServer(args.port, clips, places, args.areas, connect=connect, cache_seconds=CACHE_SECONDS)
     except OSError:
         sys.exit(tr.text("app.port_busy", port=args.port, other=args.port + 1))
     print(tr.text("app.started", url=f"http://{HOST}:{server.server_port}/"), flush=True)

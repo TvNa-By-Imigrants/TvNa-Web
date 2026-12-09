@@ -150,8 +150,6 @@ def photo_problems(place: dict) -> Tuple[Optional[int], List[str]]:
         if not source_ok(photo.get("source")):
             problems.append(text("check.bad_source", number=number, sources=", ".join(SOURCES),
                                  value=show(photo.get("source"))))
-        if not text_or_none(photo.get("credit")):
-            problems.append(text("check.no_credit", number=number))
         same = photo.get("sha256") or url
         if isinstance(same, str) and same in seen:
             problems.append(text("check.same_photo", number=number, other=seen[same]))

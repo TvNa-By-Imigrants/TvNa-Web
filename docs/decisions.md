@@ -548,3 +548,22 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - Why: the Share link changes every time and hides the code behind a redirect. Comparing the code is the one reliable "same place?" test; names differ between videos.
 - The Match page search compares the code and never opens a link (no internet). Stage 5c's `maps_key` still follows short links for old data.
 - Old places with short links now show a problem until someone pastes the full link.
+
+## 2026-12-09: Publish only the clips the team picks
+- **Bug:** a cleaner finished some clips, clicked Publish, and every ready clip went to the website (Publish ran stage 6 with no ids = whole DB).
+- **Decision:** `stage6 PP-id ...` (and `POST /api/publish {"clips": [...]}`, now required) publishes **only those clips**. The Publish button and "Save and publish" send the open clip only. Before, clip ids made a preview that wrote nothing.
+- A named clip adds its mention; other ready clips on the same place do not. Clips already on the place's row are read again so popularity and old mentions stay right. Only the named clips' places are written. Same 8-team-fields rule as before.
+- **Never deletes:** un-publishing (lost photo or `verified`) still happens only in the full run (no ids), run by hand.
+- No data shape change. `FinalDatasetStore.replace(records, prune=True)`: per-clip publish passes `prune=False`.
+
+## 2026-12-09: Photo credit is optional
+- A photo's `credit` may be `null` (empty box in the Photos window, no `--credit` in stage 5d). Source is still required.
+- Why: the team often can't tell who posted a photo. The database column and the final_dataset template already allowed `null`, so no data shape change.
+- Removed: the credit check in the Photos window, `add_photo`, the web API and `photo_problems` (so an empty credit no longer blocks publishing).
+
+## 2026-12-09: Fewer database round trips in the review page
+- **Why:** the dev database is remote (about 0.3 s per query). A click made 15–20 queries one after another (a save took about 8 s).
+- **Reads:** `DbStore` and `PlaceStore` read a clip or place with its fields, aliases and photos in one query (JSON inside the row), not 2–3. Same data back (checked against the old code on the real DB).
+- **Writes:** a clip or place save sends its statements in one pipeline inside the transaction.
+- **Cache:** the review page keeps the places list and the published rows for 30 s (`CACHE_SECONDS`). Any save through the page clears it first. A teammate's change (or a command run in a terminal) can show up up to 30 s late in the clip list and the Match search. Match, save and publish never use the cache.
+- No data shape change. Not changed yet: Publish still starts its own process; the page still reloads the clip list after a save.

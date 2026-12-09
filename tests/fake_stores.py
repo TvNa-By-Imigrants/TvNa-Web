@@ -51,11 +51,13 @@ class FakeFinalStore:
     def __init__(self):
         self.rows, self.published_at, self.runs, self.error = {}, {}, 0, None
 
-    def replace(self, records):
+    def replace(self, records, prune=True):
         if self.error:
             raise self.error
         self.runs += 1
         to_write, to_delete, unchanged = plan_changes(self.rows, records)
+        if not prune:
+            to_delete = []
         added = sum(1 for row in to_write if row[0] not in self.rows)
         for row in to_write:
             self.rows[row[0]] = copy.deepcopy(row)

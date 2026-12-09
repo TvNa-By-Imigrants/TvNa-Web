@@ -307,7 +307,7 @@ python -m tvna.stages.stage5b_validate_clips                           # 5b. che
 python -m tvna.stages.stage5c_match_places PP-005 PP-006               # 5c. clip ids from the dev DB (no ids = every clip), one person at a time
 python -m tvna.stages.stage5d_check_photos                             # 5d. which new places need photos (changes nothing)
 python -m tvna.stages.stage5d_add_photo tvna_p_0002 front.jpg inside.jpg --source "Google Maps" --credit "Dara S."   # 5d.
-python -m tvna.stages.stage6_build_final_dataset                       # 6. clip ids from the dev DB (no ids = every clip)
+python -m tvna.stages.stage6_build_final_dataset PP-005 PP-006            # 6. publish only these clips (no ids = every clip + cleanup)
 ```
 
 - Every command prints the next one. Copy it.
@@ -350,7 +350,7 @@ python -m tvna.stages.stage6_build_final_dataset <clip id>          # 6 (or "Pub
 ```
 
 - Stages 2–4 really call TikTok and Gemini (a few free-tier calls per video). Stage 5d really uploads to the team's Cloudinary (free plan; the photo stays there, under `tvna/places/`). Stages 5b, 5c and 6 cost nothing.
-- Stage 6 builds the published places from the whole DB and writes them to `tvna.final_dataset` (dev DB, one transaction) No file is written. With clip ids it is only a preview (counts and warnings) and nothing is written.
+- Stage 6 builds the published places from the whole DB and writes them to `tvna.final_dataset` (dev DB, one transaction) No file is written. With clip ids it publishes only those clips and deletes nothing (see Stage 6).
 
 **After each stage, look in the DB (or on the review page):**
 
@@ -640,7 +640,7 @@ python -m tvna.stages.stage5d_add_photo tvna_p_0002 --remove 2          # a wron
 
 - **A photo** is a file or an **image link** (on Google Maps: open the photo, right-click → *Copy image address*). A web page link is refused and says this.
 - **Each photo is checked:** JPG, PNG, WebP or HEIC; 20 MB at most; not the same picture twice; 5 at most. Then it becomes a 1200 px JPG **without hidden photo data** (no GPS, no camera info), goes to Cloudinary as `tvna/places/<place_id>-<code>`, and is saved as `{url, source, credit, sha256}`. `sha256` is the picture's fingerprint, used to refuse the same picture twice.
-- **`--source`:** `"Google Maps"`, `"Shop's own page"`, `"Own photo"` or `"Other: <where>"`. **`--credit`:** who took or posted it (needed). Google Maps photos belong to the person who posted them, so the source and credit let us find and swap them later.
+- **`--source`:** `"Google Maps"`, `"Shop's own page"`, `"Own photo"` or `"Other: <where>"`. **`--credit`:** who took or posted it (optional). Google Maps photos belong to the person who posted them, so the source and credit let us find and swap them later.
 - Several photos in one command: each is tried, a bad one is said and skipped, the rest are added (exit code 1 if any failed).
 - A place file changed by someone else during an upload is refused: `git pull` and add the photo again.
 - Commit and push the place files right after.
@@ -676,7 +676,9 @@ Only `verified` places with a `place_id` **and at least 1 photo** are published 
 **The table `tvna.final_dataset`:** a run with no clip ids writes it in **one transaction**: new places are added from the clips; a place that **already has a row keeps its 8 team fields** (`place_name`, `category`, `price_range`, `area`, `area_description`, `google_maps_url`, `opening_hours`, `menu_items`) and only its `popularity`, `photos` and `mentions` are refreshed from the clips; and places no longer published (or no longer verified) are **deleted**. So once a place is published the table is the master for those 8 fields — a later clip, or a fix in Clean, does not change them (the team shapes them in the Compare box; see `docs/decisions.md`, 2026-12-05). A place whose row did not change keeps its `published_at`, so running twice changes nothing. The row has the same fields as the file, except a mention holds only `clip_id` and `speaker_opinion` (creator, video link and cover are read from `tvna.clips`). If no verified place has a photo yet it stops before touching the table or the file; if no place is verified at all, the table is emptied. With clip ids the build is partial, so only the file is written and the table is not touched. The output ends with `database: N added, N changed, N removed, N unchanged`.
 
 
-**On the review page:** the Publish step shows the preview before you build, and an edit of a published place rebuilds the file on save (see [The team's flow](#the-teams-flow)). The preview is read-only and uses every clip, so its records and warnings match the build.
+**Publish only some clips:** `stage6 PP-id PP-id` (and the Publish button, which sends the open clip) publishes **only those clips**. Their places are added or refreshed; **only those clips** become new mentions (a ready clip you did not name stays unpublished); mentions already in a row stay, and `popularity` is counted from them all. **Nothing is deleted**: a place that lost its photo or its `verified` status stays on the website until someone runs stage 6 with no ids (the full run, which also removes). If a named clip's place has no photo, nothing is written and the 5d command is shown. The output ends with the same `database:` line.
+
+**On the review page:** the Publish step shows the preview before you build, and an edit of a published place publishes that clip again on save (see [The team's flow](#the-teams-flow)). The preview is read-only and uses every clip, so its records and warnings match the build.
 
 > **Website team:** since 2026-12-08 stage 6 writes only the `tvna.final_dataset` table. `data/results/final_dataset.json` is no longer updated. Read the table; a mention there keeps `clip_id` and `speaker_opinion`, so join `tvna.clips` for creator, video link and cover.
 >
@@ -696,7 +698,7 @@ Everything after stage 4 is done on the review page, one clip at a time, in this
 2. **Clean (5b):** verify, reject or save each place (see [Stage 5b](#stage-5b-team-review)).
 3. **Match (5c):** give each verified place a place id: pick the same place from the place files, or make a **New place**. Say in the team chat before you start; **one person at a time** (see [How `place_id` works](#how-place_id-works)).
 4. **Photo (5d):** add 1 to 5 photos for each new place, with a source and a credit. A verified place with no photo is left out until it gets one.
-5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then build the whole website dataset into `tvna.final_dataset`. One person at a time, after everyone is done. Safe to run again.
+5. **Publish (6):** check the preview cards (each place as the website will show it; **Edit** sends one back to Clean), then click Publish: it publishes **only the open clip** into `tvna.final_dataset`. A clip you did not open is never published. Safe to run again.
 6. **Fix a published place:** turn on **Show done**, open the clip and pick the place. Change the field and click **Save and publish**; the website is rebuilt (up to 3 minutes). Name, district and Maps link also update the place record (the old name is kept as another name). If the rebuild fails, the page says so and offers **Retry publish**; your edit is already saved.
 
 The terminal commands in [How to run](#how-to-run) do the same steps for many clips at once.

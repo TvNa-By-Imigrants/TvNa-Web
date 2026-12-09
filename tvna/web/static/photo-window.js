@@ -94,11 +94,6 @@ function onWindowPaste(e) {
 async function uploadPhoto(placeId) {
   if (photoModalState.busy) return;
   const credit = textOrNull($("p-credit") ? $("p-credit").value : "");
-  if (!credit) {
-    alert(t("page.photo_credit_needed"));
-    if ($("p-credit")) $("p-credit").focus();
-    return;
-  }
   const sourceSelect = $("p-source");
   let source = sourceSelect ? sourceSelect.value : "Google Maps";
   if (source === "Other:") {
@@ -215,7 +210,7 @@ function renderAddPhotoForm(placeId, data) {
   }) : null;
 
   const creditInput = el("input", {
-    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"), required: true
+    type: "text", id: "p-credit", placeholder: t("page.photo_credit_placeholder"),
   });
   if ($("p-credit")) creditInput.value = $("p-credit").value;
 
