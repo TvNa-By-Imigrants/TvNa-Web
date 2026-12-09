@@ -630,10 +630,10 @@ function editMessage(text, kind = "", retry = false) {
     ...(retry ? [el("button", { type: "button", class: "small", text: t("page.retry_publish"), onclick: retryPublish })] : []));
 }
 
-// The build can take up to 180 s; a 409 "busy" or a slow build is shown with a Retry button.
+// Publishes only the open clip. The build can take up to 180 s; a 409 "busy" or a slow build is shown with a Retry button.
 async function publishSaved() {
   try {
-    const answer = await api("/api/publish", {});
+    const answer = await api("/api/publish", { clips: [state.openClip] });
     if (!answer.ok) {
       editMessage(t("page.publish_not_rebuilt", { reason: answer.error || "" }), "error", true);
       return false;
@@ -973,7 +973,7 @@ async function doPublish() {
   if ($("b-publish")) $("b-publish").disabled = true;
   publishMessage(t("page.publishing"));
   try {
-    const answer = await api("/api/publish", {});
+    const answer = await api("/api/publish", { clips: [clipId] });
     if (!answer.ok) {
       publishMessage(t("page.publish_failed", { reason: answer.error || "" }), "error");
       state.busy = false;

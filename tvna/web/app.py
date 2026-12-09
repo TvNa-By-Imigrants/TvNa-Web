@@ -14,7 +14,7 @@ API:
     POST /api/clips/PP-002/places/1/new-place    {"version": "..."} -> a new place + its id, written into the clip
     POST /api/match                              {"clip_ids": ["PP-002", ...] | null, "apply": bool} -> match report
                                                  (null or [] = every clip)
-    POST /api/publish                            build the whole dataset (stage 6) in the database -> {ok, output, error}
+    POST /api/publish                            {"clips": ["PP-002", ...]} publish only those clips (stage 6) -> {ok, output, error}
     GET  /api/places/tvna_p_0001/photos          place photos, problems and count
     POST /api/places/tvna_p_0001/photos          {"url" | "data", "source", "credit"} -> new photo entry
     POST /api/places/tvna_p_0001/photos/1/remove remove photo 1
@@ -376,19 +376,23 @@ STAGE6 = "tvna.stages.stage6_build_final_dataset"
 
 
 def run_publish(server, body) -> dict:
-    """POST /api/publish: build the whole website dataset (stage 6) into tvna.final_dataset, exactly like the command.
-    Safe to run twice; a place with no photo is left out (its clip stays on the list). Returns the build's output."""
+    """POST /api/publish {"clips": ["PP-002", ...]}: publish only those clips into tvna.final_dataset (stage 6 with
+    clip ids): their places are added or refreshed, no other clip is published, nothing is deleted. Safe to run twice;
+    a place with no photo is left out (its clip stays on the list). Returns the build's output."""
     try:
         request = json.loads(body or b"{}")
     except ValueError:
         raise ApiError(400, "api.bad_json") from None
-    if not isinstance(request, dict):
-        raise ApiError(400, "api.bad_body")
+    clips = request.get("clips") if isinstance(request, dict) else None
+    if not isinstance(clips, list) or not clips or not all(isinstance(c, str) for c in clips):
+        raise ApiError(400, "api.bad_publish_body")
+    for clip_id in clips:
+        clip_of(server, clip_id)
     if not PUBLISH_LOCK.acquire(blocking=False):
         raise ApiError(409, "api.publish_busy")
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", STAGE6, "--areas", str(server.areas_file)],
+            [sys.executable, "-m", STAGE6, *clips, "--areas", str(server.areas_file)],
             capture_output=True, text=True, timeout=180, cwd=str(BASE_DIR))
         return {"ok": proc.returncode == 0, "output": proc.stdout.strip(),
                 "error": proc.stderr.strip() or None}

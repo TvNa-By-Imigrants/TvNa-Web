@@ -302,14 +302,16 @@ class FinalDatasetStore:
     def __init__(self, conn):
         self.conn = conn
 
-    def replace(self, records: list) -> dict:
+    def replace(self, records: list, prune: bool = True) -> dict:
         """Make the table match the stage 6 records: add new places, refresh an existing row's popularity/photos/
         mentions while keeping its 8 team fields (published_at moves only for rows written), delete places no longer
-        published. Returns the counts."""
+        published (only when prune; a per-clip publish deletes nothing). Returns the counts."""
         with self.conn.transaction(), self.conn.cursor() as cur:
             cur.execute(f"SELECT {', '.join(FINAL_COLUMNS)} FROM tvna.final_dataset")
             existing = {row[0]: tuple(row) for row in cur.fetchall()}
             to_write, to_delete, unchanged = plan_changes(existing, records)
+            if not prune:
+                to_delete = []
             for row in to_write:
                 cur.execute(FINAL_SQL, (*row[:10], Jsonb(row[10]), Jsonb(row[11])))
             if to_delete:

@@ -96,14 +96,15 @@ s6.FinalDatasetStore = lambda conn: FINAL
 
 real_build = s6.build
 
-def build_and_keep(clips, places, areas, final_store=None):
+def build_and_keep(clips, places, areas, final_store=None, only=None):
     """Stage 6 writes no file; keep what a successful run built in OUT, so the checks can read the records."""
-    real_build(clips, places, areas, final_store)
+    real_build(clips, places, areas, final_store, only)
     write(OUT, s6.build_records(clips, places, areas)[0])
 
 s6.build = build_and_keep
 
-def run(*ids, ids_given=True):
+def run(*ids, ids_given=True, db_line=False):
+    """Run stage 6. With clip ids the table is written too; its count line (it differs on a 2nd run) is cut unless db_line."""
     ids = ids or ([p.stem for p in sorted(CLIPS.glob("*.json"))] if ids_given else [])
     sys.argv = ["stage6_build_final_dataset.py", *ids]
     out, code = io.StringIO(), 0
@@ -119,7 +120,10 @@ def run(*ids, ids_given=True):
         except Exception:
             code = "crashed"
             out.write(traceback.format_exc())
-    return code, out.getvalue()
+    text = out.getvalue()
+    if ids_given and not db_line:
+        text = "".join(l for l in text.splitlines(True) if not l.startswith("database:"))
+    return code, text
 
 write_places([
     {"place_id": "tvna_p_0001", "place_name": "Tea Kingdom", "aliases": ["Tea Kingdom", "ធីឃីងដម"],
@@ -483,6 +487,7 @@ for bad in ("PP-9999", "PP-951.json", "data/clips/PP-951.json", ""):
     check(f"C2 bad clip id {bad!r}: stops before building, names it, file not changed",
           code == 1 and bad in out and "Nothing changed" in out and "Traceback" not in out
           and OUT.read_bytes() == raw_out, out)
+FINAL.rows.clear(), FINAL.published_at.clear()   # the clip-id runs above wrote rows
 code, out = run(ids_given=False)
 check("C3 no ids = every clip in the database", code == 0 and f"from {len(list(CLIPS.glob('*.json')))} clips" in out, out)
 raw_all = OUT.read_bytes()
@@ -604,12 +609,14 @@ check("F7 refresh fields updated: popularity rises, only that published_at moves
 code, out = full_run()
 check("F8 run again after the refresh: nothing more changes", "0 added, 0 changed, 0 removed, 3 unchanged" in out, out)
 
-# clip ids given: partial build, so the table is left alone
+# clip ids given: only those clips are published; other places, other clips and old rows stay, nothing is deleted
 before, stamps = copy.deepcopy(FINAL.rows), dict(FINAL.published_at)
-code, out = run("PP-971")
-check("F9 clip ids given: only a preview, the table is not touched",
-      code == 0 and FINAL.rows == before and FINAL.published_at == stamps and len(load(OUT)) == 1
-      and "database: not written" in out, out)
+code, out = run("PP-971", db_line=True)
+check("F9 clip ids given: those clips' places are written, the rest of the table is not touched, nothing removed",
+      code == 0 and "0 removed" in out and {k: v for k, v in FINAL.rows.items() if k not in ("tvna_p_0001",)}
+      == {k: v for k, v in before.items() if k not in ("tvna_p_0001",)}, (out, sorted(FINAL.rows)))
+code, out = run("PP-971", db_line=True)
+check("F9b the same clip again: nothing changes", code == 0 and "0 added, 0 changed, 0 removed" in out, out)
 
 # a database error while writing: table and file untouched
 file_before = OUT.read_bytes()
@@ -637,6 +644,46 @@ check("F12 empty build (no clip names a verified place): the table is cleared, t
       and "0 added, 0 changed, 3 removed, 0 unchanged" in out, out)
 code, out = full_run()
 check("F13 empty build again: nothing changes", code == 0 and "0 added, 0 changed, 0 removed, 0 unchanged" in out, out)
+
+# G. per-clip publish: only the named clips are published
+def mention_ids(place_id):
+    return [m["clip_id"] for m in FINAL.rows[place_id][-1]]
+
+FINAL.rows.clear(), FINAL.published_at.clear()
+f_places()
+clear_clips()
+clip("PP-981", [place(place_id="tvna_p_0001")], creator="@a")
+clip("PP-982", [place(place_id="tvna_p_0001")], creator="@b")
+clip("PP-983", [place(place_id="tvna_p_0002", place_name="Brown Coffee")], creator="@c")
+code, out = run("PP-981", db_line=True)
+check("G1 one clip named: its place gets a row with only that clip; the other clips are not published",
+      code == 0 and sorted(FINAL.rows) == ["tvna_p_0001"] and mention_ids("tvna_p_0001") == ["PP-981"]
+      and FINAL.rows["tvna_p_0001"][4] == 1 and "1 added" in out, (out, FINAL.rows))
+code, out = run("PP-982", db_line=True)
+check("G2 a second clip on the same place is added; the first mention stays, popularity counts both creators",
+      code == 0 and mention_ids("tvna_p_0001") == ["PP-981", "PP-982"] and FINAL.rows["tvna_p_0001"][4] == 2
+      and "0 added, 1 changed, 0 removed" in out, (out, FINAL.rows))
+stamps = dict(FINAL.published_at)
+code, out = run("PP-983", db_line=True)
+check("G3 a clip on another place: only that row is added, the first row is not touched",
+      code == 0 and sorted(FINAL.rows) == ["tvna_p_0001", "tvna_p_0002"] and mention_ids("tvna_p_0002") == ["PP-983"]
+      and FINAL.published_at["tvna_p_0001"] == stamps["tvna_p_0001"], (out, FINAL.rows))
+clip("PP-984", [place(place_id="tvna_p_0001")], creator="@d")
+before, stamps = copy.deepcopy(FINAL.rows), dict(FINAL.published_at)
+code, out = run("PP-983", db_line=True)
+check("G4 a ready clip that is not named (PP-984) is not published, nothing changes",
+      code == 0 and FINAL.rows == before and FINAL.published_at == stamps and "0 added, 0 changed, 0 removed" in out, out)
+for status in ("pending", None, "", MISSING):
+    clip("PP-981", [place(place_id="tvna_p_0001", verification_status=status)], creator="@a")
+    code, out = run("PP-983", db_line=True)
+    check(f"G5 clip no longer verified ({status!r}), another clip published: nothing is deleted",
+          code == 0 and sorted(FINAL.rows) == ["tvna_p_0001", "tvna_p_0002"] and "0 removed" in out, out)
+code, out = run("PP-981", "PP-nope", db_line=True)
+check("G6 a bad clip id: stops, table not changed", code == 1 and "Nothing changed" in out and FINAL.rows == before, out)
+write_places([load(f) | {"photos": []} for f in sorted(PLACES.glob("*.json"))])
+code, out = run("PP-984", db_line=True)
+check("G7 the named clip's place has no photo: stops with the photo warning, table not changed",
+      code == 1 and "Nothing to publish" in out and FINAL.rows == before, out)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 shutil.rmtree(WORK, ignore_errors=True)

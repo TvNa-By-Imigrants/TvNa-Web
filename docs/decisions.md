@@ -548,3 +548,10 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - Why: the Share link changes every time and hides the code behind a redirect. Comparing the code is the one reliable "same place?" test; names differ between videos.
 - The Match page search compares the code and never opens a link (no internet). Stage 5c's `maps_key` still follows short links for old data.
 - Old places with short links now show a problem until someone pastes the full link.
+
+## 2026-12-09: Publish only the clips the team picks
+- **Bug:** a cleaner finished some clips, clicked Publish, and every ready clip went to the website (Publish ran stage 6 with no ids = whole DB).
+- **Decision:** `stage6 PP-id ...` (and `POST /api/publish {"clips": [...]}`, now required) publishes **only those clips**. The Publish button and "Save and publish" send the open clip only. Before, clip ids made a preview that wrote nothing.
+- A named clip adds its mention; other ready clips on the same place do not. Clips already on the place's row are read again so popularity and old mentions stay right. Only the named clips' places are written. Same 8-team-fields rule as before.
+- **Never deletes:** un-publishing (lost photo or `verified`) still happens only in the full run (no ids), run by hand.
+- No data shape change. `FinalDatasetStore.replace(records, prune=True)`: per-clip publish passes `prune=False`.

@@ -444,7 +444,7 @@ check("3c new place on no such clip: 404", status == 404, (status, ans))
 status, ans, _ = call("/api/clips/PP-012/places/1/new-place", None, method="GET")
 check("3c GET new-place: 405", status == 405, (status, ans))
 
-# 3d. publish (stage 6): stage 6 is called with no clip paths and no --places-dir (the real run would open the dev DB)
+# 3d. publish (stage 6): stage 6 is called with the named clip ids and --areas (the real run would open the dev DB)
 CALLS = []
 def fake_run(argv, **kw):
     CALLS.append(argv)
@@ -453,26 +453,34 @@ def fake_run(argv, **kw):
     return subprocess.CompletedProcess(argv, FAKE["code"], stdout="Built 1 places from 1 clips\n", stderr=FAKE["err"])
 FAKE = {"code": 0, "err": "", "timeout": False}
 real_run, app.subprocess.run = app.subprocess.run, fake_run
-status, ans, _ = call("/api/publish", {})
+status, ans, _ = call("/api/publish", {"clips": ["PP-011"]})
 argv = CALLS[0] if CALLS else []
 check("3d publish: 200, ok, the build's output", status == 200 and ans == {"ok": True, "output": "Built 1 places from 1 clips",
       "error": None}, (status, ans))
 check("3d publish calls stage 6 as a module", argv[1:3] == ["-m", app.STAGE6], argv)
-check("3d publish calls stage 6 with only --areas (no clip paths, no output file)",
-      [a for a in argv[3:] if a.startswith("--")] == ["--areas"] and len(argv) == 5
-      and argv[4].endswith("areas.json"), argv)
+check("3d publish calls stage 6 with the clip id and --areas (no output file)",
+      argv[3] == "PP-011" and [a for a in argv[3:] if a.startswith("--")] == ["--areas"] and len(argv) == 6
+      and argv[5].endswith("areas.json"), argv)
 FAKE.update(code=1, err="No places in the database.")
-status, ans, _ = call("/api/publish", {})
+status, ans, _ = call("/api/publish", {"clips": ["PP-011"]})
 check("3d publish that fails: 200, ok false, the error text", status == 200 and ans["ok"] is False
       and ans["error"] == "No places in the database.", (status, ans))
 FAKE["timeout"] = True
-status, ans, _ = call("/api/publish", {})
+status, ans, _ = call("/api/publish", {"clips": ["PP-011"]})
 check("3d publish too slow: 504", status == 504, (status, ans))
 app.subprocess.run = real_run
 status, ans, _ = call("/api/publish", {"x": 1}, method="GET")
 check("3d GET /api/publish: 405", status == 405, (status, ans))
 status, ans, _ = call("/api/publish", raw=b"[1]")
 check("3d publish with a body that is not {...}: 400", status == 400, (status, ans))
+n_calls = len(CALLS)
+for label, bad in (("no clips key", {}), ("empty list", {"clips": []}), ("null", {"clips": None}), ("not a list", {"clips": "PP-011"}),
+                   ("not text", {"clips": [5]})):
+    status, ans, _ = call("/api/publish", bad)
+    check(f"3d publish with {label}: 400, stage 6 not run", status == 400 and len(CALLS) == n_calls, (status, ans))
+for label, bad in (("a clip that does not exist", "PP-999"), ("an empty clip id", ""), ("a bad clip id", "x/../y")):
+    status, ans, _ = call("/api/publish", {"clips": ["PP-011", bad]})
+    check(f"3d publish naming {label}: 404, stage 6 not run", status == 404 and len(CALLS) == n_calls, (status, ans))
 
 # 3e. preview (Step 2): the records stage 6 would build for one clip, read-only
 rows_before = copy.deepcopy(FINAL.rows)
