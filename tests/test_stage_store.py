@@ -168,6 +168,22 @@ conn = FakeConn()
 s.DbStore(conn).save(fresh)
 check("E3 save: a clip with no fields deletes every old field row and inserts none",
       [e[0] for e in conn.log] == ["begin", "execute", "execute", "commit"] and conn.log[2][2] == ("PP-new", 0), conn.log)
+conn = FakeConn()
+try:
+    s.DbStore(conn).save(s.PartialClip(clip))
+    refused = False
+except ValueError:
+    refused = True
+check("E7 a clip read without some columns (PartialClip) is never saved: refused, nothing written",
+      refused and [e[0] for e in conn.log] == ["begin"], conn.log)  # the transaction opens, nothing is written
+conn = FakeConn()
+s.DbStore(conn).all_small()
+s.DbStore(conn).all_for_build()
+sql = [e[1] for e in conn.log if e[0] == "execute"]
+check("E8 the list read leaves out the transcript and the 4 big place columns; the build read keeps only what stage 6 joins",
+      "stt_transcript" not in sql[0] and "ground_truth" not in sql[0] and "evidence_text" not in sql[0]
+      and "source_creator" in sql[0] and "speaker_opinion" in sql[1] and "evidence_text" not in sql[1]
+      and "source_caption" not in sql[1] and "stt_transcript" not in sql[1], sql)
 check("E4 get: no such clip -> None", s.DbStore(FakeConn()).get("PP-none") is None)
 check("E5 find_by_video: found -> its clip_id", s.DbStore(FakeConn(one=("PP-aaa",))).find_by_video("1") == "PP-aaa")
 check("E6 find_by_video: not found -> None", s.DbStore(FakeConn(one=None)).find_by_video("2") is None)

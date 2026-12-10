@@ -77,6 +77,10 @@ class FakeClipStore:
         return load(p) if p.is_file() else None
     def all(self):
         return [load(p) for p in sorted(CLIPS.glob("*.json"))]
+    def all_for_build(self):
+        return self.all()
+    def get_for_build(self, clip_id):
+        return self.get(clip_id)
 
 class FakePlaceStore:
     def __init__(self, conn):

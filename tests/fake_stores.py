@@ -20,6 +20,12 @@ class FakeClipStore:
     def all_small(self):
         return self.all()
 
+    def all_for_build(self):
+        return self.all()
+
+    def get_for_build(self, clip_id):
+        return self.get(clip_id)
+
     def save(self, clip):
         self.clips[clip["clip_id"]] = copy.deepcopy(clip)
 
