@@ -152,7 +152,7 @@ def clip_summary(clip: dict, areas, published, counts) -> dict:
 
 
 def list_clips(server, body) -> dict:
-    clips = [c for c in server.clips.all() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
+    clips = [c for c in server.clips.all_small() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
     published, counts = published_mentions(server), photo_counts(server)
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 

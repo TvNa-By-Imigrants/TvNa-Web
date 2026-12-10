@@ -30,6 +30,7 @@ CLIP_COLUMNS = (
     "stt_tool", "stt_model", "stt_settings", "stt_transcript", "ground_truth",
     "extraction_method", "extraction_model", "extraction_prompt_version", "duplicate_of", "notes",
 )
+BIG_CLIP_COLUMNS = ("stt_settings", "stt_transcript", "ground_truth")  # the clip list never shows these
 FIELD_COLUMNS = (
     "clip_id", "position", "place_id", "place_name", "place_name_alt", "category",
     "price_range", "area", "area_description", "google_maps_url", "opening_hours", "speaker_opinion",
@@ -168,15 +169,16 @@ class DbStore:
     def __init__(self, conn):
         self.conn = conn
 
-    def _clips(self, where: str = "", params: tuple = ()) -> list:
+    def _clips(self, where: str = "", params: tuple = (), small: bool = False) -> list:
         # the fields come inside the clip row (JSON), so one query = one round trip
+        columns = ", ".join(f"c.{n}" for n in CLIP_COLUMNS if not (small and n in BIG_CLIP_COLUMNS))
         with self.conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT c.*, COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.position) FROM tvna.clip_fields f "
+                f"SELECT {columns}, COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.position) FROM tvna.clip_fields f "
                 f"WHERE f.clip_id = c.clip_id), '[]') AS field_rows FROM tvna.clips c {where} ORDER BY c.clip_id",
                 params)
             clips = cur.fetchall()
-        return [clip_from_rows(c, c["field_rows"]) for c in clips]
+        return [clip_from_rows({**dict.fromkeys(BIG_CLIP_COLUMNS), **c}, c["field_rows"]) for c in clips]
 
     def get(self, clip_id: str):
         """The clip dict, or None when there is no such clip."""
@@ -185,6 +187,11 @@ class DbStore:
 
     def all(self) -> list:
         return self._clips()
+
+    def all_small(self) -> list:
+        """Like all(), but stt_settings, stt_transcript and ground_truth are null: the clip list does not need
+        them, and they are the biggest part of what the database sends."""
+        return self._clips(small=True)
 
     def find_by_video(self, video_id: str):
         """The clip_id that already holds this TikTok video, or None."""

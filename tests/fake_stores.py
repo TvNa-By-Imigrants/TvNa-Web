@@ -17,6 +17,9 @@ class FakeClipStore:
     def all(self):
         return [copy.deepcopy(self.clips[k]) for k in sorted(self.clips)]
 
+    def all_small(self):
+        return self.all()
+
     def save(self, clip):
         self.clips[clip["clip_id"]] = copy.deepcopy(clip)
 
