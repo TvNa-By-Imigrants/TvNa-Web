@@ -26,6 +26,21 @@ class FakeClipStore:
     def get_for_build(self, clip_id):
         return self.get(clip_id)
 
+    def get_for_view(self, clip_id):
+        """Like the real read: everything except stt settings, ground_truth and the cover link (null)."""
+        clip = self.get(clip_id)
+        if clip is None:
+            return None
+        clip["ground_truth"] = None
+        if isinstance(clip.get("stt"), dict):
+            clip["stt"]["settings"] = None
+        if isinstance(clip.get("source"), dict):
+            clip["source"]["cover_url"] = None
+        return PartialClip(clip)
+
+    def all_for_edit(self):
+        return [self.get_for_edit(k) for k in sorted(self.clips)]
+
     def get_for_edit(self, clip_id):
         """Only what the real read gives: the id, duplicate_of, extraction and fields; everything else is null."""
         clip = self.get(clip_id)
@@ -186,8 +201,8 @@ class FakeConn:
 
 
 def connect(clips, places, matching):
-    """Give both fakes one shared fake connection and make matching's write_place / write_clip write into them,
+    """Give both fakes one shared fake connection and make matching's write_place / write_field_changes write into them,
     so match (apply) and new place can be tested offline, including the one-transaction rule."""
     clips.conn = places.conn = FakeConn(clips, places)
     matching.write_place = lambda cur, place: places.save(place)
-    matching.write_clip = lambda cur, clip: clips.save(clip)
+    matching.write_field_changes = lambda cur, clip_id, changes: clips.save_fields(clip_id, changes)

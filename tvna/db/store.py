@@ -32,6 +32,7 @@ CLIP_COLUMNS = (
 )
 # Columns a read can leave out. A clip read with fewer columns is a PartialClip: it must never be saved.
 LIST_CLIP_COLUMNS = tuple(n for n in CLIP_COLUMNS if n not in ("stt_settings", "stt_transcript", "ground_truth"))
+VIEW_CLIP_COLUMNS = tuple(n for n in CLIP_COLUMNS if n not in ("stt_settings", "ground_truth", "source_cover_url"))
 EDIT_CLIP_COLUMNS = ("clip_id", "duplicate_of", "extraction_method", "extraction_model", "extraction_prompt_version")
 BUILD_CLIP_COLUMNS = ("clip_id", "source_creator", "source_url", "source_cover_url", "extraction_method",
                       "extraction_model", "extraction_prompt_version", "duplicate_of")
@@ -242,6 +243,16 @@ class DbStore:
     def get_for_build(self, clip_id: str):
         found = self._for_build("WHERE clip_id = %s", (clip_id,))
         return found[0] if found else None
+
+    def get_for_view(self, clip_id: str):
+        """What the open clip page shows: the whole clip except stt_settings, ground_truth and the cover link (null).
+        A PartialClip: never save it."""
+        found = self._clips("WHERE clip_id = %s", (clip_id,), VIEW_CLIP_COLUMNS)
+        return found[0] if found else None
+
+    def all_for_edit(self) -> list:
+        """get_for_edit for every clip (what matching needs). A PartialClip: never save it."""
+        return self._clips(clip_columns=EDIT_CLIP_COLUMNS)
 
     def get_for_edit(self, clip_id: str):
         """What a field save needs: the clip id, duplicate_of, the extraction and every place with all its columns (no

@@ -13,7 +13,7 @@ from tvna.common import (
     name_score,
     new_place_id,
 )
-from tvna.db.store import PlaceStore, write_clip, write_place
+from tvna.db.store import PlaceStore, write_field_changes, write_place
 
 NEW = "new"  # what the team writes in place_id for "a different place"
 SAME_SCORE = 95
@@ -198,13 +198,14 @@ def find_match(place, names, name_index, by_id, links) -> Tuple[str, Optional[st
     return "new", None, "", []
 
 
-def write_all(places: PlaceStore, place_entries: List[dict], clips: List[dict]) -> None:
-    """Save places, then clips, in ONE transaction: a clip never points to a missing place, any error undoes both."""
+def write_all(places: PlaceStore, place_entries: List[dict], clip_changes: Dict[str, dict]) -> None:
+    """Save places, then the clips' new place_ids ({clip_id: {position: {"place_id": id}}}), in ONE transaction: a clip
+    never points to a missing place, any error undoes both. Only those place columns are written, never the whole clip."""
     with places.conn.transaction(), places.conn.cursor() as cur:
         for entry in place_entries:
             write_place(cur, entry)
-        for clip in clips:
-            write_clip(cur, clip)
+        for clip_id, changes in clip_changes.items():
+            write_field_changes(cur, clip_id, changes)
 
 
 def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True) -> dict:
@@ -226,7 +227,7 @@ def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True
     report = {group: [] for group in GROUPS}
     skipped = 0
     changed_places = set()
-    changed_clips = []
+    clip_changes: Dict[str, dict] = {}
 
     def add(group, number, place, text, place_id=None, suggestions=()):
         report[group].append({"text": text, "clip_id": clip["clip_id"], "number": number,
@@ -234,7 +235,6 @@ def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True
                               "suggestions": list(suggestions)})
 
     for clip in clips:
-        clip_changed = False
         for number, f in enumerate(clip.get("fields") or [], 1):
             label = f'{clip["clip_id"]}  "{f.get("place_name")}"'
             names = [f.get("place_name"), *as_list(f.get("place_name_alt"))]
@@ -290,13 +290,10 @@ def match_clips(clips: List[dict], places: PlaceStore, areas, apply: bool = True
             index(by_id[place_id])
             f["place_id"] = place_id
             changed_places.add(place_id)
-            clip_changed = True
+            clip_changes.setdefault(clip["clip_id"], {})[number - 1] = {"place_id": place_id}
 
-        if clip_changed:
-            changed_clips.append(clip)
-
-    if apply and (changed_places or changed_clips):
-        write_all(places, [by_id[place_id] for place_id in sorted(changed_places)], changed_clips)
+    if apply and (changed_places or clip_changes):
+        write_all(places, [by_id[place_id] for place_id in sorted(changed_places)], clip_changes)
 
     return {"report": report, "skipped": skipped, "maps_problems": links.problems, "applied": apply,
             "by_id": by_id}

@@ -432,11 +432,9 @@ status, ans, _ = new_place("PP-012", 1, {"version": "stale"})
 check("3c new place with an old version: 409", status == 409 and "changed since you opened it" in ans["error"], (status, ans))
 clip_file("PP-013", [place(place_name="Atomic Spot", verification_status="verified", area="Chamkar Mon")])
 places_before, clips_before = PLACES.snapshot(), CLIPS.snapshot()
-real_clip_save, CLIPS.save = CLIPS.save, lambda clip: (_ for _ in ()).throw(psycopg.OperationalError("write failed"))
-matching.write_clip = lambda cur, clip: CLIPS.save(clip)
+real_save_fields, CLIPS.save_fields = CLIPS.save_fields, lambda clip_id, changes: (_ for _ in ()).throw(psycopg.OperationalError("write failed"))
 status, ans, _ = new_place("PP-013", 1, {"version": version(StoredClip(CLIPS, "PP-013"))})
-CLIPS.save = real_clip_save
-matching.write_clip = lambda cur, clip: CLIPS.save(clip)
+CLIPS.save_fields = real_save_fields
 check("3c new place: the place and the clip are written together (the clip fails -> no place, no clip change)",
       status == 503 and PLACES.snapshot() == places_before and CLIPS.snapshot() == clips_before, (status, ans))
 status, ans, _ = new_place("PP-099", 1, {"version": "x"})

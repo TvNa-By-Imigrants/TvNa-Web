@@ -234,6 +234,18 @@ check("place-id: missing version (400)", status == 400, (status, data))
 status, data = call("/api/clips/PP-999/places/1/place-id", {"version": "x", "place_id": "new"})
 check("place-id: unknown clip (404)", status == 404, (status, data))
 
+# ---------- apply writes only the place_id: the transcript and the other columns stay as they were ----------
+clip_file("PP-011", [place(place_name="Light Read Cafe", cleaner_note="keep me")])
+stored = CLIPS.get("PP-011")
+stored["stt"]["transcript"], stored["source"]["caption"] = "a long transcript", "a caption"
+CLIPS.save(stored)
+status, data = call("/api/match", {"clip_ids": ["PP-011"], "apply": True})
+now = CLIPS.get("PP-011")
+new_id = now["fields"][0]["place_id"]
+now["fields"][0]["place_id"] = None
+check("apply from the light read: the place gets its id and nothing else in the clip changes",
+      status == 200 and bool(app.PLACE_ID.fullmatch(new_id or "")) and now == stored, (status, new_id))
+
 # ---------- method / not-local guards reuse the shared handler ----------
 status, data = call("/api/match", method="GET")
 check("match: GET not allowed (405)", status == 405, (status, data))

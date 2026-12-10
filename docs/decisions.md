@@ -584,5 +584,9 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - **Version:** `clip_version` now hashes only the clip id and its places, so a light read and a full read give the same one. Browser tabs opened before this change get one "changed" refusal on their first save; reload the page.
 - **Not covered by the version any more:** clip-level `notes`, `source`, `stt`. The page never edits them.
 - **Checked on the real DB (rolled back):** same stored clip as the old save; the light read took 0.3 s against 1.3 s for the full read. The write itself was already one round trip, so the save gain is mostly the read. `cursor.rowcount` is -1 inside a pipeline, so a save to a missing place row is not detected there (the version check and the clip lock cover it).
-- **Done so far:** the review save (`save_one`). Match apply, place-id, new place and opening a clip still read the whole clip (next step).
+- **Done so far:** the review save, Match apply (page and stage 5c command), place-id, new place, and opening a clip (step B, 2026-12-10).
+- **Step B, Match:** `match_clips` records `{clip_id: {position: {"place_id": id}}}`; `write_all(places, entries, clip_changes)` writes the places, then those place_ids with `write_field_changes`, in one plain transaction (not a pipeline). Both callers read with `get_for_edit` / `all_for_edit` (Match only reads ids, names, status and the place columns). `write_clip` refuses a `PartialClip`, so a light clip can never be saved whole.
+- **Step B, Open clip:** `DbStore.get_for_view` leaves out `stt_settings`, `ground_truth` and the cover link (null); transcript, caption and video link stay. `clip_of` uses it (open, preview, Publish check); the three save routes call it with `for_save=True` (the edit read). `set_place_id` now reads the clip once.
+- **Unchanged:** `sync_place` keeps the full `PlaceStore.get` (`write_place` deletes and rewrites photos and aliases).
+- **Checked on the real DB (rolled back):** Match apply stored the same clip as the old whole-clip write, with only that place_id changed; reading every clip for Match took 1.4 s against 7.1 s.
 - No data shape change.

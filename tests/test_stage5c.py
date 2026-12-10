@@ -135,10 +135,13 @@ class FakeClipStore:
     conn = CONN
     def get(self, clip_id):
         return copy.deepcopy(CLIPS_DB.get(clip_id))
+    def get_for_edit(self, clip_id):
+        return self.get(clip_id)
     def all(self):
         if FAIL["read"]:
             raise psycopg.OperationalError("database down")
         return [copy.deepcopy(c) for _, c in sorted(CLIPS_DB.items())]
+    all_for_edit = all
 
 class FakePlaceStore:
     conn = CONN
@@ -149,17 +152,18 @@ def fake_write_place(cur, place):
     LOG.append(("place", place["place_id"]))
     PLACES_DB[place["place_id"]] = copy.deepcopy(place)
 
-def fake_write_clip(cur, clip):
-    LOG.append(("clip", clip["clip_id"]))
-    if FAIL["clip"] == clip["clip_id"]:
+def fake_write_field_changes(cur, clip_id, changes):
+    LOG.append(("clip", clip_id))
+    if FAIL["clip"] == clip_id:
         raise psycopg.OperationalError("write failed")
-    CLIPS_DB[clip["clip_id"]] = copy.deepcopy(clip)
+    for position, values in changes.items():
+        CLIPS_DB[clip_id]["fields"][position].update(copy.deepcopy(values))
 
 @contextlib.contextmanager
 def fake_clip_store(connect):
     yield FakeClipStore()
 
-matching.write_place, matching.write_clip, s5c.clip_store = fake_write_place, fake_write_clip, fake_clip_store
+matching.write_place, matching.write_field_changes, s5c.clip_store = fake_write_place, fake_write_field_changes, fake_clip_store
 s5c.PlaceStore = lambda conn: FakePlaceStore()
 s5c.connect_db = lambda: CONN
 

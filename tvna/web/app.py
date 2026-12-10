@@ -157,12 +157,13 @@ def list_clips(server, body) -> dict:
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
 
-def clip_of(server, clip_id: str, light: bool = False) -> dict:
-    """The clip from the database (light: only its places, enough to save them; never save it whole). A bad id or a
-    missing clip is a 404; a clip stage 4 has not run on is a 422."""
+def clip_of(server, clip_id: str, for_save: bool = False) -> dict:
+    """The clip from the database, without stt_settings, ground_truth and the cover link (for_save: only its places,
+    enough to save them). Never save it whole. A bad id or a missing clip is a 404; a clip stage 4 has not run on is
+    a 422."""
     if not CLIP_ID.fullmatch(clip_id):
         raise ApiError(404, "api.bad_id")
-    clip = server.clips.get_for_edit(clip_id) if light else server.clips.get(clip_id)
+    clip = server.clips.get_for_edit(clip_id) if for_save else server.clips.get_for_view(clip_id)
     if clip is None or clip.get("duplicate_of"):
         raise ApiError(404, "api.no_clip_db", clip_id=clip_id)
     if not isinstance(clip.get("fields"), list):
@@ -170,9 +171,9 @@ def clip_of(server, clip_id: str, light: bool = False) -> dict:
     return clip
 
 
-def current_clip(server, clip_id: str, version, light: bool = False) -> dict:
+def current_clip(server, clip_id: str, version, for_save: bool = False) -> dict:
     """The clip as it is now; 409 when it is not the version the person opened. Call inside tr.clip_lock(clip_id)."""
-    clip = clip_of(server, clip_id, light)
+    clip = clip_of(server, clip_id, for_save)
     if tr.clip_version(clip) != version:
         raise ApiError(409, "api.as_is", message=tr.text("review.changed_db", clip_id=clip_id))
     return clip
@@ -222,7 +223,7 @@ def save_one(server, body, clip_id: str, number: str) -> dict:
     if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "changes" not in request:
         raise ApiError(400, "api.bad_body")
     with tr.clip_lock(clip_id):
-        clip = current_clip(server, clip_id, request["version"], light=True)
+        clip = current_clip(server, clip_id, request["version"], for_save=True)
         try:
             result = tr.save_review(server.clips, clip, int(number), request["changes"], server.areas)
         except tr.ReviewError as e:
@@ -339,12 +340,12 @@ def match_clip_list(server, request) -> list:
     if not ids:
         if ids not in (None, []):
             raise ApiError(400, "api.bad_clip_ids")
-        return [c for c in server.clips.all() if not c.get("duplicate_of")]
+        return [c for c in server.clips.all_for_edit() if not c.get("duplicate_of")]
     if not isinstance(ids, list) or not all(isinstance(i, str) and CLIP_ID.fullmatch(i) for i in ids):
         raise ApiError(400, "api.bad_clip_ids")
     clips = []
     for clip_id in dict.fromkeys(ids):
-        clip = server.clips.get(clip_id)
+        clip = server.clips.get_for_edit(clip_id)
         if clip is None:
             raise ApiError(400, "api.bad_clip_ids")
         if not clip.get("duplicate_of"):
@@ -409,7 +410,8 @@ def run_publish(server, body) -> dict:
 def set_place_id(server, body, clip_id: str, number: str) -> dict:
     """POST /api/clips/PP-002/places/1/place-id {\"version\", \"place_id\"}: write the team's choice for an unclear or
     new place into the clip (an existing place_id, or \"new\"). Then the next match reads it, like the command's flow."""
-    clip_of(server, clip_id)
+    if not CLIP_ID.fullmatch(clip_id):
+        raise ApiError(404, "api.bad_id")
     try:
         request = json.loads(body)
     except ValueError:
@@ -421,7 +423,7 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
         raise ApiError(400, "api.bad_place_id", value=tr.show(choice))
     n = int(number)
     with tr.clip_lock(clip_id):
-        clip = current_clip(server, clip_id, request["version"])
+        clip = current_clip(server, clip_id, request["version"], for_save=True)
         place = verified_place(clip, n)
         current = place.get("place_id")
         if choice != matching.NEW and server.places.get(choice) is None:
@@ -429,7 +431,7 @@ def set_place_id(server, body, clip_id: str, number: str) -> dict:
         if current == choice:
             return {"version": request["version"], "place_id": choice, "saved": False}
         place["place_id"] = choice
-        server.clips.save(clip)
+        server.clips.save_fields(clip_id, {n - 1: {"place_id": choice}})
         return {"version": tr.clip_version(clip), "place_id": choice, "saved": True}
 
 
@@ -463,7 +465,7 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
         raise ApiError(409, "api.match_busy")
     try:
         with tr.clip_lock(clip_id):
-            clip = current_clip(server, clip_id, request["version"])
+            clip = current_clip(server, clip_id, request["version"], for_save=True)
             place = verified_place(clip, n)
             if not text_or_none(place.get("place_name")):
                 raise ApiError(400, "api.new_place_no_name")
@@ -472,7 +474,7 @@ def new_place(server, body, clip_id: str, number: str) -> dict:
             place_id = matching.new_place_entry(place, by_id)
             matching.remember(by_id[place_id], place, names, server.areas)
             place["place_id"] = place_id
-            matching.write_all(server.places, [by_id[place_id]], [clip])
+            matching.write_all(server.places, [by_id[place_id]], {clip_id: {n - 1: {"place_id": place_id}}})
             return {"version": tr.clip_version(clip), "place_id": place_id, "saved": True}
     finally:
         MATCH_LOCK.release()

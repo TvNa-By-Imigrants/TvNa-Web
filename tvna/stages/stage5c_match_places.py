@@ -50,11 +50,12 @@ def print_report(result: dict) -> None:
 
 
 def read_clips(store, clip_ids: List[str]) -> List[dict]:
-    """The clips to match: the given ids, or every clip. A bad id stops the run before anything is matched."""
+    """The clips to match, read without the transcript and links (matching only changes place_ids): the given ids, or
+    every clip. A bad id stops the run before anything is matched."""
     if not clip_ids:
-        return store.all()
+        return store.all_for_edit()
     try:
-        return [load_clip(store, clip_id) for clip_id in clip_ids]
+        return [load_clip(store, clip_id, "get_for_edit") for clip_id in clip_ids]
     except ClipError as e:
         raise MatchError(f"{e} Nothing changed.")
 

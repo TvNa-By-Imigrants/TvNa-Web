@@ -205,6 +205,14 @@ s.DbStore(conn).get_for_edit("PP-aaa")
 check("E11 the edit read takes the id, duplicate_of, extraction and the places, nothing else",
       all(c not in conn.log[0][1] for c in ("stt_transcript", "source_caption", "source_url", "ground_truth"))
       and "extraction_method" in conn.log[0][1] and "duplicate_of" in conn.log[0][1], conn.log)
+conn = FakeConn()
+s.DbStore(conn).get_for_view("PP-aaa")
+s.DbStore(conn).all_for_edit()
+view, every = conn.log[0][1], conn.log[1][1]
+check("E12 the open-clip read leaves out only stt_settings, ground_truth and the cover link; all_for_edit is the edit read",
+      all(c not in view for c in ("stt_settings", "ground_truth", "source_cover_url"))
+      and all(c in view for c in ("stt_transcript", "source_caption", "source_url", "evidence_text"))
+      and "stt_transcript" not in every and "source_caption" not in every and "WHERE clip_id = %s" not in every, conn.log)
 check("E4 get: no such clip -> None", s.DbStore(FakeConn()).get("PP-none") is None)
 check("E5 find_by_video: found -> its clip_id", s.DbStore(FakeConn(one=("PP-aaa",))).find_by_video("1") == "PP-aaa")
 check("E6 find_by_video: not found -> None", s.DbStore(FakeConn(one=None)).find_by_video("2") is None)
