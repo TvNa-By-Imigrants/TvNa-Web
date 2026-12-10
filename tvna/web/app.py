@@ -157,11 +157,12 @@ def list_clips(server, body) -> dict:
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
 
-def clip_of(server, clip_id: str) -> dict:
-    """The clip from the database. A bad id or a missing clip is a 404; a clip stage 4 has not run on is a 422."""
+def clip_of(server, clip_id: str, light: bool = False) -> dict:
+    """The clip from the database (light: only its places, enough to save them; never save it whole). A bad id or a
+    missing clip is a 404; a clip stage 4 has not run on is a 422."""
     if not CLIP_ID.fullmatch(clip_id):
         raise ApiError(404, "api.bad_id")
-    clip = server.clips.get(clip_id)
+    clip = server.clips.get_for_edit(clip_id) if light else server.clips.get(clip_id)
     if clip is None or clip.get("duplicate_of"):
         raise ApiError(404, "api.no_clip_db", clip_id=clip_id)
     if not isinstance(clip.get("fields"), list):
@@ -169,9 +170,9 @@ def clip_of(server, clip_id: str) -> dict:
     return clip
 
 
-def current_clip(server, clip_id: str, version) -> dict:
+def current_clip(server, clip_id: str, version, light: bool = False) -> dict:
     """The clip as it is now; 409 when it is not the version the person opened. Call inside tr.clip_lock(clip_id)."""
-    clip = clip_of(server, clip_id)
+    clip = clip_of(server, clip_id, light)
     if tr.clip_version(clip) != version:
         raise ApiError(409, "api.as_is", message=tr.text("review.changed_db", clip_id=clip_id))
     return clip
@@ -212,7 +213,8 @@ def segments(clip: dict) -> list:
 
 
 def save_one(server, body, clip_id: str, number: str) -> dict:
-    clip_of(server, clip_id)  # a bad id or a missing clip is answered before the body is read
+    if not CLIP_ID.fullmatch(clip_id):
+        raise ApiError(404, "api.bad_id")
     try:
         request = json.loads(body)
     except ValueError:
@@ -220,7 +222,7 @@ def save_one(server, body, clip_id: str, number: str) -> dict:
     if not isinstance(request, dict) or not isinstance(request.get("version"), str) or "changes" not in request:
         raise ApiError(400, "api.bad_body")
     with tr.clip_lock(clip_id):
-        clip = current_clip(server, clip_id, request["version"])
+        clip = current_clip(server, clip_id, request["version"], light=True)
         try:
             result = tr.save_review(server.clips, clip, int(number), request["changes"], server.areas)
         except tr.ReviewError as e:

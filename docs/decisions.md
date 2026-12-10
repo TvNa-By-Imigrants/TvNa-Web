@@ -577,3 +577,12 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - **Stage 6 and the Preview** (`all_for_build`, `get_for_build`): per clip only the creator, video and cover links; per place only id, name, status, opinion and the 6 list fields. Same records and warnings as before (checked on the real DB: 40 records).
 - **Published mentions:** the database sends only the clip ids (`jsonb_path_query_array`), not the whole mentions JSON.
 - **Rule:** a clip read with fewer columns is a `PartialClip`; `write_clip` refuses to save it (it would write null over the transcript). Saves, opening a clip and Match apply still read the whole clip. Making those partial is a separate step, not approved yet.
+
+## 2026-12-10: A review save writes only the changed place columns
+- **Why:** every save read the whole clip (transcript, links) and rewrote the clip and all its place rows.
+- **Save:** `DbStore.get_for_edit` reads only the clip id, `duplicate_of`, the extraction and all place columns (a `PartialClip`). `DbStore.save_fields(clip_id, {position: {column: value}})` updates only the changed columns, in one pipeline; the `clips` row is not touched. `write_clip` stays for stages 1–4.
+- **Version:** `clip_version` now hashes only the clip id and its places, so a light read and a full read give the same one. Browser tabs opened before this change get one "changed" refusal on their first save; reload the page.
+- **Not covered by the version any more:** clip-level `notes`, `source`, `stt`. The page never edits them.
+- **Checked on the real DB (rolled back):** same stored clip as the old save; the light read took 0.3 s against 1.3 s for the full read. The write itself was already one round trip, so the save gain is mostly the read. `cursor.rowcount` is -1 inside a pipeline, so a save to a missing place row is not detected there (the version check and the clip lock cover it).
+- **Done so far:** the review save (`save_one`). Match apply, place-id, new place and opening a clip still read the whole clip (next step).
+- No data shape change.

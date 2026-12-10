@@ -32,6 +32,7 @@ CLIP_COLUMNS = (
 )
 # Columns a read can leave out. A clip read with fewer columns is a PartialClip: it must never be saved.
 LIST_CLIP_COLUMNS = tuple(n for n in CLIP_COLUMNS if n not in ("stt_settings", "stt_transcript", "ground_truth"))
+EDIT_CLIP_COLUMNS = ("clip_id", "duplicate_of", "extraction_method", "extraction_model", "extraction_prompt_version")
 BUILD_CLIP_COLUMNS = ("clip_id", "source_creator", "source_url", "source_cover_url", "extraction_method",
                       "extraction_model", "extraction_prompt_version", "duplicate_of")
 FIELD_COLUMNS = (
@@ -44,6 +45,9 @@ LIST_FIELD_COLUMNS = tuple(n for n in FIELD_COLUMNS
                            if n not in ("confidence", "missing_reasons", "segment_ids", "evidence_text"))
 BUILD_FIELD_COLUMNS = ("clip_id", "position", "place_id", "place_name", "verification_status", "speaker_opinion",
                        "category", "price_range", "area", "area_description", "opening_hours", "menu_items")
+# The cast each clip_fields column needs in an UPDATE (the others take the value as it is).
+FIELD_CASTS = {"place_name_alt": "text[]", "category": "text[]", "menu_items": "text[]", "missing_fields": "text[]",
+               "confidence": "jsonb", "missing_reasons": "jsonb", "segment_ids": "int[]", "flags": "text[]"}
 PLACE_COLUMNS = ("place_id", "place_name", "area", "google_maps_url")
 PHOTO_COLUMNS = ("place_id", "position", "url", "source", "credit", "sha256")
 FINAL_LIST_COLUMNS = ("category", "price_range", "area_description", "opening_hours", "menu_items")
@@ -152,6 +156,22 @@ def write_clip(cur, clip: dict) -> None:
                 (clip["clip_id"], len(rows)))
 
 
+def write_field_changes(cur, clip_id: str, changes: dict) -> None:
+    """Update only the given columns of the clip's places. `changes` = {position (0 = first): {column: value}}, values
+    as the clip dict holds them (converted like write_clip does). The clips row is not touched. The caller commits."""
+    for position, values in changes.items():
+        if not values:
+            continue
+        unknown = set(values) - set(FIELD_COLUMNS[2:])
+        if unknown:
+            raise ValueError(f"{clip_id}: not a clip_fields column: {sorted(unknown)}")
+        row = field_rows({"clip_id": clip_id, "fields": [values]})[0]
+        names = sorted(values, key=FIELD_COLUMNS.index)
+        sets = ", ".join(f"{n} = %s{'::' + FIELD_CASTS[n] if n in FIELD_CASTS else ''}" for n in names)
+        cur.execute(f"UPDATE tvna.clip_fields SET {sets} WHERE clip_id = %s AND position = %s",
+                    (*(row[FIELD_COLUMNS.index(n)] for n in names), clip_id, position))
+
+
 def place_from_rows(row: dict, aliases: list, photos: list) -> dict:
     """One places row + its place_aliases and photos rows (in position order) -> the place dict."""
     return {
@@ -222,6 +242,17 @@ class DbStore:
     def get_for_build(self, clip_id: str):
         found = self._for_build("WHERE clip_id = %s", (clip_id,))
         return found[0] if found else None
+
+    def get_for_edit(self, clip_id: str):
+        """What a field save needs: the clip id, duplicate_of, the extraction and every place with all its columns (no
+        transcript, caption or links). A PartialClip: never save it with save(), use save_fields()."""
+        found = self._clips("WHERE clip_id = %s", (clip_id,), EDIT_CLIP_COLUMNS)
+        return found[0] if found else None
+
+    def save_fields(self, clip_id: str, changes: dict) -> None:
+        """Save only the changed columns of the clip's places (see write_field_changes), in one round trip."""
+        with self.conn.transaction(), self.conn.pipeline(), self.conn.cursor() as cur:
+            write_field_changes(cur, clip_id, changes)
 
     def find_by_video(self, video_id: str):
         """The clip_id that already holds this TikTok video, or None."""

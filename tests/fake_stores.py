@@ -3,7 +3,7 @@ import contextlib
 import copy
 import json
 
-from tvna.db.store import FINAL_COLUMNS, FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, plan_changes
+from tvna.db.store import FINAL_COLUMNS, FINAL_LIST_COLUMNS, FINAL_TEAM_SCALARS, PartialClip, plan_changes
 from tvna.common import name_key, text_or_none
 
 
@@ -25,6 +25,18 @@ class FakeClipStore:
 
     def get_for_build(self, clip_id):
         return self.get(clip_id)
+
+    def get_for_edit(self, clip_id):
+        """Only what the real read gives: the id, duplicate_of, extraction and fields; everything else is null."""
+        clip = self.get(clip_id)
+        if clip is None:
+            return None
+        keep = ("clip_id", "duplicate_of", "extraction", "fields")
+        return PartialClip({k: (v if k in keep else None) for k, v in clip.items()})
+
+    def save_fields(self, clip_id, changes):
+        for position, values in changes.items():
+            self.clips[clip_id]["fields"][position].update(copy.deepcopy(values))
 
     def save(self, clip):
         self.clips[clip["clip_id"]] = copy.deepcopy(clip)

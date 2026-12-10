@@ -184,6 +184,27 @@ check("E8 the list read leaves out the transcript and the 4 big place columns; t
       "stt_transcript" not in sql[0] and "ground_truth" not in sql[0] and "evidence_text" not in sql[0]
       and "source_creator" in sql[0] and "speaker_opinion" in sql[1] and "evidence_text" not in sql[1]
       and "source_caption" not in sql[1] and "stt_transcript" not in sql[1], sql)
+conn = FakeConn()
+s.DbStore(conn).save_fields("PP-aaa", {1: {"cleaner_note": " done ", "category": ["cafe"], "confidence": {"a": 1}}, 0: {}})
+sql = [e for e in conn.log if e[0] == "execute"]
+check("E9 save_fields: one transaction, one UPDATE per changed place, only those columns, only clip_fields",
+      [e[0] for e in conn.log] == ["begin", "execute", "commit"] and len(sql) == 1
+      and sql[0][1] == "UPDATE tvna.clip_fields SET category = %s::text[], cleaner_note = %s, confidence = %s::jsonb "
+                       "WHERE clip_id = %s AND position = %s"
+      and sql[0][2][1] == "done" and sql[0][2][0] == ["cafe"] and sql[0][2][3:] == ("PP-aaa", 1), conn.log)
+conn = FakeConn()
+try:
+    s.DbStore(conn).save_fields("PP-aaa", {0: {"clip_id": "PP-other"}})
+    refused = False
+except ValueError:
+    refused = True
+check("E10 save_fields refuses a column that is not a place column (no SQL from a name)",
+      refused and not [e for e in conn.log if e[0] == "execute"], conn.log)
+conn = FakeConn()
+s.DbStore(conn).get_for_edit("PP-aaa")
+check("E11 the edit read takes the id, duplicate_of, extraction and the places, nothing else",
+      all(c not in conn.log[0][1] for c in ("stt_transcript", "source_caption", "source_url", "ground_truth"))
+      and "extraction_method" in conn.log[0][1] and "duplicate_of" in conn.log[0][1], conn.log)
 check("E4 get: no such clip -> None", s.DbStore(FakeConn()).get("PP-none") is None)
 check("E5 find_by_video: found -> its clip_id", s.DbStore(FakeConn(one=("PP-aaa",))).find_by_video("1") == "PP-aaa")
 check("E6 find_by_video: not found -> None", s.DbStore(FakeConn(one=None)).find_by_video("2") is None)

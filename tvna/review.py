@@ -176,8 +176,10 @@ class StaleVersion(ReviewError):
 
 
 def clip_version(clip: dict) -> str:
-    """A short fingerprint of a clip as read (its dict as sorted JSON); a save with an older one is refused."""
-    return hashlib.sha256(json.dumps(clip, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    """A short fingerprint of a clip's id and places (as sorted JSON); a save with an older one is refused. Only these,
+    so a read without the transcript gives the same one."""
+    seen = {"clip_id": clip.get("clip_id"), "fields": clip.get("fields")}
+    return hashlib.sha256(json.dumps(seen, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def as_text_or_none(value) -> Optional[str]:
@@ -257,7 +259,7 @@ def save_review(store, clip: dict, number: int, changes: dict, areas: List[dict]
     if new == place:
         return {"version": clip_version(clip), "place": place, "problems": problems, "saved": False}
     places[number - 1] = new
-    store.save(clip)
+    store.save_fields(clip["clip_id"], {number - 1: {k: v for k, v in new.items() if v != place.get(k)}})
     return {"version": clip_version(clip), "place": new, "problems": problems, "saved": True}
 
 

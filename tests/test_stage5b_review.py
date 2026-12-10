@@ -52,7 +52,7 @@ def load(stored):
 def save(stored, number, changes):
     """(result, error message)"""
     try:
-        return tr.save_review(STORE, STORE.get(stored.clip_id), number, changes, AREAS), ""
+        return tr.save_review(STORE, STORE.get_for_edit(stored.clip_id), number, changes, AREAS), ""
     except tr.ReviewError as e:
         return None, str(e)
 
@@ -223,6 +223,27 @@ check("G5 a verified place with a problem: an edit is refused with its own messa
 p = clip_file("PP-011", places=["not a place"])
 res, err = save(p, 1, {"place_name": "x"})
 check("F a place that is not {...}: refused", "There is no place 1" in err, err)
+
+# H. a save works from a clip read without the transcript and leaves everything but the changed place alone
+p = clip_file("PP-031")
+whole = STORE.get("PP-031")
+whole["stt"]["transcript"] = "the whole transcript"
+whole["source"]["cover_url"] = "https://cloud/cover.jpg"
+real_save(whole)
+light = STORE.get_for_edit("PP-031")
+same_version = tr.clip_version(whole) == tr.clip_version(light)
+res, err = tr.save_review(STORE, light, 1, {"cleaner_note": "checked"}, AREAS), ""
+after = STORE.get("PP-031")
+check("H1 saving a clip read without the transcript keeps the transcript and the cover link",
+      after["stt"]["transcript"] == "the whole transcript" and after["source"]["cover_url"] == "https://cloud/cover.jpg"
+      and after["fields"][0]["cleaner_note"] == "checked" and after["fields"][1] == whole["fields"][1], after)
+check("H2 the version is the same for the whole clip and the light read",
+      same_version and tr.clip_version(after) == res["version"], res)
+check("H3 only the changed place is sent: the other places and the clip are not written",
+      "PP-031" not in SAVES, SAVES)
+before = copy.deepcopy(STORE.snapshot())
+res = tr.save_review(STORE, STORE.get_for_edit("PP-031"), 1, {"cleaner_note": "checked"}, AREAS)
+check("H4 the same values again write nothing", not res["saved"] and STORE.snapshot() == before, res)
 
 check("data/ not touched", {q: q.stat().st_mtime_ns for q in (PIPE / "data").rglob("*") if q.is_file()} == DATA_BEFORE)
 
