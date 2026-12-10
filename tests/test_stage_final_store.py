@@ -314,8 +314,8 @@ class MentionsConn:
 
 
 pairs = s.FinalDatasetStore(MentionsConn([
-    ("tvna_p_a", [{"clip_id": "PP-1", "speaker_opinion": None}, {"clip_id": "PP-2"}]), ("tvna_p_b", None),
-    ("tvna_p_c", []), ("tvna_p_d", [{}, {"clip_id": None}, {"clip_id": 5}, "x"])])).published_mentions()
+    ("tvna_p_a", ["PP-1", "PP-2"]), ("tvna_p_b", None),   # what jsonb_path_query_array(mentions, '$[*].clip_id') gives:
+    ("tvna_p_c", []), ("tvna_p_d", [None, 5])])).published_mentions()
 check("F1 one pair per mention with a text clip_id; null, [] and malformed mentions give none",
       pairs == {("tvna_p_a", "PP-1"), ("tvna_p_a", "PP-2")}, pairs)
 

@@ -41,14 +41,14 @@ def read_clips(store, clip_ids: List[str], final_store) -> List[dict]:
     """The clips to build from: every clip that is not a duplicate, or the given ids plus the clips already published
     on the same places (so a row keeps its old mentions and popularity). A bad id stops the run."""
     if not clip_ids:
-        return [c for c in store.all() if not c.get("duplicate_of")]
+        return [c for c in store.all_for_build() if not c.get("duplicate_of")]
     try:
-        chosen = [load_clip(store, clip_id) for clip_id in clip_ids]
+        chosen = [load_clip(store, clip_id, "get_for_build") for clip_id in clip_ids]
     except ClipError as e:
         sys.exit(f"{e} Nothing changed.")
     given, touched = {c["clip_id"] for c in chosen}, touched_places(chosen)
     on_site = {clip_id for place_id, clip_id in final_store.published_mentions() if place_id in touched}
-    older = [c for c in store.all() if c["clip_id"] in on_site - given and not c.get("duplicate_of")]
+    older = [c for c in store.all_for_build() if c["clip_id"] in on_site - given and not c.get("duplicate_of")]
     return sorted(chosen + older, key=lambda c: c["clip_id"])   # same order as a full run, so mentions do not reorder
 
 

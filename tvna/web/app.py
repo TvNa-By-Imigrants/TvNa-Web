@@ -152,7 +152,7 @@ def clip_summary(clip: dict, areas, published, counts) -> dict:
 
 
 def list_clips(server, body) -> dict:
-    clips = [c for c in server.clips.all() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
+    clips = [c for c in server.clips.all_small() if CLIP_ID.fullmatch(c["clip_id"]) and not c.get("duplicate_of")]
     published, counts = published_mentions(server), photo_counts(server)
     return {"clips": [clip_summary(c, server.areas, published, counts) for c in clips]}
 
@@ -190,7 +190,7 @@ def preview_clip(server, body, clip_id: str) -> dict:
     clip = clip_of(server, clip_id)
     # A clip file the page can still read may hold a field that is not {...}; stage 6 never sees those, so skip them.
     clips = [{**c, "fields": [f for f in (c.get("fields") or []) if isinstance(f, dict)]}
-             for c in server.clips.all() if not c.get("duplicate_of")]
+             for c in server.clips.all_for_build() if not c.get("duplicate_of")]
     places = {e["place_id"]: e for e in server.cached("places", server.places.all)}
     records, warnings, _ = dataset.build_records(clips, places, server.areas)
     numbers = {}

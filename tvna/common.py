@@ -118,11 +118,11 @@ class ClipError(Exception):
     """This clip can't be done. The message says why; the clip file is not changed."""
 
 
-def load_clip(store, clip_id: str) -> dict:
-    """The clip from the store by its id; raises ClipError for a bad id or a clip that is not there."""
+def load_clip(store, clip_id: str, read: str = "get") -> dict:
+    """The clip from the store by its id (read = the store method: "get", or "get_for_build" for fewer columns); raises ClipError for a bad id or a clip that is not there."""
     if not CLIP_ID.fullmatch(clip_id):
         raise ClipError(f"{clip_id!r} is not like PP-001. Give the clip id shown by stage 1.")
-    clip = store.get(clip_id)
+    clip = getattr(store, read)(clip_id)
     if clip is None:
         raise ClipError(f"No clip {clip_id} in the database. Run stage 1 first.")
     return clip

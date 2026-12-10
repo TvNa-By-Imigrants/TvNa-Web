@@ -30,12 +30,20 @@ CLIP_COLUMNS = (
     "stt_tool", "stt_model", "stt_settings", "stt_transcript", "ground_truth",
     "extraction_method", "extraction_model", "extraction_prompt_version", "duplicate_of", "notes",
 )
+# Columns a read can leave out. A clip read with fewer columns is a PartialClip: it must never be saved.
+LIST_CLIP_COLUMNS = tuple(n for n in CLIP_COLUMNS if n not in ("stt_settings", "stt_transcript", "ground_truth"))
+BUILD_CLIP_COLUMNS = ("clip_id", "source_creator", "source_url", "source_cover_url", "extraction_method",
+                      "extraction_model", "extraction_prompt_version", "duplicate_of")
 FIELD_COLUMNS = (
     "clip_id", "position", "place_id", "place_name", "place_name_alt", "category",
     "price_range", "area", "area_description", "google_maps_url", "opening_hours", "speaker_opinion",
     "menu_items", "completeness", "missing_fields", "verification_status", "cleaned_by", "cleaner_note",
     "notes", "confidence", "missing_reasons", "evidence_text", "segment_ids", "flags",
 )
+LIST_FIELD_COLUMNS = tuple(n for n in FIELD_COLUMNS
+                           if n not in ("confidence", "missing_reasons", "segment_ids", "evidence_text"))
+BUILD_FIELD_COLUMNS = ("clip_id", "position", "place_id", "place_name", "verification_status", "speaker_opinion",
+                       "category", "price_range", "area", "area_description", "opening_hours", "menu_items")
 PLACE_COLUMNS = ("place_id", "place_name", "area", "google_maps_url")
 PHOTO_COLUMNS = ("place_id", "position", "url", "source", "credit", "sha256")
 FINAL_LIST_COLUMNS = ("category", "price_range", "area_description", "opening_hours", "menu_items")
@@ -72,20 +80,25 @@ def _day(value):
     return value.isoformat() if value else None
 
 
+class PartialClip(dict):
+    """A clip read without some columns (the missing ones are null). Fine to show or build from; saving it would
+    erase what was left out, so the store refuses."""
+
+
 def field_from_row(row: dict) -> dict:
     """A clip.fields[] item, keys in the place template's order."""
     return {
         "place_id": row["place_id"],
         "place_name": row["place_name"],
         "place_name_alt": list(row["place_name_alt"] or []),
-        "category": list(row["category"]) or None,
+        "category": list(row["category"] or []) or None,
         "price_range": row["price_range"],
         "area": row["area"],
         "area_description": row["area_description"],
         "google_maps_url": row["google_maps_url"],
         "opening_hours": row["opening_hours"],
         "speaker_opinion": row["speaker_opinion"],
-        "menu_items": list(row["menu_items"]) or None,
+        "menu_items": list(row["menu_items"] or []) or None,
         "completeness": None if row["completeness"] is None else float(row["completeness"]),
         "missing_fields": list(row["missing_fields"] or []),
         "verification_status": row["verification_status"],
@@ -129,6 +142,8 @@ def clip_from_rows(row: dict, fields: list) -> dict:
 
 def write_clip(cur, clip: dict) -> None:
     """Upsert the clip, then make its clip_fields rows match clip["fields"]. The caller commits."""
+    if isinstance(clip, PartialClip):
+        raise ValueError(f"{clip.get('clip_id')} was read without some columns; saving it would erase them")
     cur.execute(CLIPS_SQL, clip_row(clip))
     rows = field_rows(clip)
     if rows:
@@ -168,15 +183,20 @@ class DbStore:
     def __init__(self, conn):
         self.conn = conn
 
-    def _clips(self, where: str = "", params: tuple = ()) -> list:
+    def _clips(self, where: str = "", params: tuple = (), clip_columns=CLIP_COLUMNS, field_columns=FIELD_COLUMNS) -> list:
         # the fields come inside the clip row (JSON), so one query = one round trip
+        columns = ", ".join(f"c.{n}" for n in clip_columns)
+        field_select = ", ".join(field_columns)
         with self.conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT c.*, COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.position) FROM tvna.clip_fields f "
-                f"WHERE f.clip_id = c.clip_id), '[]') AS field_rows FROM tvna.clips c {where} ORDER BY c.clip_id",
-                params)
+                f"SELECT {columns}, COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.position) FROM "
+                f"(SELECT {field_select} FROM tvna.clip_fields WHERE clip_id = c.clip_id) f), '[]') AS field_rows "
+                f"FROM tvna.clips c {where} ORDER BY c.clip_id", params)
             clips = cur.fetchall()
-        return [clip_from_rows(c, c["field_rows"]) for c in clips]
+        partial = (clip_columns, field_columns) != (CLIP_COLUMNS, FIELD_COLUMNS)
+        made = [clip_from_rows({**dict.fromkeys(CLIP_COLUMNS), **c},
+                               [{**dict.fromkeys(FIELD_COLUMNS), **f} for f in c["field_rows"]]) for c in clips]
+        return [PartialClip(c) for c in made] if partial else made
 
     def get(self, clip_id: str):
         """The clip dict, or None when there is no such clip."""
@@ -185,6 +205,23 @@ class DbStore:
 
     def all(self) -> list:
         return self._clips()
+
+    def all_small(self) -> list:
+        """What the clip list shows and checks: no transcript, stt_settings, ground_truth, and in each place no
+        confidence, missing_reasons, segment_ids or evidence_text (null). A PartialClip: never save it."""
+        return self._clips(clip_columns=LIST_CLIP_COLUMNS, field_columns=LIST_FIELD_COLUMNS)
+
+    def _for_build(self, where: str = "", params: tuple = ()) -> list:
+        return self._clips(where, params, BUILD_CLIP_COLUMNS, BUILD_FIELD_COLUMNS)
+
+    def all_for_build(self) -> list:
+        """What stage 6 and the preview join to the places: creator, video and cover links, and per place only the
+        id, name, status, opinion and the 6 list fields. A PartialClip: never save it."""
+        return self._for_build()
+
+    def get_for_build(self, clip_id: str):
+        found = self._for_build("WHERE clip_id = %s", (clip_id,))
+        return found[0] if found else None
 
     def find_by_video(self, video_id: str):
         """The clip_id that already holds this TikTok video, or None."""
@@ -322,9 +359,9 @@ class FinalDatasetStore:
     def published_mentions(self) -> set:
         """(place_id, clip_id) for every mention in a published row: the clips already on the website."""
         with self.conn.cursor() as cur:
-            cur.execute("SELECT place_id, mentions FROM tvna.final_dataset")
-            return {(place_id, m["clip_id"]) for place_id, mentions in cur.fetchall() for m in mentions or []
-                    if isinstance(m, dict) and isinstance(m.get("clip_id"), str)}
+            cur.execute("SELECT place_id, jsonb_path_query_array(mentions, '$[*].clip_id') FROM tvna.final_dataset")
+            return {(place_id, clip_id) for place_id, clip_ids in cur.fetchall() for clip_id in clip_ids or []
+                    if isinstance(clip_id, str)}
 
     def update_team_fields(self, place_id: str, fields: dict, expected_published_at):
         """Save the 8 team-owned fields of one row, guarded by published_at (the value get() handed the team). One

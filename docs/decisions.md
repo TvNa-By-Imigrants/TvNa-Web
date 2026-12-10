@@ -567,3 +567,13 @@ Key choices and why, newest first. Older decisions (before 2026-11-17) are still
 - **Writes:** a clip or place save sends its statements in one pipeline inside the transaction.
 - **Cache:** the review page keeps the places list and the published rows for 30 s (`CACHE_SECONDS`). Any save through the page clears it first. A teammate's change (or a command run in a terminal) can show up up to 30 s late in the clip list and the Match search. Match, save and publish never use the cache.
 - No data shape change. Not changed yet: Publish still starts its own process; the page still reloads the clip list after a save.
+
+## 2026-12-10: The clip list skips the transcript
+- `DbStore.all_small()` (used by `GET /api/clips`) reads clips without `stt_settings`, `stt_transcript` and `ground_truth` (set to null). The list never shows them; opening a clip, Match, Publish and the stages still read the whole clip.
+- Why: those columns are the biggest part of what the remote database sends. On the real DB the list read took about half the time (e.g. 4.7 s → 2.1 s on a slow network moment). The list output was identical to the old one (72 clips).
+
+## 2026-12-10: Reads load only what the page or stage 6 uses
+- **Clip list** (`all_small`): also leaves out each place's `confidence`, `missing_reasons`, `segment_ids` and `evidence_text`. The user agreed that a place whose `evidence_text` is a placeholder such as "N/A" is no longer flagged in the list (stage 5b still flags it).
+- **Stage 6 and the Preview** (`all_for_build`, `get_for_build`): per clip only the creator, video and cover links; per place only id, name, status, opinion and the 6 list fields. Same records and warnings as before (checked on the real DB: 40 records).
+- **Published mentions:** the database sends only the clip ids (`jsonb_path_query_array`), not the whole mentions JSON.
+- **Rule:** a clip read with fewer columns is a `PartialClip`; `write_clip` refuses to save it (it would write null over the transcript). Saves, opening a clip and Match apply still read the whole clip. Making those partial is a separate step, not approved yet.
